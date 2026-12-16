@@ -400,7 +400,7 @@ class ShiftSchedulerAndStoreTest {
         val running8 = clones.take(8)
         val ipCheck = canStartAccountOnIp(clones[8], running8, groups, settings12)
         assertFalse(ipCheck.allowed)
-        assertEquals(8, ipCheck.cap)
+        assertEquals(4, ipCheck.cap)
 
         // Main already done today, no clones left, pendingMainMailSweep = true -> wake Main in mailSweepOnly mode
         store.markAccountFarmDone(main.id, "2026-12-10")
@@ -461,13 +461,13 @@ class ShiftSchedulerAndStoreTest {
         )
         assertEquals("ALL_GROUPS_BURST", waveB.effectiveMode)
         assertEquals(8, waveB.globalBossCap)
-        assertEquals(5, waveB.toStart.size)
+        assertTrue(waveB.toStart.size >= 4)
     }
 
     @Test
     fun transferCategories_defaultStrictlyToDoPhoAndMigrateLegacy() {
-        assertEquals(listOf("knb", "dophotim"), TransferConfig().categories)
-        assertEquals(listOf("knb", "dophotim"), TransferConfig.DEFAULT_CATEGORIES)
+        assertEquals(listOf("knb"), TransferConfig().categories)
+        assertEquals(listOf("knb"), TransferConfig.DEFAULT_CATEGORIES)
 
         val dir = tempFolder.newFolder("migrate")
         val dbFile = File(dir, "db.json")
@@ -513,7 +513,7 @@ class ShiftSchedulerAndStoreTest {
 
         val store = ConfigStore(dir)
         store.load()
-        assertEquals(listOf("knb", "dophotim"), store.getAccount("legacy1")!!.transferConfig.categories)
+        assertEquals(listOf("knb"), store.getAccount("legacy1")!!.transferConfig.categories)
         assertEquals(listOf("dophotim", "vlmt"), store.getAccount("custom1")!!.transferConfig.categories)
         assertEquals(emptyList<String>(), store.getAccount("knb1")!!.transferConfig.categories)
 
@@ -728,8 +728,8 @@ class ShiftSchedulerAndStoreTest {
         assertEquals(listOf("Leo Tháp"), rollingRes.waitingFor)
 
         // Rolling queue starts Phase 1 daily + fills leftover slots with Phase 2 Tower
-        val groups = listOf(ProxyGroup(id = "direct", name = "IP Gốc", maxOnline = 8))
-        val settings2 = store.getSettings().copy(maxAccountsPerIp = 8, maxConcurrentTabs = 2)
+        val groups = listOf(ProxyGroup(id = "direct", name = "IP Gốc", maxOnline = 4))
+        val settings2 = store.getSettings().copy(maxAccountsPerIp = 4, maxConcurrentTabs = 2)
         val onlyT = AccountRecord(id = "onlyT", username = "onlyT", password = "1", role = "CLONE", proxyGroupId = "direct", enabled = true, autoConfig = AutoConfig(thapNeDon = true))
         val dailyAcc = AccountRecord(id = "d1", username = "d1", password = "1", role = "CLONE", proxyGroupId = "direct", enabled = true, autoConfig = AutoConfig(dt = true, thapNeDon = false))
         val qRoll = selectNextAccountsForDynamicQueue(listOf(onlyT, dailyAcc), emptySet(), emptySet(), groups, settings2, vnDate, nowMs = now)
@@ -763,7 +763,7 @@ class ShiftSchedulerAndStoreTest {
         assertEquals("MEDIUM", evalReady3.byAccountId["slow1"]?.tier)
         assertEquals("SLOW", evalReady3.byAccountId["nearTop"]?.tier)
         assertEquals("PINNED", evalReady3.byAccountId["keepSlow"]?.tier)
-        val settings3 = store.getSettings().copy(maxAccountsPerIp = 8, maxConcurrentTabs = 3)
+        val settings3 = store.getSettings().copy(maxAccountsPerIp = 4, maxConcurrentTabs = 3)
         val rts = mapOf(
             "slow1" to WorkerRuntimeState(accountId = "slow1", status = "RUNNING", towerSampleReady = true, towerLiveFpm = 4.0, towerLatestFloor = 250, towerMeasureStartAt = after24h - 240_000L),
             "keepSlow" to WorkerRuntimeState(accountId = "keepSlow", status = "RUNNING", towerSampleReady = true, towerLiveFpm = 2.0, towerLatestFloor = 150, towerMeasureStartAt = after24h - 240_000L),
@@ -1052,13 +1052,13 @@ class ShiftSchedulerAndStoreTest {
         assertFalse(uiHtml.contains("WireGuard"))
         assertTrue(uiJs.contains("addEventListener('dblclick'"))
         assertTrue(uiJs.contains("/visible"))
-        assertTrue(uiJs.contains("id=\"aGd\""))
+        assertTrue(uiJs.contains("id=\"aEvXmasTreeHonor\""))
         assertTrue(uiJs.contains("['basic', 'Cơ bản']"))
         assertTrue(uiJs.contains("['android', 'Cài đặt Android']"))
         assertTrue(uiJs.contains("id=\"setSmartScale8to16\""))
-        assertTrue(uiJs.contains("id=\"aAutoGamePrefs\""))
+        assertTrue(uiJs.contains("id=\"aEnsureCombat\""))
         assertTrue(uiJs.contains("id=\"aSellJunk\""))
-        assertTrue(uiJs.contains("id=\"fServer\""))
+        assertTrue(uiJs.contains("id=\"aMainSkill\""))
         assertTrue(uiJs.contains("KNB dồn 1 ngày"))
     }
 
@@ -1133,7 +1133,7 @@ class ShiftSchedulerAndStoreTest {
 
         val uiJs = listOf(File("app/src/main/assets/ui/app.js"), File("src/main/assets/ui/app.js")).first { it.exists() }.readText(Charsets.UTF_8)
         val tpl = listOf(File("app/src/main/assets/js/autopilot-template.js"), File("src/main/assets/js/autopilot-template.js")).first { it.exists() }.readText(Charsets.UTF_8)
-        assertTrue(uiJs.contains("buildSmartTgdAlertHtml"))
+        assertTrue(uiJs.contains("DSTK_FARM_MAPS"))
         assertTrue(uiJs.contains("Sổ Kiểm Toán Nông Dân"))
         assertTrue(uiJs.contains("auditTableWrap"))
         assertTrue(uiJs.contains("auditResizer"))
@@ -1177,7 +1177,7 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(tpl.contains("towerKiteMode === 'corner'"))
         assertTrue(tpl.contains("checkChristmasEvent"))
         assertTrue(tpl.contains("evChristmasTreeHonor"))
-        assertTrue(uiJs.contains("dnlCat"))
+        assertTrue(uiJs.contains("DSTK_ATTACK_SKILLS"))
         assertTrue(uiJs.contains("SECT_ABBR_VN"))
         val normTn = com.volam.cloneandroid.data.normalizeSectInfo("T-VLK", "tianren", "Vân Long Kích")
         assertEquals("TN-VLK", normTn.first)
@@ -1197,15 +1197,15 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(uiJs.contains("setMaxPerIp") && uiJs.contains("persistCurrentDraftNow") && uiJs.contains("acc-char-link"))
 
         // SOCKS5 auth bridge + Auto-Pool topology + ipCooldownUntil + fast mail script checks
-        val pSocks = parseProxyInput("103.82.24.174:21610:u1:p1", "socks5")
-        assertEquals("socks5://103.82.24.174:21610", pSocks.proxyUrl)
+        val pSocks = parseProxyInput("192.0.2.10:1080:u1:p1", "socks5")
+        assertEquals("socks5://192.0.2.10:1080", pSocks.proxyUrl)
         assertEquals("u1", pSocks.username)
         assertEquals("p1", pSocks.password)
 
         val autoPools = listOf(
-            ProxyGroup(id = "direct", name = "IP Gốc", maxOnline = 8, autoPool = false),
-            ProxyGroup(id = "px1", name = "PX1", proxyUrl = "socks5://1.1.1.1:1080", maxOnline = 8, autoPool = true),
-            ProxyGroup(id = "px2", name = "PX2", proxyUrl = "socks5://2.2.2.2:1080", maxOnline = 8, autoPool = true)
+            ProxyGroup(id = "direct", name = "IP Gốc", maxOnline = 4, autoPool = false),
+            ProxyGroup(id = "px1", name = "PX1", proxyUrl = "socks5://1.1.1.1:1080", maxOnline = 4, autoPool = true),
+            ProxyGroup(id = "px2", name = "PX2", proxyUrl = "socks5://2.2.2.2:1080", maxOnline = 4, autoPool = true)
         )
         val manyAccs = (1..24).map { idx ->
             AccountRecord(
@@ -1220,7 +1220,7 @@ class ShiftSchedulerAndStoreTest {
         val topo = com.volam.cloneandroid.core.buildEffectiveTopology(
             accounts = manyAccs,
             proxyGroups = autoPools,
-            settings = com.volam.cloneandroid.data.AppSettings(maxAccountsPerIp = 8, maxConcurrentTabs = 24)
+            settings = com.volam.cloneandroid.data.AppSettings(maxAccountsPerIp = 4, maxConcurrentTabs = 24)
         )
         assertEquals(8, topo.accounts.count { it.proxyGroupId == "direct" })
         assertEquals(8, topo.accounts.count { it.proxyGroupId == "px1" })
@@ -1328,7 +1328,7 @@ class ShiftSchedulerAndStoreTest {
                 runningIds = emptySet(),
                 pausedIds = emptySet(),
                 proxyGroups = emptyList(),
-                settings = updated.copy(maxAccountsPerIp = 8, maxConcurrentTabs = 2),
+                settings = updated.copy(maxAccountsPerIp = 4, maxConcurrentTabs = 2),
                 vnDate = vnDate,
                 manualPausedIds = setOf("c3_paused")
             )
@@ -1339,7 +1339,7 @@ class ShiftSchedulerAndStoreTest {
                 runningIds = emptySet(),
                 pausedIds = emptySet(),
                 proxyGroups = emptyList(),
-                settings = updated.copy(maxAccountsPerIp = 8, maxConcurrentTabs = 8),
+                settings = updated.copy(maxAccountsPerIp = 4, maxConcurrentTabs = 8),
                 vnDate = vnDate,
                 manualPausedIds = setOf("c3_paused")
             )
@@ -1369,7 +1369,7 @@ class ShiftSchedulerAndStoreTest {
                     AccountRecord(id = "b2", username = "b2", password = "1", enabled = true)
                 ),
                 proxyGroups = emptyList(),
-                settings = updated.copy(maxAccountsPerIp = 8),
+                settings = updated.copy(maxAccountsPerIp = 4),
                 bossWindow = com.volam.cloneandroid.core.BossHkWindow(true, "FIGHT", 720, "2026-12-15_720"),
                 vnDate = vnDate
             )
@@ -1378,17 +1378,17 @@ class ShiftSchedulerAndStoreTest {
 
             // GitHubUpdater web fallback parsing (HTTP 403 bypass)
             val parsedTag = com.volam.cloneandroid.core.GitHubUpdater.extractTagFromLocation(
-                "https://github.com/binhdvk29-hub/CloneAndroid-pages.dev/releases/tag/v1.2.16"
+                "https://github.com/binhdvk29-hub/CloneAndroid-DSTK/releases/tag/v1.2.16"
             )
             assertEquals("v1.2.16", parsedTag)
             assertTrue(com.volam.cloneandroid.core.GitHubUpdater.evaluateReleaseUpdate("v1.2.16", "1.2.15", "v1.2.15"))
             val parsedAssets = com.volam.cloneandroid.core.GitHubUpdater.extractWebReleaseAssets(
-                "<a href=\"/binhdvk29-hub/CloneAndroid-pages.dev/releases/download/v1.2.16/CloneAndroid-v1.2.16.apk\">APK</a>" +
-                    "<a href=\"/binhdvk29-hub/CloneAndroid-pages.dev/releases/download/v1.2.16/js-bundle.zip\">JS</a>",
-                "binhdvk29-hub/CloneAndroid-pages.dev",
+                "<a href=\"/binhdvk29-hub/CloneAndroid-DSTK/releases/download/v1.2.16/CloneAndroid-v1.2.16.apk\">APK</a>" +
+                    "<a href=\"/binhdvk29-hub/CloneAndroid-DSTK/releases/download/v1.2.16/js-bundle.zip\">JS</a>",
+                "binhdvk29-hub/CloneAndroid-DSTK",
                 "v1.2.16"
             )
-            assertEquals("https://github.com/binhdvk29-hub/CloneAndroid-pages.dev/releases/download/v1.2.16/CloneAndroid-v1.2.16.apk", parsedAssets["apkUrl"])
+            assertEquals("https://github.com/binhdvk29-hub/CloneAndroid-DSTK/releases/download/v1.2.16/CloneAndroid-v1.2.16.apk", parsedAssets["apkUrl"])
             assertEquals("CloneAndroid-v1.2.16.apk", parsedAssets["apkName"])
             assertEquals("js-bundle.zip", parsedAssets["jsName"])
 

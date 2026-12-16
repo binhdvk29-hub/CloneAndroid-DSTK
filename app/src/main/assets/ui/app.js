@@ -205,27 +205,97 @@ function ensureDrafts() {
   }
 }
 
-const EVENT_EXCHANGE_OPTIONS = [
-  { label: 'Đại Hồng Bao', title: 'Mở ra KNB không khóa' },
-  { label: 'Hồng Bao', title: 'Tiểu Hồng Bao (Bạc / KNB)' },
-  { label: 'Tiên Thảo Lộ', title: 'Bùa x2 kinh nghiệm luyện công' },
-  { label: 'Tiên Thảo Lộ Đặc Biệt', title: 'Bùa x2.5 kinh nghiệm cao cấp' },
-  { label: 'Quế Hoa Tửu', title: 'Rượu tăng may mắn / thuộc tính' }
+const DSTK_FARM_MAPS = [
+  { zone: 0, alt: 0, name: 'Dược Vương Cốc (Cấp 1–10)' },
+  { zone: 1, alt: 0, name: 'Hoa Sơn (Cấp 10–20)' },
+  { zone: 1, alt: 1, name: 'Nhạn Đãng sơn (Cấp 10–20)' },
+  { zone: 2, alt: 0, name: 'Kiếm Các Tây Bắc (Cấp 20–30)' },
+  { zone: 2, alt: 1, name: 'Tần Lăng (Cấp 20–30)' },
+  { zone: 2, alt: 2, name: 'Kiếm Các Tây Nam (Cấp 20–30)' },
+  { zone: 2, alt: 3, name: 'Vũ Lăng sơn (Cấp 20–30)' },
+  { zone: 2, alt: 4, name: 'Kiếm Các Trung Nguyên (Cấp 20–30)' },
+  { zone: 2, alt: 5, name: 'La Tiêu sơn (Cấp 20–30)' },
+  { zone: 3, alt: 0, name: 'Thục Cương sơn (Cấp 30–40)' },
+  { zone: 3, alt: 1, name: 'Phục Ngưu Sơn Đông (Cấp 30–40)' },
+  { zone: 3, alt: 2, name: 'Vũ Di sơn (Cấp 30–40)' },
+  { zone: 3, alt: 3, name: 'Miêu Lĩnh (Cấp 30–40)' },
+  { zone: 3, alt: 4, name: 'Tuyết Báo động tầng 1 (Cấp 30–40)' },
+  { zone: 4, alt: 0, name: 'Thanh Thành sơn (Cấp 40–50)' },
+  { zone: 4, alt: 1, name: 'Phục Ngưu Sơn Tây (Cấp 40–50)' },
+  { zone: 4, alt: 2, name: 'Hoàng Hà Nguyên Đầu (Cấp 40–50)' },
+  { zone: 4, alt: 3, name: 'Điểm Thương sơn (Cấp 40–50)' },
+  { zone: 5, alt: 0, name: 'Thiên Tâm động (Cấp 50–60)' },
+  { zone: 6, alt: 0, name: 'Hoành Sơn Phái (Cấp 60–70)' },
+  { zone: 6, alt: 1, name: 'Thanh Loa đảo (Cấp 60–70)' },
+  { zone: 6, alt: 2, name: 'Vi sơn đảo (Cấp 60–70)' },
+  { zone: 6, alt: 3, name: 'Mạc Bắc Thảo Nguyên (Cấp 60–70)' },
+  { zone: 7, alt: 0, name: 'Lâm Du Quan (Cấp 70–80)' },
+  { zone: 7, alt: 1, name: 'Sa mạc địa biểu (Cấp 70–80)' },
+  { zone: 8, alt: 0, name: 'Chân núi Trường Bạch (Cấp 80–90)' },
+  { zone: 8, alt: 1, name: 'Lão Hổ động (Cấp 80–90)' },
+  { zone: 9, alt: 0, name: 'Sa Mạc 1 (Cấp 90–100)' },
+  { zone: 10, alt: 0, name: 'Sa Mạc 2 (Cấp 100–110)' },
+  { zone: 11, alt: 0, name: 'Tiến Cúc động (Cấp 110–120)' },
+  { zone: 12, alt: 0, name: 'Khoả Lang động (Cấp 120–130)' },
+  { zone: 13, alt: 0, name: 'Sa Mạc 3 (Cấp 130–140)' },
+  { zone: 14, alt: 0, name: 'Trường Bạch sơn Nam (Cấp 140–150)' },
+  { zone: 15, alt: 0, name: 'Trường Bạch sơn Bắc (Cấp 150–160)' },
+  { zone: 16, alt: 0, name: 'Phong Lăng độ (Cấp 160–170)' },
+  { zone: 17, alt: 0, name: 'Mạc Cao Quật (Cấp 170–180)' },
+  { zone: 18, alt: 0, name: 'Băng Hà động (Cấp 180–190)' },
+  { zone: 19, alt: 0, name: 'Dương Trung động (Cấp 190–200)' },
+  { zone: 20, alt: 0, name: 'Bến đò Thanh Loan (Cấp 140–160)' }
 ];
 
-function collectCheckedDnlList() {
-  const checked = Array.from(document.querySelectorAll('.dnlCat:checked')).map((el) => String(el.value || '').trim()).filter(Boolean);
-  const seen = new Set();
-  const out = [];
-  for (const label of checked) {
-    const rawKey = normDnl(label);
-    const key = rawKey === 'tieu hong bao' ? 'hong bao' : rawKey;
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push(rawKey === 'tieu hong bao' ? 'Hồng Bao' : label);
-  }
-  return out;
-}
+const DSTK_ATTACK_SKILLS = [
+  { name: 'Đại Lực Kim Cang Chưởng', label: '150 · Thiếu Lâm · Đại Lực Kim Cang Chưởng (Cận)' },
+  { name: 'Vi Đà Hiến Xử', label: '150 · Thiếu Lâm · Vi Đà Hiến Xử (Xa)' },
+  { name: 'Tam Giới Quy Thiền', label: '150 · Thiếu Lâm · Tam Giới Quy Thiền (Xa)' },
+  { name: 'Hào Hùng Trảm', label: '150 · Thiên Vương · Hào Hùng Trảm (Cận)' },
+  { name: 'Tung Hoành Bát Hoang', label: '150 · Thiên Vương · Tung Hoành Bát Hoang (Cận)' },
+  { name: 'Bá Vương Tạm Kim', label: '150 · Thiên Vương · Bá Vương Tạm Kim (Cận)' },
+  { name: 'Vô Ảnh Xuyên', label: '150 · Đường Môn · Vô Ảnh Xuyên (Xa)' },
+  { name: 'Thiết Liên Tứ Sát', label: '150 · Đường Môn · Thiết Liên Tứ Sát (Xa)' },
+  { name: 'Càn Khôn Nhất Trịch', label: '150 · Đường Môn · Càn Khôn Nhất Trịch (Xa)' },
+  { name: 'Hình Tiêu Cốt Lập', label: '150 · Ngũ Độc · Hình Tiêu Cốt Lập (Xa)' },
+  { name: 'U Hồn Phệ Ảnh', label: '150 · Ngũ Độc · U Hồn Phệ Ảnh (Xa)' },
+  { name: 'Băng Vũ Lạc Tinh', label: '150 · Nga Mi · Băng Vũ Lạc Tinh (Cận)' },
+  { name: 'Kiếm Hoa Vãn Tinh', label: '150 · Nga Mi · Kiếm Hoa Vãn Tinh (Xa)' },
+  { name: 'Ngọc Tuyền Tâm Kinh', label: '150 · Nga Mi · Ngọc Tuyền Tâm Kinh (Xa)' },
+  { name: 'Băng Tước Hoạt Kỳ', label: '150 · Thúy Yên · Băng Tước Hoạt Kỳ (Xa)' },
+  { name: 'Thủy Anh Man Tú', label: '150 · Thúy Yên · Thủy Anh Man Tú (Xa)' },
+  { name: 'Thời Thặng Lục Long', label: '150 · Cái Bang · Thời Thặng Lục Long (Xa)' },
+  { name: 'Bổng Huýnh Lược Địa', label: '150 · Cái Bang · Bổng Huýnh Lược Địa (Xa)' },
+  { name: 'Giang Hải Nộ Lan', label: '150 · Thiên Nhẫn · Giang Hải Nộ Lan (Cận)' },
+  { name: 'Tật Hỏa Liệu Nguyên', label: '150 · Thiên Nhẫn · Tật Hỏa Liệu Nguyên (Xa)' },
+  { name: 'Tạo Hóa Thái Thanh', label: '150 · Võ Đang · Tạo Hóa Thái Thanh (Xa)' },
+  { name: 'Kiếm Thùy Tinh Hà', label: '150 · Võ Đang · Kiếm Thùy Tinh Hà (Xa)' },
+  { name: 'Cửu Thiên Cương Phong', label: '150 · Côn Lôn · Cửu Thiên Cương Phong (Xa)' },
+  { name: 'Thiên Lôi Chấn Nhạc', label: '150 · Côn Lôn · Thiên Lôi Chấn Nhạc (Xa)' },
+  { name: 'Đạt Ma Độ Giang', label: '90 · Thiếu Lâm · Đạt Ma Độ Giang (Cận)' },
+  { name: 'Hoành Tảo Thiên Quân', label: '90 · Thiếu Lâm · Hoành Tảo Thiên Quân (Cận)' },
+  { name: 'Vô Tướng Trảm', label: '90 · Thiếu Lâm · Vô Tướng Trảm (Xa)' },
+  { name: 'Truy Tinh Trục Nguyệt', label: '90 · Thiên Vương · Truy Tinh Trục Nguyệt (Cận)' },
+  { name: 'Truy Phong Quyết', label: '90 · Thiên Vương · Truy Phong Quyết (Cận)' },
+  { name: 'Phá Thiên Trảm', label: '90 · Thiên Vương · Phá Thiên Trảm (Cận)' },
+  { name: 'Bạo Vũ Lê Hoa', label: '90 · Đường Môn · Bạo Vũ Lê Hoa (Xa)' },
+  { name: 'Nhiếp Hồn Nguyệt Ảnh', label: '90 · Đường Môn · Nhiếp Hồn Nguyệt Ảnh (Xa)' },
+  { name: 'Cửu Cung Phi Tinh', label: '90 · Đường Môn · Cửu Cung Phi Tinh (Xa)' },
+  { name: 'Âm Phong Thực Cốt', label: '90 · Ngũ Độc · Âm Phong Thực Cốt (Xa)' },
+  { name: 'Huyền Âm Trảm', label: '90 · Ngũ Độc · Huyền Âm Trảm (Xa)' },
+  { name: 'Tam Nga Tề Tuyết', label: '90 · Nga Mi · Tam Nga Tề Tuyết (Xa)' },
+  { name: 'Phong Sương Toái Ảnh', label: '90 · Nga Mi · Phong Sương Toái Ảnh (Xa)' },
+  { name: 'Băng Tung Vô Ảnh', label: '90 · Thúy Yên · Băng Tung Vô Ảnh (Xa)' },
+  { name: 'Băng Tâm Tiên Tử', label: '90 · Thúy Yên · Băng Tâm Tiên Tử (Xa)' },
+  { name: 'Phi Long Tại Thiên', label: '90 · Cái Bang · Phi Long Tại Thiên (Xa)' },
+  { name: 'Thiên Hạ Vô Cẩu', label: '90 · Cái Bang · Thiên Hạ Vô Cẩu (Xa)' },
+  { name: 'Vân Long Kích', label: '90 · Thiên Nhẫn · Vân Long Kích (Cận)' },
+  { name: 'Thiên Ngoại Lưu Tinh', label: '90 · Thiên Nhẫn · Thiên Ngoại Lưu Tinh (Xa)' },
+  { name: 'Nhân Kiếm Hợp Nhất', label: '90 · Võ Đang · Nhân Kiếm Hợp Nhất (Cận)' },
+  { name: 'Thiên Địa Vô Cực', label: '90 · Võ Đang · Thiên Địa Vô Cực (Xa)' },
+  { name: 'Ngạo Tuyết Tiêu Phong', label: '90 · Côn Lôn · Ngạo Tuyết Tiêu Phong (Xa)' },
+  { name: 'Lôi động Cửu Thiên', label: '90 · Côn Lôn · Lôi động Cửu Thiên (Xa)' }
+];
 
 const SECT_ABBR_VN = {
   shaolin: { abbr: 'TL', label: 'Thiếu Lâm', style: 'melee' },
@@ -249,9 +319,7 @@ const SECT_ABBR_VN = {
   'vo dang': { abbr: 'VĐ', label: 'Võ Đang', style: 'ranged' },
   kunlun: { abbr: 'CL', label: 'Côn Lôn', style: 'ranged' },
   'con lon': { abbr: 'CL', label: 'Côn Lôn', style: 'ranged' },
-  'con luan': { abbr: 'CL', label: 'Côn Lôn', style: 'ranged' },
-  huashan: { abbr: 'HS', label: 'Hoa Sơn', style: 'melee' },
-  'hoa son': { abbr: 'HS', label: 'Hoa Sơn', style: 'melee' }
+  'con luan': { abbr: 'CL', label: 'Côn Lôn', style: 'ranged' }
 };
 
 function formatVnSectBadge(acc, rt = {}) {
@@ -308,13 +376,8 @@ function buildActivitySummary(acc) {
   }
   const liveFpm = (typeof rt.towerLiveFpm === 'number' && rt.towerLiveFpm >= 0) ? rt.towerLiveFpm : Number(acc.dailyProgress?.towerSpeedFpm || 0);
   const floorNum = (typeof rt.towerLatestFloor === 'number' && rt.towerLatestFloor >= 0) ? rt.towerLatestFloor : Number(acc.dailyProgress?.towerFloorToday || 0);
-  if (isTowerDone) {
-    tags.push(`<span class="badge-mini ok">Tháp 1000</span>`);
-  } else if (wantsTower || floorNum > 0) {
-    tags.push(`<span class="badge-mini info">Tháp ${floorNum}/1000${liveFpm > 0 ? ` (${liveFpm}t/p)` : ''}</span>`);
-  }
-  if (acc.autoConfig?.theGiaoDich) {
-    tags.push(`<span class="badge-mini warn" title="Đang bật Tự mua Thẻ Giao Dịch (đồng bộ in-game)">Thẻ GD</span>`);
+  if (wantsTower || floorNum > 0) {
+    tags.push(`<span class="badge-mini info">Tháp ${floorNum}${liveFpm > 0 ? ` (${liveFpm}t/p)` : ''}</span>`);
   }
 
   const parts = [];
@@ -324,9 +387,7 @@ function buildActivitySummary(acc) {
   if (pbVal) parts.push(`PB:${pbVal}`);
   if (tel.knbSummary) parts.push(`KNB:${tel.knbSummary}`);
   if (tel.daiHongBao) parts.push(`ĐHB:${tel.daiHongBao}`);
-  if (acc.autoConfig?.tbk && tel.tbkSummary) parts.push(`TBK:${tel.tbkSummary}`);
-  if (acc.autoConfig?.st && tel.stSummary) parts.push(`ST:${tel.stSummary}`);
-  if (acc.autoConfig?.lienDau && tel.lienDauSummary) parts.push(`LĐ:${tel.lienDauSummary}`);
+  if (acc.autoConfig?.doAssassinBoat && tel.stSummary) parts.push(`ST:${tel.stSummary}`);
   if (acc.autoConfig?.wb && tel.wbSummary) parts.push(`BT:${tel.wbSummary}`);
   if (tel.bossHoangKim) parts.push(`HK:${tel.bossHoangKim}`);
 
@@ -431,7 +492,7 @@ function renderTableAndSummary() {
   const phaseTxt = qSum.phase === 'TOWER'
     ? `Pha 2 Tháp: <b>${qSum.towerDoneCount || 0}/${qSum.towerTotalCount || 0}</b>`
     : `Pha 1 Ngày: <b>${qSum.dailyDoneCount ?? qSum.farmDoneCount ?? 0}/${qSum.dailyTotalCount ?? qSum.totalEnabled ?? accounts.length}</b>`;
-  const scaleTag = qSum.smartScaleActive ? ' · <b>[8↔16]</b>' : '';
+  const scaleTag = qSum.smartScaleActive ? ' · <b>[4↔8]</b>' : '';
   const keepAllTag = qSum.schedulerMode === 'KEEP_ALL_RUNNING' ? ' · <b style="color:#0a8a2a">[Giữ chạy tất cả]</b>' : '';
   const bossTotalToday = Number(bossInfo.bossHkTotalKillsToday ?? bossInfo.totalKillsToday ?? 0);
   const bossTxt = (bossInfo.active && !bossInfo.completedEarly)
@@ -464,25 +525,26 @@ function captureActiveTabIntoDraft() {
         if (el) ac[key] = Boolean(el.checked);
       };
       ck('aOn', 'on');
-      ck('aGd', 'theGiaoDich');
-      ck('aDt', 'dt');
-      ck('aLdtMua', 'ldtMua');
-      ck('aPd', 'pd');
-      ck('aSt', 'st');
-      ck('aPb', 'pb');
-      ck('aWb', 'wb');
-      ck('aTbk', 'tbk');
-      ck('aLienDau', 'lienDau');
-      ck('aTbkTinVat', 'tbkTinVat');
-      ck('aBangLbdt', 'bangLbdt');
-      ck('aBangPd', 'bangPd');
-      ck('aQua', 'qua');
-      ck('aKhan', 'khan');
-      ck('aTtl', 'ttl');
-      ck('aTt2', 'tt2');
-      ck('aDungDhb', 'dungDaiHongBao');
-      ck('aAutoGamePrefs', 'autoApplyGamePrefs');
-      ck('aSellJunk', 'autoSellJunk');
+      ac.enabled = Boolean(ac.on);
+      ck('aQua', 'doDailyGifts'); ac.qua = ac.doDailyGifts;
+      ck('aDt', 'doQuestHelper'); ac.dt = ac.doQuestHelper;
+      ck('aUseLdt', 'autoUseLdt');
+      ck('aLdtMua', 'autoBuyLdt'); ac.ldtMua = ac.autoBuyLdt;
+      ck('aSt', 'doAssassinBoat'); ac.st = ac.doAssassinBoat;
+      ck('aPb', 'doDungeon'); ac.pb = ac.doDungeon;
+      ck('aWb', 'doWeeklyBoss'); ac.wb = ac.doWeeklyBoss;
+      ck('aWbHk', 'doWorldBossHk');
+      ck('aDungDhb', 'autoRewards'); ac.dungDaiHongBao = ac.autoRewards;
+      ck('aTtl', 'autoUseTt'); ac.ttl = ac.autoUseTt;
+      ck('aTtlMua', 'autoBuyTt'); ac.ttlMua = ac.autoBuyTt;
+      ck('aTt2', 'autoUseTtsp'); ac.tt2 = ac.autoUseTtsp;
+      ck('aTt2Mua', 'autoBuyTtsp'); ac.tt2Mua = ac.autoBuyTtsp;
+      ck('aQht', 'autoUseQht'); ac.qht = ac.autoUseQht;
+      ck('aQhtMua', 'autoBuyQht'); ac.qhtMua = ac.autoBuyQht;
+      ck('aSellJunk', 'autoSellTown'); ac.autoSellJunk = ac.autoSellTown;
+      ck('aEnsureCombat', 'ensureAutoCombat');
+      ck('aAntiLag', 'antiLagCorner');
+      ck('aFarmAutoLv', 'farmAutoByLevel');
       ck('aEvXmasCheckin', 'evChristmasCheckIn');
       ck('aEvXmasEscort', 'evChristmasEscort');
       ck('aEvXmasBoss', 'evChristmasBoss');
@@ -491,24 +553,29 @@ function captureActiveTabIntoDraft() {
       ck('aEvSeasonal', 'evSeasonalExchange');
       const slotEl = document.getElementById('aCharSlot');
       if (slotEl) ac.characterSlot = Math.max(0, Math.min(2, Number(slotEl.value || 0)));
-      if (document.getElementById('aTreoMayBlack')) ac.treoMayToiManHinh = document.getElementById('aTreoMayBlack').checked;
-      const stMaxEl = document.getElementById('aStMax');
-      if (stMaxEl) ac.stUseMax = Math.max(0, Number(stMaxEl.value || 0));
-      const ldMuaEl = document.getElementById('aLienDauMua');
-      if (ldMuaEl) ac.lienDauMua = Math.max(0, Math.min(20, Math.floor(Number(ldMuaEl.value || 0))));
+      const ldtQtyEl = document.getElementById('aLdtQty');
+      if (ldtQtyEl) ac.buyQtyLdt = Math.max(1, Math.min(100, Math.floor(Number(ldtQtyEl.value || 1))));
       const knbEl = document.getElementById('aKnbMua');
-      if (knbEl) ac.knbMua = Math.max(0, Math.min(1000, Number(knbEl.value || 0)));
+      if (knbEl) { ac.autoBuyKnbQty = Math.max(0, Math.min(1000, Math.floor(Number(knbEl.value || 0)))); ac.knbMua = ac.autoBuyKnbQty; }
+      const qTt = document.getElementById('aQtyTt'); if (qTt) ac.buyQtyTt = Math.max(1, Math.min(100, Math.floor(Number(qTt.value || 1))));
+      const qTt2 = document.getElementById('aQtyTt2'); if (qTt2) ac.buyQtyTtsp = Math.max(1, Math.min(100, Math.floor(Number(qTt2.value || 1))));
+      const qQht = document.getElementById('aQtyQht'); if (qQht) ac.buyQtyQht = Math.max(1, Math.min(100, Math.floor(Number(qQht.value || 1))));
+      const prioEl = document.getElementById('aTgtPrio'); if (prioEl) ac.targetPriority = prioEl.value || 'near';
+      const lagSecEl = document.getElementById('aAntiLagSec'); if (lagSecEl) ac.antiLagDelaySec = Math.max(5, Math.min(120, Math.floor(Number(lagSecEl.value || 12))));
       const afterEl = document.getElementById('aAfterAction');
       if (afterEl) {
-        const av = afterEl.value;
-        ac.afterDailyEnabled = av !== 'OFF';
-        ac.afterDailyFarm = av === 'FARM';
-        ac.thap = av === 'TOWER';
+        ac.afterDailyMode = afterEl.value === 'TOWER' ? 'tower' : 'farm';
+        ac.afterDailyEnabled = true;
+        ac.afterDailyFarm = ac.afterDailyMode === 'farm';
+        ac.thap = ac.afterDailyMode === 'tower';
       }
-      const mapEl = document.getElementById('aFarmMap');
-      if (mapEl) ac.farmMap = mapEl.value;
-      if (document.querySelectorAll('.dnlCat').length > 0) {
-        ac.doiNguyenLieu = collectCheckedDnlList();
+      const fmEl = document.getElementById('aFarmMap');
+      if (fmEl && fmEl.value.includes(':')) {
+        const [z, a] = fmEl.value.split(':').map((n) => Math.max(0, Number(n) || 0));
+        ac.farmZone = z;
+        ac.farmAlt = a;
+        const foundMap = DSTK_FARM_MAPS.find((m) => m.zone === z && m.alt === a);
+        if (foundMap) ac.farmMap = foundMap.name;
       }
     } else if (activeTab === 'mail') {
       const el = (id) => document.getElementById(id);
@@ -523,19 +590,10 @@ function captureActiveTabIntoDraft() {
         tc.categories = Array.from(catBoxes).filter((c) => c.checked).map((c) => c.value);
       }
     } else if (activeTab === 'tower') {
-      const tOnly = document.getElementById('aThapOnly');
-      const tMode = document.getElementById('aThapMode');
-      const tStyle = document.getElementById('aThapStyle');
-      const tSpeed = document.getElementById('aThapSpeed');
-      const tHet = document.getElementById('aThapHet');
-      if (tOnly) ac.thapNeDon = Boolean(tOnly.checked);
-      if (tMode) ac.thapAfterMode = ['AUTO', 'NORMAL', 'ORBIT', 'CORNER'].includes(tMode.value) ? tMode.value : 'AUTO';
-      if (tStyle) ac.thapNeDonStyle = tStyle.value;
-      if (tSpeed) ac.thapOrbitSpeed = tSpeed.value;
-      if (tHet) {
-        ac.onlyTowerHetAction = tHet.value;
-        ac.afterTowerHetAction = tHet.value;
-      }
+      const modeEl = document.getElementById('aTowerKiteMode');
+      const skillEl = document.getElementById('aMainSkill');
+      if (modeEl) ac.towerKiteMode = ['auto', 'melee', 'ranged', 'corner', 'off'].includes(modeEl.value) ? modeEl.value : 'auto';
+      if (skillEl) ac.mainSkillName = String(skillEl.value || '').trim();
       if (draftSettings) {
         const bOn = document.getElementById('setBossHkOn');
         const bMode = document.getElementById('setBossHkMode');
@@ -546,7 +604,7 @@ function captureActiveTabIntoDraft() {
         if (bMode) draftSettings.bossHkMode = bMode.value;
         if (bPrep) draftSettings.bossHkPrepMinutes = Number(bPrep.value || 3);
         if (bMax) draftSettings.bossHkMaxFightMinutes = bMax.value === '' ? 0 : Number(bMax.value);
-        if (bBurst) draftSettings.bossHkBurstMaxTabs = Number(bBurst.value || 8);
+        if (bBurst) draftSettings.bossHkBurstMaxTabs = Number(bBurst.value || 4);
       }
     } else if (activeTab === 'acc') {
       const fU = document.getElementById('fUser');
@@ -557,8 +615,7 @@ function captureActiveTabIntoDraft() {
       const fSh = document.getElementById('fShift');
       const fMn = document.getElementById('fMainId');
       const fKp = document.getElementById('fKeepRunning');
-      const fSv = document.getElementById('fServer');
-      if (fU) draftAcc.username = fU.value.trim();
+            if (fU) draftAcc.username = fU.value.trim();
       if (fP) draftAcc.password = fP.value;
       if (fR) draftAcc.role = fR.value;
       if (fC) draftAcc.charName = fC.value.trim();
@@ -566,8 +623,7 @@ function captureActiveTabIntoDraft() {
       if (fSh) draftAcc.shiftGroup = Number(fSh.value || 0);
       if (fMn) draftAcc.mainAccountId = fMn.value;
       if (fKp) draftAcc.keepRunningAfterDaily = Boolean(fKp.checked);
-      if (fSv) ac.preferredServer = String(fSv.value || '').trim();
-    }
+          }
   }
   if (activeTab === 'android' && draftSettings) {
     const val = (id) => document.getElementById(id)?.value;
@@ -578,7 +634,7 @@ function captureActiveTabIntoDraft() {
     if (document.getElementById('setReload')) draftSettings.softReloadMinutes = Number(val('setReload') || 60);
     if (document.getElementById('setShiftMin')) draftSettings.shiftDurationMinutes = Number(val('setShiftMin') || 90);
     if (document.getElementById('setMaxTabs')) draftSettings.maxConcurrentTabs = Number(val('setMaxTabs') || 4);
-    if (document.getElementById('setMaxPerIp')) draftSettings.maxAccountsPerIp = Number(val('setMaxPerIp') || 8);
+    if (document.getElementById('setMaxPerIp')) draftSettings.maxAccountsPerIp = Number(val('setMaxPerIp') || 4);
     if (document.getElementById('setSchedulerMode')) draftSettings.schedulerMode = val('setSchedulerMode');
     if (document.getElementById('setMaxAccMin')) draftSettings.maxMinutesPerAccount = Number(val('setMaxAccMin') || 120);
     if (document.getElementById('setLowRam')) draftSettings.lowRamMode = Boolean(chk('setLowRam'));
@@ -614,45 +670,6 @@ function formatShortVnHm(tsMs) {
   return `${hh}:${mm} (${dd})`;
 }
 
-function buildSmartTgdAlertHtml(acc) {
-  const ac = acc.autoConfig || {};
-  if (!ac.theGiaoDich) return '';
-  const rt = acc.runtime || {};
-  const tel = rt.telemetry || {};
-  const dp = acc.dailyProgress || {};
-  const now = Date.now();
-  const tgdUntilMs = Number(tel.tgdUntilMs || dp.tgdUntilMs || 0);
-  let stateCode = String(tel.smartTgdState || dp.tgdSmartState || '');
-  let noteText = String(tel.smartTgdNote || dp.tgdSmartNote || '');
-
-  if (tgdUntilMs > now + 120_000) {
-    stateCode = 'ACTIVE';
-    if (!noteText) noteText = `Thẻ GD đang còn hiệu lực tới ${formatShortVnHm(tgdUntilMs)} (chu kỳ 12h→12h, miễn phí tái sử dụng trước 12:00).`;
-  } else if (!stateCode || stateCode === 'DISABLED') {
-    const vnNow = new Date(now + 7 * 3600_000);
-    if (vnNow.getUTCHours() < 12) {
-      stateCode = 'WAIT_NOON';
-      noteText = 'Chưa tới 12:00 trưa — đang giữ không mua Thẻ GD / chưa đổi KNB ngày để dồn sang 12:00 dùng chung 2 ngày (tiết kiệm 200 KNB khóa).';
-    }
-  }
-
-  if (!stateCode || stateCode === 'DISABLED') return '';
-  const boxStyles = {
-    WAIT_NOON: { bg: '#fffbeb', bd: '#e3c168', fg: '#8c5a00', title: '⏳ Thẻ GD Thông Minh: Chờ mốc 12:00 (Tạm hoãn mua/đổi KNB)' },
-    HOLD_NEXT_CYCLE: { bg: '#eef6ff', bd: '#8cb6e0', fg: '#0b5cad', title: '🛡️ Thẻ GD Thông Minh: Đã giữ KNB sau 12:00 sang lượt mới (Tiết kiệm 200 KNB khóa)' },
-    WAIT_KNBK: { bg: '#fff2f2', bd: '#e0a09a', fg: '#9b1c1c', title: '⚠️ Thẻ GD Thông Minh: Thiếu 200 KNB khóa (Tạm hoãn đổi KNB)' },
-    BUY_NOW: { bg: '#fff9e6', bd: '#d4b145', fg: '#7c5800', title: '🛒 Thẻ GD Thông Minh: Chuẩn bị mua Thẻ GD chu kỳ 12h mới' },
-    ACTIVE: { bg: '#edf9f0', bd: '#9dd8ad', fg: '#0a7a26', title: '✅ Thẻ GD Thông Minh: Đang hiệu lực' }
-  };
-  const sty = boxStyles[stateCode] || boxStyles.ACTIVE;
-  return `
-    <div style="margin-top:8px;padding:6px 9px;border:1px solid ${sty.bd};background:${sty.bg};color:${sty.fg};border-radius:3px;">
-      <div style="font-weight:700;margin-bottom:2px;">${sty.title}</div>
-      <div style="font-size:11px;line-height:1.45;">${esc(noteText)}</div>
-    </div>
-  `;
-}
-
 function renderBasicTab(body, acc) {
   if (!acc) {
     body.innerHTML = `<div class="note" style="padding:14px;">Chưa có tài khoản nào. Hãy bấm <b>＋ Thêm</b> hoặc <b>📋 Nhập nhiều</b> để bắt đầu.</div>`;
@@ -662,8 +679,7 @@ function renderBasicTab(body, acc) {
   const tel = rt.telemetry || {};
   const px = (state.proxyGroups || []).find((g) => g.id === (acc.proxyGroupId || 'direct'));
   const st = statusMeta(rt.status, rt);
-  const dnlArr = Array.isArray(draftAcc?.autoConfig?.doiNguyenLieu) ? draftAcc.autoConfig.doiNguyenLieu : [];
-  const dhbOn = dnlArr.some((x) => normDnl(x).includes('dai hong bao'));
+  const acBasic = draftAcc?.autoConfig || {};
 
   body.innerHTML = `
     <fieldset><legend>Đang chọn: ${esc(acc.charName || acc.username)} (${esc(acc.username)})</legend>
@@ -689,15 +705,12 @@ function renderBasicTab(body, acc) {
       <div class="grid-3">
         <div>Phó Bản: <b>${esc(tel.pbSummary || (tel.pbDone ? 'Xong' : 'Chưa quét'))}</b></div>
         <div>Dã Tẩu: <b>${esc(tel.daTauQuest || 'Chưa quét')}</b></div>
-        <div>Thiên Bảo Khố: <b>${esc(tel.tbkSummary || (acc.autoConfig?.tbk ? 'Chờ' : 'Tắt'))}</b></div>
-        <div>Đại Hồng Bao: <b>${esc(tel.daiHongBao || (dhbOn ? 'Chờ' : 'Tắt'))}${Number(tel.dhbInBag || 0) > 0 ? ` (túi: ${tel.dhbInBag})` : ''}</b></div>
-        <div>Mua KNB ngày: <b>${esc(tel.knbSummary || '0/0')}</b></div>
-        <div>Tự mua Thẻ GD Thông Minh: <b class="${draftAcc?.autoConfig?.theGiaoDich ? 'st-g' : ''}">${draftAcc?.autoConfig?.theGiaoDich ? 'Đang bật (chu kỳ 12h→12h · đồng bộ game)' : 'Đang tắt'}</b></div>
-        <div>Liên Đấu: <b>${esc(tel.lienDauSummary || (acc.autoConfig?.lienDau ? 'Chờ' : 'Tắt'))}</b></div>
-        <div>Sát Thủ: <b>${esc(tel.stSummary || (acc.autoConfig?.st ? 'Chờ' : 'Tắt'))}</b></div>
-        <div>Leo Tháp: <b>${acc.dailyProgress?.towerFloorToday || 0}/1000 tầng</b></div>
+        <div>Hồng Bao / Thành tựu: <b>${acBasic.autoRewards !== false ? 'Tự động' : 'Tắt'}</b></div>
+        <div>Đổi KNB ngày: <b>${esc(tel.knbSummary || String(acBasic.autoBuyKnbQty ?? acBasic.knbMua ?? 0))}</b></div>
+        <div>Sát Thủ &amp; Phong Lăng Độ: <b>${esc(tel.stSummary || (acBasic.doAssassinBoat !== false ? 'Bật' : 'Tắt'))}</b></div>
+        <div>Boss Hoàng Kim: <b>${acBasic.doWorldBossHk !== false ? '12h &amp; 20h' : 'Tắt'}</b></div>
+        <div>Leo Tháp: <b>Tầng ${acc.dailyProgress?.towerFloorToday || 0}</b></div>
       </div>
-      ${buildSmartTgdAlertHtml(acc)}
     </fieldset>
   `;
 }
@@ -708,115 +721,82 @@ function renderAutoTab(body, acc) {
     return;
   }
   const ac = draftAcc.autoConfig || {};
-  const dnlArr = Array.isArray(ac.doiNguyenLieu) ? ac.doiNguyenLieu : [];
-  const dnlKeys = new Set(dnlArr.map((x) => {
-    const k = normDnl(x);
-    return k === 'tieu hong bao' ? 'hong bao' : k;
-  }).filter((k) => k && k !== '*' && k !== '__all_others__'));
-  const liveRecipes = Array.isArray(acc.runtime?.telemetry?.eventRecipes) ? acc.runtime.telemetry.eventRecipes : [];
-  const evOptions = [...EVENT_EXCHANGE_OPTIONS];
-  const evSeenOpt = new Set(evOptions.map((o) => normDnl(o.label)));
-  for (const lr of liveRecipes) {
-    const lbl = String(lr?.label || lr?.key || '').trim();
-    const fk = normDnl(lbl);
-    if (!lbl || !fk || evSeenOpt.has(fk)) continue;
-    evSeenOpt.add(fk);
-    evOptions.push({ label: lbl, title: `Mục sự kiện (${lr.cur || 0}/${lr.max || '?'})` });
-  }
-  const evCheckboxesHtml = evOptions.map((opt) => {
-    const k = normDnl(opt.label);
-    const liveInfo = liveRecipes.find((lr) => normDnl(lr.label) === k);
-    const quotaTag = liveInfo ? ` <span style="color:#666">(${liveInfo.cur}/${liveInfo.max})</span>` : '';
-    return `<label class="ck" title="${esc(opt.title)}"><input type="checkbox" class="dnlCat" value="${esc(opt.label)}" ${dnlKeys.has(k) ? 'checked' : ''} /> ${esc(opt.label)}${quotaTag}</label>`;
+  const afterMode = ac.afterDailyMode === 'tower' || ac.thap ? 'TOWER' : 'FARM';
+  const curZone = Number(ac.farmZone ?? 0) || 0;
+  const curAlt = Number(ac.farmAlt ?? 0) || 0;
+  const mapOptsHtml = DSTK_FARM_MAPS.map((m) => {
+    const val = `${m.zone}:${m.alt}`;
+    const sel = (m.zone === curZone && m.alt === curAlt) ? 'selected' : '';
+    return `<option value="${val}" ${sel}>${esc(m.name)}</option>`;
   }).join('');
-  const afterActionVal = !ac.afterDailyEnabled ? 'OFF' : (ac.thap && !ac.afterDailyFarm ? 'TOWER' : 'FARM');
 
   body.innerHTML = `
     <div class="grid-2">
-      <fieldset><legend>Hoạt động ngày · ${esc(acc.charName || acc.username)}</legend>
-        <label class="ck"><input type="checkbox" id="aOn" ${ac.on ? 'checked' : ''} /> Bật AutoPilot cho tài khoản này</label>
-        <label class="ck" style="color:#0b5cad;font-weight:600;" title="Chu kỳ 12h hôm trước → 12h hôm sau (tiết kiệm 200 KNB khóa mỗi 2 ngày, đồng bộ 2 chiều với game)"><input type="checkbox" id="aGd" ${ac.theGiaoDich ? 'checked' : ''} /> 🧠 Tự mua Thẻ Giao Dịch Thông Minh (12h→12h · đồng bộ game)</label>
-        <label class="ck"><input type="checkbox" id="aDt" ${ac.dt ? 'checked' : ''} /> Dã Tẩu</label>
-        <label class="ck"><input type="checkbox" id="aLdtMua" ${ac.ldtMua ? 'checked' : ''} /> Tự mua Lệnh bài Dã Tẩu (KNB khóa)</label>
-        <label class="ck"><input type="checkbox" id="aPd" ${ac.pd ? 'checked' : ''} /> Tự mở bình Phúc Duyên &amp; Rương lấy LB</label>
+      <fieldset><legend>Hoạt động ngày (volamidle.vn) · ${esc(acc.charName || acc.username)}</legend>
+        <label class="ck"><input type="checkbox" id="aOn" ${ac.on !== false ? 'checked' : ''} /> Bật AutoPilot cho tài khoản này</label>
+        <label class="ck"><input type="checkbox" id="aQua" ${ac.doDailyGifts !== false ? 'checked' : ''} /> Điểm danh, Mốc cấp &amp; Rương Phúc Duyên</label>
+        <label class="ck"><input type="checkbox" id="aDt" ${ac.doQuestHelper !== false ? 'checked' : ''} /> Dã Tẩu</label>
         <div class="form-row">
-          <label class="ck" style="margin:0"><input type="checkbox" id="aSt" ${ac.st ? 'checked' : ''} /> Boss Sát Thủ</label>
-          <span class="note" style="margin:0 0 0 8px;">Tối đa LB/ngày:</span>
-          <input type="number" id="aStMax" min="0" value="${ac.stUseMax || 0}" style="width:62px" title="0 = không giới hạn" />
+          <label class="ck" style="margin:0"><input type="checkbox" id="aUseLdt" ${ac.autoUseLdt !== false ? 'checked' : ''} /> Dùng LBDT</label>
+          <label class="ck" style="margin:0 0 0 8px;"><input type="checkbox" id="aLdtMua" ${ac.autoBuyLdt ? 'checked' : ''} /> Tự mua KTC:</label>
+          <input type="number" id="aLdtQty" min="1" max="100" value="${ac.buyQtyLdt || 1}" style="width:54px" />
         </div>
-        <label class="ck"><input type="checkbox" id="aPb" ${ac.pb ? 'checked' : ''} /> Phó Bản hằng ngày</label>
-        <label class="ck"><input type="checkbox" id="aWb" ${ac.wb ? 'checked' : ''} /> 🐉 Boss Tuần (đạt S/hết lượt nhận rương)</label>
-        <label class="ck"><input type="checkbox" id="aTbk" ${ac.tbk ? 'checked' : ''} /> Thủ Bảo Khố</label>
-        <div class="form-row">
-          <label class="ck" style="margin:0"><input type="checkbox" id="aLienDau" ${ac.lienDau ? 'checked' : ''} /> 🏆 Liên Đấu</label>
-          <span class="note" style="margin:0 0 0 8px;">Mua thêm lượt:</span>
-          <input type="number" id="aLienDauMua" min="0" max="20" value="${ac.lienDauMua || 0}" style="width:58px" />
-        </div>
-        <div style="border-top:1px dashed #ddd;margin-top:6px;padding-top:5px;">
-          <div style="font-weight:600;margin-bottom:2px;">Cửa hàng Bang Hội:</div>
-          <label class="ck"><input type="checkbox" id="aTbkTinVat" ${ac.tbkTinVat ? 'checked' : ''} /> 🏛️ Bang: Tín vật Thiên Bảo Khố</label>
-          <label class="ck"><input type="checkbox" id="aBangLbdt" ${ac.bangLbdt ? 'checked' : ''} /> 🏛️ Bang: Lệnh bài Dã Tẩu</label>
-          <label class="ck"><input type="checkbox" id="aBangPd" ${ac.bangPd ? 'checked' : ''} /> 🏛️ Bang: Gói 10 Phúc Duyên</label>
+        <label class="ck"><input type="checkbox" id="aSt" ${ac.doAssassinBoat !== false ? 'checked' : ''} /> Sát Thủ &amp; Thuyền Phong Lăng Độ</label>
+        <label class="ck"><input type="checkbox" id="aPb" ${ac.doDungeon !== false ? 'checked' : ''} /> Phó Bản hằng ngày</label>
+        <label class="ck"><input type="checkbox" id="aWb" ${ac.doWeeklyBoss ? 'checked' : ''} /> 🐉 Boss Tuần</label>
+        <label class="ck"><input type="checkbox" id="aWbHk" ${ac.doWorldBossHk !== false ? 'checked' : ''} /> ⚔️ Boss Hoàng Kim Thế Giới (12:00 &amp; 20:00)</label>
+        <label class="ck"><input type="checkbox" id="aDungDhb" ${ac.autoRewards !== false ? 'checked' : ''} /> 🧧 Tự mở Hồng Bao / Đại Hồng Bao &amp; nhận Thành tựu</label>
+        <div class="form-row"><span class="lbl">Đổi KNB ngày (Bạc):</span><input type="number" id="aKnbMua" min="0" max="1000" value="${ac.autoBuyKnbQty ?? ac.knbMua ?? 0}" style="width:85px" /> <span class="note" style="margin:0">(0 = tắt)</span></div>
+        <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
+          <div style="font-weight:600;margin-bottom:3px;">Buff KTC &amp; Tự mua (SL mỗi lần):</div>
+          <div class="form-row"><label class="ck" style="margin:0;min-width:145px;"><input type="checkbox" id="aTtl" ${ac.autoUseTt !== false ? 'checked' : ''} /> Tiên Thảo Lộ</label><label class="ck" style="margin:0"><input type="checkbox" id="aTtlMua" ${ac.autoBuyTt ? 'checked' : ''} /> Mua KTC:</label><input type="number" id="aQtyTt" min="1" max="100" value="${ac.buyQtyTt || 1}" style="width:52px" /></div>
+          <div class="form-row"><label class="ck" style="margin:0;min-width:145px;"><input type="checkbox" id="aTt2" ${ac.autoUseTtsp !== false ? 'checked' : ''} /> TTL Đặc Biệt</label><label class="ck" style="margin:0"><input type="checkbox" id="aTt2Mua" ${ac.autoBuyTtsp ? 'checked' : ''} /> Mua KTC:</label><input type="number" id="aQtyTt2" min="1" max="100" value="${ac.buyQtyTtsp || 1}" style="width:52px" /></div>
+          <div class="form-row"><label class="ck" style="margin:0;min-width:145px;"><input type="checkbox" id="aQht" ${ac.autoUseQht ? 'checked' : ''} /> Quế Hoa Tửu</label><label class="ck" style="margin:0"><input type="checkbox" id="aQhtMua" ${ac.autoBuyQht ? 'checked' : ''} /> Mua KTC:</label><input type="number" id="aQtyQht" min="1" max="100" value="${ac.buyQtyQht || 1}" style="width:52px" /></div>
         </div>
       </fieldset>
 
-      <fieldset><legend>Bùa, Sự kiện, Mua KNB &amp; Chế độ chạy ngầm</legend>
-        <label class="ck"><input type="checkbox" id="aQua" ${ac.qua ? 'checked' : ''} /> Nhận quà Điểm danh / Cấp</label>
-        <label class="ck"><input type="checkbox" id="aKhan" ${ac.khan ? 'checked' : ''} /> Khấn tượng / Phúc lợi ngày</label>
-        <label class="ck"><input type="checkbox" id="aTtl" ${ac.ttl ? 'checked' : ''} /> Dùng Tiên Thảo Lộ (trong túi)</label>
-        <label class="ck"><input type="checkbox" id="aTt2" ${ac.tt2 ? 'checked' : ''} /> Dùng Tiên Thảo Lộ Đặc Biệt</label>
-        <div class="form-row"><span class="lbl">Mua KNB mỗi ngày:</span><input type="number" id="aKnbMua" min="0" max="1000" value="${ac.knbMua || 0}" style="width:85px" /></div>
+      <fieldset><legend>Sự kiện Giáng Sinh 2026, Chiến đấu &amp; Luyện công</legend>
+        <div class="form-row"><span class="lbl">Ô nhân vật (0–2):</span>
+          <select id="aCharSlot" style="width:110px">
+            <option value="0" ${(ac.characterSlot || 0) === 0 ? 'selected' : ''}>Ô 1 (Slot 0)</option>
+            <option value="1" ${ac.characterSlot === 1 ? 'selected' : ''}>Ô 2 (Slot 1)</option>
+            <option value="2" ${ac.characterSlot === 2 ? 'selected' : ''}>Ô 3 (Slot 2)</option>
+          </select>
+        </div>
+        <label class="ck"><input type="checkbox" id="aEvXmasCheckin" ${ac.evChristmasCheckIn !== false ? 'checked' : ''} /> 🎄 Điểm danh &amp; mốc 3/7/11 ngày</label>
+        <label class="ck"><input type="checkbox" id="aEvXmasEscort" ${ac.evChristmasEscort !== false ? 'checked' : ''} /> 🛷 Hộ tống nhận Chuông (3/ngày, tối đa 33)</label>
+        <label class="ck"><input type="checkbox" id="aEvXmasBoss" ${ac.evChristmasBoss !== false ? 'checked' : ''} /> ⛄ Boss Tuyết Ma (12h &amp; 20h VN)</label>
+        <label class="ck"><input type="checkbox" id="aEvXmasTree" ${ac.evChristmasTree !== false ? 'checked' : ''} /> 🎁 Nhận quà mốc Cây Thông</label>
+        <label class="ck"><input type="checkbox" id="aEvXmasTreeHonor" ${ac.evChristmasTreeHonor !== false ? 'checked' : ''} /> 🏅 Nhận Tâm Nghĩa Hiệp (Vinh Dự + tự nhận Thư)</label>
+        <label class="ck"><input type="checkbox" id="aEvSeasonal" ${ac.evSeasonalExchange ? 'checked' : ''} /> 🔔 Đổi quà Chuông Vàng ngày</label>
         <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
-          <div style="font-weight:600;margin-bottom:3px;">🎄 Sự kiện Giáng Sinh 2026 (11 ngày) &amp; ĐSTK:</div>
-          <div class="form-row"><span class="lbl">Ô nhân vật (0–2):</span>
-            <select id="aCharSlot" style="width:90px">
-              <option value="0" ${(ac.characterSlot || 0) === 0 ? 'selected' : ''}>Ô 1 (Slot 0)</option>
-              <option value="1" ${ac.characterSlot === 1 ? 'selected' : ''}>Ô 2 (Slot 1)</option>
-              <option value="2" ${ac.characterSlot === 2 ? 'selected' : ''}>Ô 3 (Slot 2)</option>
+          <label class="ck"><input type="checkbox" id="aEnsureCombat" ${ac.ensureAutoCombat !== false ? 'checked' : ''} /> ⚔️ Luôn giữ bật Tự động đánh (#ctrlBtn)</label>
+          <label class="ck"><input type="checkbox" id="aSellJunk" ${ac.autoSellTown !== false ? 'checked' : ''} /> 🗑️ Tự về thành bán đồ thừa</label>
+          <div class="form-row">
+            <label class="ck" style="margin:0"><input type="checkbox" id="aAntiLag" ${ac.antiLagCorner !== false ? 'checked' : ''} /> Chống kẹt góc lag sau:</label>
+            <input type="number" id="aAntiLagSec" min="5" max="120" value="${ac.antiLagDelaySec || 12}" style="width:52px" /> giây
+          </div>
+          <div class="form-row"><span class="lbl">Ưu tiên mục tiêu:</span>
+            <select id="aTgtPrio">
+              <option value="near" ${(ac.targetPriority || 'near') === 'near' ? 'selected' : ''}>Gần nhất</option>
+              <option value="quest" ${ac.targetPriority === 'quest' ? 'selected' : ''}>Quái nhiệm vụ</option>
+              <option value="boss" ${ac.targetPriority === 'boss' ? 'selected' : ''}>Boss 3 cấp</option>
             </select>
           </div>
-          <label class="ck"><input type="checkbox" id="aEvXmasCheckin" ${ac.evChristmasCheckIn !== false ? 'checked' : ''} /> 🎄 Điểm danh &amp; mốc 3/7/11 ngày</label>
-          <label class="ck"><input type="checkbox" id="aEvXmasEscort" ${ac.evChristmasEscort !== false ? 'checked' : ''} /> 🛷 Hộ tống nhận Chuông (3/ngày, tối đa 33)</label>
-          <label class="ck"><input type="checkbox" id="aEvXmasBoss" ${ac.evChristmasBoss !== false ? 'checked' : ''} /> ⛄ Boss Tuyết Ma (12h &amp; 20h VN)</label>
-          <label class="ck"><input type="checkbox" id="aEvXmasTree" ${ac.evChristmasTree !== false ? 'checked' : ''} /> 🎁 Nhận quà mốc Cây Thông</label>
-          <label class="ck"><input type="checkbox" id="aEvXmasTreeHonor" ${ac.evChristmasTreeHonor !== false ? 'checked' : ''} /> 🏅 Nhận Tâm Nghĩa Hiệp (Vinh Dự + tự nhận Thư)</label>
-          <label class="ck"><input type="checkbox" id="aEvSeasonal" ${ac.evSeasonalExchange ? 'checked' : ''} /> 🔔 Đổi quà Chuông Vàng ngày</label>
-        </div>
-        <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
-          <div style="font-weight:600;margin-bottom:3px;">Đổi nguyên liệu thừa (Sự kiện — tích chọn các món muốn đổi):</div>
-          <div class="grid-2" style="gap:2px 10px;">
-            ${evCheckboxesHtml}
+          <div class="form-row"><span class="lbl">Sau xong HĐ ngày:</span>
+            <select id="aAfterAction">
+              <option value="FARM" ${afterMode === 'FARM' ? 'selected' : ''}>Luyện công</option>
+              <option value="TOWER" ${afterMode === 'TOWER' ? 'selected' : ''}>🗼 Leo Tháp</option>
+            </select>
           </div>
-          <div class="note" id="aDnlOrderHint"></div>
-        </div>
-        <label class="ck"><input type="checkbox" id="aDungDhb" ${ac.dungDaiHongBao !== false ? 'checked' : ''} /> 🧧 Tự động mở sạch Đại Hồng Bao trong rương lấy KNB</label>
-        <label class="ck"><input type="checkbox" id="aTreoMayBlack" ${ac.treoMayToiManHinh !== false ? 'checked' : ''} /> 🌑 Treo máy tối màn hình + giảm lowFx khi chạy ẩn</label>
-        <label class="ck"><input type="checkbox" id="aAutoGamePrefs" ${ac.autoApplyGamePrefs !== false ? 'checked' : ''} /> ⚙️ Tự áp dụng thiết lập nhẹ chuẩn (ẩn skill, đồng đội, lowFx)</label>
-        <label class="ck"><input type="checkbox" id="aSellJunk" ${ac.autoSellJunk !== false ? 'checked' : ''} /> 🗑️ Tự động bán đồ rác (nút game mỗi 10p)</label>
-        <div class="form-row"><span class="lbl">Sau xong HĐ ngày:</span>
-          <select id="aAfterAction">
-            <option value="FARM" ${afterActionVal === 'FARM' ? 'selected' : ''}>Luyện công (chọn map)</option>
-            <option value="TOWER" ${afterActionVal === 'TOWER' ? 'selected' : ''}>🗼 Leo Tháp 1000 tầng</option>
-            <option value="OFF" ${afterActionVal === 'OFF' ? 'selected' : ''}>Tắt (dừng / nhường slot)</option>
-          </select>
-        </div>
-        <div class="form-row"><span class="lbl">Map Luyện công:</span>
-          <select id="aFarmMap">
-            <option value="Mạc Bắc Thảo Nguyên" ${ac.farmMap === 'Mạc Bắc Thảo Nguyên' ? 'selected' : ''}>Mạc Bắc Thảo Nguyên</option>
-            <option value="Vi sơn đảo" ${ac.farmMap === 'Vi sơn đảo' ? 'selected' : ''}>Vi sơn đảo</option>
-          </select>
+          <label class="ck"><input type="checkbox" id="aFarmAutoLv" ${ac.farmAutoByLevel !== false ? 'checked' : ''} /> Tự chọn Map luyện công theo cấp</label>
+          <div class="form-row"><span class="lbl">Map Luyện công (39):</span>
+            <select id="aFarmMap" style="flex:1">${mapOptsHtml}</select>
+          </div>
         </div>
       </fieldset>
     </div>
   `;
-
-  const updateDnlHint = () => {
-    const order = collectCheckedDnlList();
-    const hEl = document.getElementById('aDnlOrderHint');
-    if (hEl) hEl.textContent = order.length ? `Đã chọn đổi (${order.length} món): ${order.join(' · ')}` : 'Đang tắt đổi nguyên liệu thừa';
-  };
-  document.querySelectorAll('.dnlCat').forEach((el) => el.addEventListener('change', updateDnlHint));
-  updateDnlHint();
 }
 
 function renderMailTab(body, acc) {
@@ -825,12 +805,12 @@ function renderMailTab(body, acc) {
     return;
   }
   const tc = draftAcc.transferConfig || {};
-  const cats = new Set(Array.isArray(tc.categories) && tc.categories.length > 0 ? tc.categories : ['dophotim']);
+  const cats = new Set(Array.isArray(tc.categories) && tc.categories.length > 0 ? tc.categories : ['knb']);
   body.innerHTML = `
-    <fieldset><legend>${acc.role === 'MAIN' ? 'Nhận &amp; Chuyển tiếp Thư · ' : 'Cấu hình dồn Thư về Nick Chính · '}${esc(acc.charName || acc.username)}</legend>
+    <fieldset><legend>${acc.role === 'MAIN' ? 'Nhận & Chuyển tiếp Thư · ' : 'Cấu hình dồn Thư về Nick Chính · '}${esc(acc.charName || acc.username)}</legend>
       <div class="grid-2">
         <div>
-          <label class="ck"><input type="checkbox" id="tEnabled" ${tc.enabled ? 'checked' : ''} /> ${acc.role === 'MAIN' ? 'Tự động thu Thư &amp; gửi tiếp KNB/đồ đi' : 'Tự dồn KNB &amp; vật phẩm qua Thư về Main'}</label>
+          <label class="ck"><input type="checkbox" id="tEnabled" ${tc.enabled !== false ? 'checked' : ''} /> ${acc.role === 'MAIN' ? 'Tự động thu Thư' : 'Tự dồn KNB &amp; vật phẩm qua Thư về Main'}</label>
           <label class="ck"><input type="checkbox" id="tAfterDaily" ${tc.transferAfterDaily !== false ? 'checked' : ''} /> Dồn ngay khi xong HĐ ngày (trước khi Đổi ca / Out)</label>
           <div class="form-row"><span class="lbl">Tên NV nhận thư:</span><input type="text" id="tMainName" value="${esc(tc.targetMainCharName || '')}" placeholder="${acc.role === 'MAIN' ? 'Trống = chỉ nhận thư từ Clone' : 'Trống = tự lấy Nick Chính'}" style="width:170px" /></div>
           <div class="form-row"><span class="lbl">Chu kỳ kiểm tra (phút):</span><input type="number" id="tInterval" min="10" value="${tc.intervalMinutes || 60}" style="width:85px" /></div>
@@ -840,18 +820,11 @@ function renderMailTab(body, acc) {
           </div>
         </div>
         <div>
-          <div style="font-weight:600;margin-bottom:4px;">Vật phẩm gửi kèm Thư (mặc định: chỉ Đồ phổ + KNB không khóa):</div>
-          <div class="grid-2" style="gap:2px 10px;">
-            <label class="ck"><input type="checkbox" class="tCat" value="dophotim" ${cats.has('dophotim') ? 'checked' : ''} /> <b>Đồ phổ các loại</b></label>
-            <label class="ck"><input type="checkbox" class="tCat" value="vlmt" ${cats.has('vlmt') ? 'checked' : ''} /> Võ Lâm Mật Tịch</label>
-            <label class="ck"><input type="checkbox" class="tCat" value="ttk" ${cats.has('ttk') ? 'checked' : ''} /> Tẩy Tủy Kinh</label>
-            <label class="ck"><input type="checkbox" class="tCat" value="rngua" ${cats.has('rngua') ? 'checked' : ''} /> Rương Ngựa</label>
-            <label class="ck"><input type="checkbox" class="tCat" value="hkmp" ${cats.has('hkmp') ? 'checked' : ''} /> Phôi / Đồ HKMP</label>
-            <label class="ck"><input type="checkbox" class="tCat" value="hk" ${cats.has('hk') ? 'checked' : ''} /> Đồ Hoàng Kim</label>
-            <label class="ck"><input type="checkbox" class="tCat" value="bk" ${cats.has('bk') ? 'checked' : ''} /> Đồ Bạch Kim</label>
-            <label class="ck"><input type="checkbox" class="tCat" value="htbt" ${cats.has('htbt') ? 'checked' : ''} /> Huyền Tinh / Bảo Thạch</label>
-          </div>
-          <div class="note">Mặc định chỉ gửi KNB không khóa &amp; Đồ phổ qua Hòm Thư nội bộ (an toàn 0% bị cướp).</div>
+          <div style="font-weight:600;margin-bottom:4px;">Tài nguyên gửi kèm Thư (Server-Truth volamidle.vn):</div>
+          <label class="ck"><input type="checkbox" class="tCat" value="knb" ${cats.has('knb') ? 'checked' : ''} /> <b>KNB không khóa</b> (trên ngưỡng gửi)</label>
+          <label class="ck"><input type="checkbox" class="tCat" value="gold" ${cats.has('gold') || cats.has('bac') ? 'checked' : ''} /> Bạc (từ 100.000 trở lên)</label>
+          <label class="ck"><input type="checkbox" class="tCat" value="items" ${cats.has('items') || cats.has('dophotim') ? 'checked' : ''} /> Trang bị &amp; vật phẩm không khóa trong rương</label>
+          <div class="note" style="margin-top:6px;">Dùng API Hòm Thư trực tiếp (<code>/api/mail/send</code> &amp; <code>/api/mail/&lt;id&gt;/claim</code>), tự bỏ qua đồ khóa &amp; Hồng Bao.</div>
         </div>
       </div>
     </fieldset>
@@ -862,92 +835,44 @@ function renderTowerTab(body, acc) {
   if (!draftSettings) resetDraftSettings();
   const ac = draftAcc?.autoConfig || {};
   const s = draftSettings || state.settings || {};
-  const onlyOn = Boolean(ac.thapNeDon);
-  const rawMode = String(ac.thapAfterMode || 'AUTO').toUpperCase().trim();
-  const modeVal = ['AUTO', 'NORMAL', 'ORBIT', 'CORNER'].includes(rawMode) ? rawMode : 'AUTO';
-  const styleVal = ac.thapNeDonStyle || 'AUTO';
-  const speedVal = ac.thapOrbitSpeed || 'FAST';
-  const sectMeta = acc ? formatVnSectBadge(acc, acc.runtime || {}) : { badge: '', sectName: '', mainSkill: '', style: '' };
-  const recModeText = sectMeta.style === 'ranged'
-    ? '🌀 Né quái (phái/chiêu đánh xa)'
-    : (sectMeta.style === 'melee' ? '⚔️ Đánh bình thường (phái/chiêu đánh gần)' : '🤖 Tự động theo chiêu/phái khi vào game');
-  const sectInfoText = sectMeta.sectName
-    ? `${sectMeta.sectName}${sectMeta.mainSkill ? ` · ${sectMeta.mainSkill}` : ''}${sectMeta.badge ? ` (${sectMeta.badge})` : ''}`
-    : (sectMeta.badge || 'Chưa quét phái');
+  const kiteVal = ['auto', 'melee', 'ranged', 'corner', 'off'].includes(ac.towerKiteMode) ? ac.towerKiteMode : 'auto';
+  const curSkill = String(ac.mainSkillName || '');
+  const skillOptsHtml = ['<option value="">-- Tự động (theo phái / mặc định) --</option>']
+    .concat(DSTK_ATTACK_SKILLS.map((sk) => `<option value="${esc(sk.name)}" ${sk.name.toLowerCase() === curSkill.toLowerCase() ? 'selected' : ''}>${esc(sk.label)}</option>`)).join('');
 
   body.innerHTML = `
     <div class="grid-2">
-      <fieldset><legend>Leo Tháp 1000 tầng · ${esc(acc ? (acc.charName || acc.username) : 'Chưa chọn')}</legend>
-        <label class="ck"><input type="checkbox" id="aThapOnly" ${onlyOn ? 'checked' : ''} /> 🗼 Chỉ Leo Tháp (bỏ qua mọi hoạt động ngày khác)</label>
-        <div class="note" style="margin:2px 0 6px;color:#0b5cad;">💡 <b>${esc(sectInfoText)}</b> → Khuyên dùng: <b>${recModeText}</b></div>
+      <fieldset><legend>Leo Tháp vô tận &amp; Thả diều · ${esc(acc ? (acc.charName || acc.username) : 'Chưa chọn')}</legend>
         <div class="form-row"><span class="lbl">Kiểu đánh Leo Tháp:</span>
-          <select id="aThapMode">
-            <option value="AUTO" ${modeVal === 'AUTO' ? 'selected' : ''}>🤖 Tự chọn theo phái (Khuyên dùng${sectMeta.style === 'ranged' ? ': Né quái' : (sectMeta.style === 'melee' ? ': Đánh thường' : '')})</option>
-            <option value="NORMAL" ${modeVal === 'NORMAL' ? 'selected' : ''}>⚔️ Đánh bình thường${sectMeta.style === 'melee' ? ' (Khuyên dùng)' : ''}</option>
-            <option value="ORBIT" ${modeVal === 'ORBIT' ? 'selected' : ''}>🌀 Né quái (Chạy vòng tròn)${sectMeta.style === 'ranged' ? ' (Khuyên dùng)' : ''}</option>
-            <option value="CORNER" ${modeVal === 'CORNER' ? 'selected' : ''}>📐 Ôm góc (Chạy sát góc đánh ra)</option>
+          <select id="aTowerKiteMode">
+            <option value="auto" ${kiteVal === 'auto' ? 'selected' : ''}>🤖 Tự nhận diện theo Chiêu đánh chính</option>
+            <option value="melee" ${kiteVal === 'melee' ? 'selected' : ''}>⚔️ Cận chiến (MELEE)</option>
+            <option value="ranged" ${kiteVal === 'ranged' ? 'selected' : ''}>🌀 Thả diều tầm xa (RANGED)</option>
+            <option value="corner" ${kiteVal === 'corner' ? 'selected' : ''}>📐 Ôm góc (CORNER)</option>
+            <option value="off" ${kiteVal === 'off' ? 'selected' : ''}>Tắt né đòn</option>
           </select>
         </div>
-        <div class="form-row"><span class="lbl">Tầm đánh né vòng:</span>
-          <select id="aThapStyle">
-            <option value="AUTO" ${styleVal === 'AUTO' ? 'selected' : ''}>Tự nhận diện theo chiêu / phái</option>
-            <option value="RANGED" ${styleVal === 'RANGED' ? 'selected' : ''}>Đánh xa (vòng rộng)</option>
-            <option value="MELEE" ${styleVal === 'MELEE' ? 'selected' : ''}>Đánh gần (vòng sát)</option>
-          </select>
+        <div class="form-row"><span class="lbl">Chiêu đánh chính (47):</span>
+          <select id="aMainSkill" style="flex:1">${skillOptsHtml}</select>
         </div>
-        <div class="form-row"><span class="lbl">Tốc độ di chuyển né:</span>
-          <select id="aThapSpeed">
-            <option value="NORMAL" ${speedVal === 'NORMAL' ? 'selected' : ''}>Vừa</option>
-            <option value="FAST" ${speedVal === 'FAST' ? 'selected' : ''}>⚡ Nhanh (Khuyên dùng)</option>
-            <option value="TURBO" ${speedVal === 'TURBO' ? 'selected' : ''}>🚀 Siêu nhanh</option>
-          </select>
-        </div>
-        <div class="form-row"><span class="lbl">Hết 1000 tầng Tháp:</span>
-          <select id="aThapHet">
-            <option value="FARM" ${ac.onlyTowerHetAction !== 'SAT_THU' ? 'selected' : ''}>Luyện công - Chọn map</option>
-            <option value="SAT_THU" ${ac.onlyTowerHetAction === 'SAT_THU' ? 'selected' : ''}>Đánh Boss ST → Luyện công</option>
-          </select>
-        </div>
-        <div class="note" id="aTowerHint"></div>
+        <div class="note" style="margin-top:6px;">Tháp trên <code>volamidle.vn</code> là vô tận; khi chọn <b>Sau xong HĐ ngày = Leo Tháp</b> ở tab Auto, nhân vật sẽ tự leo &amp; thả diều theo chiêu đã chọn.</div>
       </fieldset>
 
-      <fieldset><legend>Boss Hoàng Kim toàn cục (12:00 · 15:30 · 19:30 · 22:00)</legend>
-        <label class="ck"><input type="checkbox" id="setBossHkOn" ${s.bossHkSchedulerEnabled !== false ? 'checked' : ''} /> Tự động ưu tiên Boss Hoàng Kim (chuyển Luyện công tổ đội)</label>
+      <fieldset><legend>Boss Hoàng Kim toàn cục (12:00 · 20:00 giờ VN)</legend>
+        <label class="ck"><input type="checkbox" id="setBossHkOn" ${s.bossHkSchedulerEnabled !== false ? 'checked' : ''} /> Tự động ưu tiên Boss Hoàng Kim (12:00 &amp; 20:00)</label>
         <div class="form-row"><span class="lbl">Chiến thuật Boss:</span>
           <select id="setBossHkMode">
             <option value="AUTO" ${s.bossHkMode === 'AUTO' || !s.bossHkMode ? 'selected' : ''}>Tự động (1 IP: Tiếp sức / Đa IP: Bung full)</option>
             <option value="RELAY_WAVE" ${s.bossHkMode === 'RELAY_WAVE' ? 'selected' : ''}>Phương án A: Tiếp sức 2 đợt (1 IP)</option>
-            <option value="ALL_GROUPS_BURST" ${s.bossHkMode === 'ALL_GROUPS_BURST' ? 'selected' : ''}>Phương án B: Bung song song mọi nhóm IP</option>
+            <option value="ALL_GROUPS_BURST" ${s.bossHkMode === 'ALL_GROUPS_BURST' ? 'selected' : ''}>Phương án B: Bung toàn bộ cụm Proxy/VPN</option>
           </select>
         </div>
-        <div class="form-row"><span class="lbl">Vào chờ trước (phút):</span><input type="number" id="setBossHkPrep" min="1" max="10" value="${s.bossHkPrepMinutes ?? 3}" style="width:62px" />
-          <span class="note" style="margin:0 0 0 6px;">Giới hạn đánh (0=chờ chết):</span><input type="number" id="setBossHkMaxFight" min="0" max="30" value="${s.bossHkMaxFightMinutes ?? 0}" style="width:62px" />
-        </div>
-        <div class="form-row"><span class="lbl">Số tab tối đa đa Proxy:</span><input type="number" id="setBossHkBurstTabs" min="2" max="16" value="${s.bossHkBurstMaxTabs ?? 8}" style="width:62px" /></div>
+        <div class="form-row"><span class="lbl">Chuẩn bị trước (phút):</span><input type="number" id="setBossHkPrep" min="1" max="10" value="${s.bossHkPrepMinutes ?? 3}" style="width:65px" /> <span class="note" style="margin:0">Đánh tối đa (0 = hết Boss):</span> <input type="number" id="setBossHkMaxFight" min="0" max="30" value="${s.bossHkMaxFightMinutes ?? 0}" style="width:65px" /></div>
+        <div class="form-row"><span class="lbl">Giới hạn tab Bung full:</span><input type="number" id="setBossHkBurstTabs" min="4" max="128" value="${s.bossHkBurstMaxTabs ?? 8}" style="width:75px" /></div>
+        <div class="note">Mỗi ngày 2 khung giờ Boss Hoàng Kim: <b>12:00</b> và <b>20:00</b> (giờ Việt Nam).</div>
       </fieldset>
     </div>
   `;
-
-  const syncHint = () => {
-    const m = document.getElementById('aThapMode')?.value || 'AUTO';
-    const sp = document.getElementById('aThapSpeed')?.value || 'FAST';
-    const styleEl = document.getElementById('aThapStyle');
-    const speedEl = document.getElementById('aThapSpeed');
-    const usesMove = (m === 'ORBIT' || m === 'CORNER' || m === 'AUTO');
-    if (styleEl) styleEl.disabled = !usesMove;
-    if (speedEl) speedEl.disabled = !usesMove;
-    const h = document.getElementById('aTowerHint');
-    if (h) {
-      if (m === 'AUTO') h.textContent = `Đang chọn Tự động theo phái (${recModeText}).`;
-      else if (m === 'CORNER') h.textContent = `Đang chọn Ôm góc an toàn (tốc độ ${sp}) — đứng góc tránh bị quái quây và luôn bật Auto.`;
-      else if (m === 'ORBIT') h.textContent = `Đang chọn Né quái (tốc độ ${sp}) — chạy vòng tròn tránh góc/cạnh và luôn bật Auto.`;
-      else h.textContent = 'Đang chọn Đánh bình thường trong Tháp (tối đa tiết kiệm CPU/RAM).';
-    }
-  };
-  document.getElementById('aThapOnly')?.addEventListener('change', syncHint);
-  document.getElementById('aThapMode')?.addEventListener('change', syncHint);
-  document.getElementById('aThapSpeed')?.addEventListener('change', syncHint);
-  syncHint();
 }
 
 function renderAccIpTab(body, acc) {
@@ -972,13 +897,6 @@ function renderAccIpTab(body, acc) {
             <div class="form-row"><span class="lbl" style="min-width:85px">Ca cố định:</span><input type="number" id="fShift" min="0" value="${d.shiftGroup || 0}" style="flex:1" /></div>
           </div>
           <div class="form-row"><span class="lbl" style="min-width:85px">Nick Chính:</span><select id="fMainId" style="flex:1">${mainOpts}</select></div>
-          <div class="form-row"><span class="lbl" style="min-width:85px">Máy chủ:</span>
-            <select id="fServer" style="flex:1">
-              <option value="" ${!d.autoConfig?.preferredServer ? 'selected' : ''}>Tự động (theo game)</option>
-              <option value="Bạch Kim" ${d.autoConfig?.preferredServer === 'Bạch Kim' ? 'selected' : ''}>Bạch Kim</option>
-              <option value="Đồ Xanh" ${d.autoConfig?.preferredServer === 'Đồ Xanh' ? 'selected' : ''}>Đồ Xanh</option>
-            </select>
-          </div>
           <label class="ck"><input type="checkbox" id="fKeepRunning" ${d.keepRunningAfterDaily ? 'checked' : ''} /> 📌 Giữ chạy sau khi hết hoạt động ngày (không tự out)</label>
           <div class="form-row" style="margin-top:6px;">
             <button type="button" class="sm" data-acc-act="move-up">▲ Đẩy lên</button>
@@ -989,7 +907,7 @@ function renderAccIpTab(body, acc) {
         ` : `<div class="note">Chưa chọn tài khoản.</div>`}
       </fieldset>
 
-      <fieldset><legend>Nhóm IP / Proxy &amp; Sắp xếp danh sách (≤ ${state.settings?.maxAccountsPerIp || 8} acc / IP)</legend>
+      <fieldset><legend>Nhóm IP / Proxy &amp; Sắp xếp danh sách (≤ ${state.settings?.maxAccountsPerIp || 4} acc / IP)</legend>
         <div class="form-row" style="margin-bottom:6px;">
           <label class="ck" style="margin:0 10px 0 0;"><input type="checkbox" id="chkPinRunningTop" ${pinRunningTop ? 'checked' : ''} /> 📌 Ghim đang chạy lên đầu</label>
           <select id="selQuickSort">
@@ -1236,12 +1154,12 @@ function renderAndroidTab(body) {
             <option value="FIXED_SHIFT" ${s.schedulerMode === 'FIXED_SHIFT' ? 'selected' : ''}>Xoay ca cứng theo phút</option>
           </select>
         </div>
-        <div class="form-row"><span class="lbl">Giới hạn IP / Tab / Trễ:</span><input type="number" id="setMaxPerIp" min="1" max="8" value="${s.maxAccountsPerIp ?? 8}" style="width:46px" title="Số tài khoản tối đa chạy cùng lúc trên 1 IP (1–8)" /> /IP · <input type="number" id="setMaxTabs" min="0" max="24" value="${s.maxConcurrentTabs ?? 4}" style="width:52px" title="Tổng tab tối đa trên điện thoại (4–8 mượt & tiết kiệm pin, tới 24 khi dùng nhiều Proxy)" /> tab · <input type="number" id="setStagger" min="1000" max="30000" value="${s.staggerLoginMs || 5000}" style="width:66px" /> ms</div>
+        <div class="form-row"><span class="lbl">Giới hạn IP / Tab / Trễ:</span><input type="number" id="setMaxPerIp" min="1" max="4" value="${s.maxAccountsPerIp ?? 4}" style="width:46px" title="Số tài khoản tối đa chạy cùng lúc trên 1 IP (1–4)" /> /IP · <input type="number" id="setMaxTabs" min="0" max="24" value="${s.maxConcurrentTabs ?? 4}" style="width:52px" title="Tổng tab tối đa trên điện thoại (4–8 mượt & tiết kiệm pin, tới 24 khi dùng nhiều Proxy)" /> tab · <input type="number" id="setStagger" min="1000" max="30000" value="${s.staggerLoginMs || 5000}" style="width:66px" /> ms</div>
         <div class="form-row"><span class="lbl">Ca (p) / Làm mới / Giới hạn:</span><input type="number" id="setShiftMin" min="10" max="720" value="${s.shiftDurationMinutes || 90}" style="width:56px" /> / <input type="number" id="setReload" min="30" max="1440" value="${s.softReloadMinutes || 60}" style="width:58px" /> / <input type="number" id="setMaxAccMin" min="15" max="720" value="${s.maxMinutesPerAccount || 120}" style="width:58px" /> p</div>
         <label class="ck"><input type="checkbox" id="setShiftOn" ${s.shiftRotationEnabled !== false ? 'checked' : ''} /> Bật tự Xoay ca khi vượt giới hạn acc / IP</label>
         <label class="ck"><input type="checkbox" id="setShiftEarly" ${s.autoSwitchWhenDailyDone !== false ? 'checked' : ''} /> Đổi ca sớm ngay khi xong hoạt động &amp; đã dồn Thư</label>
         <label class="ck"><input type="checkbox" id="setMainYield" ${s.mainYieldSlotWhenDone !== false ? 'checked' : ''} /> Tài khoản Main cũng tự out nhường slot khi xong</label>
-        <label class="ck" style="color:#0b5cad;font-weight:600;"><input type="checkbox" id="setSmartScale8to16" ${s.smartScale8to16 ? 'checked' : ''} /> 🔄 Chế độ thông minh 8 &lt;-&gt; 16 (tự co tab khi xong ngày giảm RAM/CPU, mở full giờ Boss HK)</label>
+        <label class="ck" style="color:#0b5cad;font-weight:600;"><input type="checkbox" id="setSmartScale8to16" ${s.smartScale8to16 ? 'checked' : ''} /> 🔄 Chế độ thông minh 4 &lt;-&gt; 8 (tự co tab khi xong ngày giảm RAM/CPU, mở full giờ Boss HK)</label>
       </fieldset>
     </div>
   `;
@@ -2132,7 +2050,7 @@ document.getElementById('btnAddProxy').onclick = async () => {
       name: document.getElementById('pxName').value.trim(),
       scheme: document.getElementById('pxScheme')?.value || 'socks5',
       rawProxy: document.getElementById('pxRaw').value.trim(),
-      maxOnline: Number(document.getElementById('pxMax').value || 8),
+      maxOnline: Number(document.getElementById('pxMax').value || 4),
       autoPool: Boolean(document.getElementById('pxAutoPool')?.checked ?? true)
     });
     document.getElementById('pxName').value = '';
@@ -2173,8 +2091,8 @@ async function refreshUpdateStatus(force = false) {
     const st = await api(`/api/system/update-status${force ? '?force=1' : ''}`);
     const badge = document.getElementById('buildBadge');
     if (badge) {
-      badge.dataset.baseText = `Clone Android pages.dev ${st.currentReleaseTag || st.currentVersion || ''} · Multi-WebView`;
-      badge.textContent = `${badge.dataset.baseText} · ≤${state.settings?.maxAccountsPerIp || 8}/IP`;
+      badge.dataset.baseText = `Clone Android ĐSTK ${st.currentReleaseTag || st.currentVersion || ''} · Multi-WebView`;
+      badge.textContent = `${badge.dataset.baseText} · ≤${state.settings?.maxAccountsPerIp || 4}/IP`;
     }
     const btn = document.getElementById('btnUpdateApp');
     if (btn) {

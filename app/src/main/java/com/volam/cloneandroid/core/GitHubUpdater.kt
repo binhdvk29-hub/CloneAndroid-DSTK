@@ -294,7 +294,7 @@ class GitHubUpdater(
                     out.put("githubTargetId", tag)
                     out.put("githubDownloadUrl", if (useApk) apkUrl else jsUrl)
                     out.put("githubAssetName", if (useApk) apkName else jsName)
-                    out.put("githubNotes", "Clone Android pages.dev $tag")
+                    out.put("githubNotes", "Clone Android ĐSTK $tag")
                     return out
                 }
             }

@@ -522,10 +522,10 @@
     <span class="sep"></span>
     <button id="btnAddAcc" title="Thêm 1 tài khoản mới">＋ Thêm</button>
     <button id="btnBulkImport" title="Nhập / Xuất danh sách nhiều tài khoản (PC &amp; Android)">📋 Nhập nhiều</button>
-    <button id="btnStartAll" class="primary" title="Chạy tất cả (cuốn chiếu ≤ 8 acc/IP)">⏩ Chạy tất cả</button>
+    <button id="btnStartAll" class="primary" title="Chạy tất cả (cuốn chiếu ≤ 4 acc/IP)">⏩ Chạy tất cả</button>
     <button id="btnStopAll" title="Dừng toàn bộ tab đang chạy">⏹ Dừng hết</button>
     <span class="sep"></span>
-    <button id="btnProxyMgr" title="Quản lý Proxy HTTP/SOCKS5 (≤ 8 acc/IP)">🌐 Proxy / IP</button>
+    <button id="btnProxyMgr" title="Quản lý Proxy HTTP/SOCKS5 (≤ 4 acc/IP)">🌐 Proxy / IP</button>
     <button id="btnFreeRam" title="Dọn RAM WebView &amp; diệt nhân rảnh">🧹 Dọn RAM</button>
     <button id="btnCompactPreset" title="Áp dụng Preset Farm Gọn KNB cho tất cả tài khoản">⚡ Farm gọn</button>
     <button id="btnSleepScreen" title="Tối màn hình OLED khi treo máy 24/7">🌑 Treo máy</button>
@@ -548,7 +548,7 @@
 
   <!-- Chân trang -->
   <div id="footer">
-    <span class="ver" id="buildBadge">Clone Android pages.dev · Multi-WebView · ≤8/IP</span>
+    <span class="ver" id="buildBadge">Clone Android ĐSTK · Multi-WebView · ≤4/IP</span>
     <button id="btnUpdateApp">🔄 Cập nhật GitHub</button>
     <span class="sp"></span>
     <span class="note" style="margin:0 6px 0 0;">Chạm đúp tên nhân vật để mở game · Thay đổi tự động lưu</span>
@@ -576,7 +576,7 @@
       </div>
       <div class="field"><label>Nhóm IP / Proxy</label><select id="newProxy"></select></div>
       <div class="field"><label>Tên nhân vật (tự nhận khi vào game)</label><input type="text" id="newChar" placeholder="Tùy chọn" /></div>
-      <div class="field"><label>Số Ca cố định (0 = tự chia ≤ 8/IP)</label><input type="number" id="newShift" min="0" value="0" /></div>
+      <div class="field"><label>Số Ca cố định (0 = tự chia ≤ 4/IP)</label><input type="number" id="newShift" min="0" value="0" /></div>
     </div>
     <label class="ck"><input type="checkbox" id="newKeepRunning" /> 📌 Giữ chạy sau khi hết tất cả hoạt động (không tự out nhường slot)</label>
   </div>
@@ -628,7 +628,7 @@
 <!-- Proxy Manager Dialog (HTTP / SOCKS5 only on Android) -->
 <dialog id="dlgProxy">
   <div class="dlg-head">
-    <h3>Quản lý Proxy HTTP / SOCKS5 (Tối đa 8 acc / IP)</h3>
+    <h3>Quản lý Proxy HTTP / SOCKS5 (Tối đa 4 acc / IP)</h3>
     <button class="sm" onclick="document.getElementById('dlgProxy').close()">✕</button>
   </div>
   <div class="dlg-body">
@@ -640,7 +640,7 @@
         <div class="field"><label>Chuỗi Proxy (ip:port:user:pass hoặc socks5://...)</label><input type="text" id="pxRaw" placeholder="103.1.2.3:21610:user:pass" /></div>
       </div>
       <div class="grid-3" style="margin-top:6px;">
-        <div class="field"><label>Giới hạn acc/IP (1-8)</label><input type="number" id="pxMax" value="8" min="1" max="8" /></div>
+        <div class="field"><label>Giới hạn acc/IP (1-4)</label><input type="number" id="pxMax" value="4" min="1" max="4" /></div>
         <div class="field" style="grid-column:span 2;display:flex;align-items:flex-end;padding-bottom:4px;"><label class="ck"><input type="checkbox" id="pxAutoPool" checked /> Tự chia tải Auto-Pool (tự động đẩy acc dư từ IP Gốc sang Proxy này)</label></div>
       </div>
       <button class="primary sm" id="btnAddProxy" style="margin-top:6px;">＋ Thêm Proxy</button>

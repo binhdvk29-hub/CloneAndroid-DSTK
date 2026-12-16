@@ -7,7 +7,8 @@ import java.text.Normalizer
 import java.util.UUID
 
 const val DEFAULT_GAME_URL = "https://volamidle.vn/"
-const val MAX_ACCOUNTS_PER_IP = 8
+const val MAX_ACCOUNTS_PER_IP = 4
+const val MAX_WORKER_SLOTS = 8
 const val DEFAULT_GITHUB_REPO = "binhdvk29-hub/CloneAndroid-DSTK"
 
 data class AutoConfig(
@@ -79,7 +80,25 @@ data class AutoConfig(
     val evChristmasBoss: Boolean = true,
     val evChristmasTree: Boolean = true,
     val evChristmasTreeHonor: Boolean = true,
-    val evSeasonalExchange: Boolean = false
+    val evSeasonalExchange: Boolean = false,
+    val afterDailyMode: String = "farm",
+    val farmZone: Int = 0,
+    val farmAlt: Int = 0,
+    val mainSkillName: String = "",
+    val targetPriority: String = "near",
+    val antiLagCorner: Boolean = true,
+    val antiLagDelaySec: Int = 12,
+    val autoUseTt: Boolean = true,
+    val autoUseTtsp: Boolean = true,
+    val autoUseQht: Boolean = false,
+    val autoBuyTt: Boolean = false,
+    val autoBuyTtsp: Boolean = false,
+    val autoBuyQht: Boolean = false,
+    val buyQtyTt: Int = 1,
+    val buyQtyTtsp: Int = 1,
+    val buyQtyQht: Int = 1,
+    val ensureAutoCombat: Boolean = true,
+    val autoRide: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("on", on)
@@ -151,6 +170,24 @@ data class AutoConfig(
         put("evChristmasTree", evChristmasTree)
         put("evChristmasTreeHonor", evChristmasTreeHonor)
         put("evSeasonalExchange", evSeasonalExchange)
+        put("afterDailyMode", afterDailyMode)
+        put("farmZone", farmZone)
+        put("farmAlt", farmAlt)
+        put("mainSkillName", mainSkillName)
+        put("targetPriority", targetPriority)
+        put("antiLagCorner", antiLagCorner)
+        put("antiLagDelaySec", antiLagDelaySec)
+        put("autoUseTt", autoUseTt)
+        put("autoUseTtsp", autoUseTtsp)
+        put("autoUseQht", autoUseQht)
+        put("autoBuyTt", autoBuyTt)
+        put("autoBuyTtsp", autoBuyTtsp)
+        put("autoBuyQht", autoBuyQht)
+        put("buyQtyTt", buyQtyTt)
+        put("buyQtyTtsp", buyQtyTtsp)
+        put("buyQtyQht", buyQtyQht)
+        put("ensureAutoCombat", ensureAutoCombat)
+        put("autoRide", autoRide)
     }
 
     fun mergePatch(patch: JSONObject): AutoConfig {
@@ -242,7 +279,25 @@ data class AutoConfig(
             evChristmasBoss = if (patch.has("evChristmasBoss")) patch.optBoolean("evChristmasBoss", evChristmasBoss) else evChristmasBoss,
             evChristmasTree = if (patch.has("evChristmasTree")) patch.optBoolean("evChristmasTree", evChristmasTree) else evChristmasTree,
             evChristmasTreeHonor = if (patch.has("evChristmasTreeHonor")) patch.optBoolean("evChristmasTreeHonor", evChristmasTreeHonor) else evChristmasTreeHonor,
-            evSeasonalExchange = if (patch.has("evSeasonalExchange")) patch.optBoolean("evSeasonalExchange", evSeasonalExchange) else evSeasonalExchange
+            evSeasonalExchange = if (patch.has("evSeasonalExchange")) patch.optBoolean("evSeasonalExchange", evSeasonalExchange) else evSeasonalExchange,
+            afterDailyMode = if (patch.has("afterDailyMode")) patch.optString("afterDailyMode", afterDailyMode) else afterDailyMode,
+            farmZone = if (patch.has("farmZone")) patch.optInt("farmZone", farmZone).coerceAtLeast(0) else farmZone,
+            farmAlt = if (patch.has("farmAlt")) patch.optInt("farmAlt", farmAlt).coerceAtLeast(0) else farmAlt,
+            mainSkillName = if (patch.has("mainSkillName")) patch.optString("mainSkillName", mainSkillName).trim() else mainSkillName,
+            targetPriority = if (patch.has("targetPriority")) patch.optString("targetPriority", targetPriority) else targetPriority,
+            antiLagCorner = if (patch.has("antiLagCorner")) patch.optBoolean("antiLagCorner", antiLagCorner) else antiLagCorner,
+            antiLagDelaySec = if (patch.has("antiLagDelaySec")) patch.optInt("antiLagDelaySec", antiLagDelaySec).coerceIn(5, 120) else antiLagDelaySec,
+            autoUseTt = if (patch.has("autoUseTt")) patch.optBoolean("autoUseTt", autoUseTt) else autoUseTt,
+            autoUseTtsp = if (patch.has("autoUseTtsp")) patch.optBoolean("autoUseTtsp", autoUseTtsp) else autoUseTtsp,
+            autoUseQht = if (patch.has("autoUseQht")) patch.optBoolean("autoUseQht", autoUseQht) else autoUseQht,
+            autoBuyTt = if (patch.has("autoBuyTt")) patch.optBoolean("autoBuyTt", autoBuyTt) else autoBuyTt,
+            autoBuyTtsp = if (patch.has("autoBuyTtsp")) patch.optBoolean("autoBuyTtsp", autoBuyTtsp) else autoBuyTtsp,
+            autoBuyQht = if (patch.has("autoBuyQht")) patch.optBoolean("autoBuyQht", autoBuyQht) else autoBuyQht,
+            buyQtyTt = if (patch.has("buyQtyTt")) patch.optInt("buyQtyTt", buyQtyTt).coerceIn(1, 100) else buyQtyTt,
+            buyQtyTtsp = if (patch.has("buyQtyTtsp")) patch.optInt("buyQtyTtsp", buyQtyTtsp).coerceIn(1, 100) else buyQtyTtsp,
+            buyQtyQht = if (patch.has("buyQtyQht")) patch.optInt("buyQtyQht", buyQtyQht).coerceIn(1, 100) else buyQtyQht,
+            ensureAutoCombat = if (patch.has("ensureAutoCombat")) patch.optBoolean("ensureAutoCombat", ensureAutoCombat) else ensureAutoCombat,
+            autoRide = if (patch.has("autoRide")) patch.optBoolean("autoRide", autoRide) else autoRide
         )
     }
 
@@ -338,7 +393,7 @@ data class TransferConfig(
     }
 
     companion object {
-        val DEFAULT_CATEGORIES = listOf("knb", "dophotim")
+        val DEFAULT_CATEGORIES = listOf("knb")
         val LEGACY_DEFAULT_CATEGORIES = setOf("vlmt", "ttk", "rngua", "hkmp", "hk", "bk", "dophotim")
 
         fun isLegacyDefaultCategories(cats: List<String>): Boolean {

@@ -2485,24 +2485,46 @@
   function mapAutoConfig(raw) {
     var c = raw && typeof raw === 'object' ? raw : {};
     var out = Object.assign({}, c);
-    // Map legacy/shared UI keys to v622 autopilot keys
     if (typeof c.enabled === 'boolean') out.enabled = c.enabled;
+    else if (typeof c.on === 'boolean') out.enabled = c.on;
     if (typeof c.doDailyGifts === 'boolean') out.doDailyGifts = c.doDailyGifts;
+    else if (typeof c.qua === 'boolean') out.doDailyGifts = c.qua;
     if (typeof c.doQuestHelper === 'boolean') out.doQuestHelper = c.doQuestHelper;
+    else if (typeof c.dt === 'boolean') out.doQuestHelper = c.dt;
     else if (typeof c.doDaTau === 'boolean') out.doQuestHelper = c.doDaTau;
     if (typeof c.doDungeon === 'boolean') out.doDungeon = c.doDungeon;
+    else if (typeof c.pb === 'boolean') out.doDungeon = c.pb;
     if (typeof c.doWeeklyBoss === 'boolean') out.doWeeklyBoss = c.doWeeklyBoss;
-    if (typeof c.doWorldBossHk === 'boolean') out.doWorldBossHk = c.doWorldBossHk;
+    else if (typeof c.wb === 'boolean') out.doWeeklyBoss = c.wb;
     if (typeof c.doAssassinBoat === 'boolean') out.doAssassinBoat = c.doAssassinBoat;
-    if (typeof c.autoRewards === 'boolean') out.autoRewards = c.autoRewards;
-    if (typeof c.autoUseLdt === 'boolean') out.autoUseLdt = c.autoUseLdt;
+    else if (typeof c.st === 'boolean') out.doAssassinBoat = c.st;
+    if (typeof c.autoUseTt === 'boolean') out.autoUseTt = c.autoUseTt;
+    else if (typeof c.ttl === 'boolean') out.autoUseTt = c.ttl;
+    if (typeof c.autoBuyTt === 'boolean') out.autoBuyTt = c.autoBuyTt;
+    else if (typeof c.ttlMua === 'boolean') out.autoBuyTt = c.ttlMua;
+    if (typeof c.autoUseTtsp === 'boolean') out.autoUseTtsp = c.autoUseTtsp;
+    else if (typeof c.tt2 === 'boolean') out.autoUseTtsp = c.tt2;
+    if (typeof c.autoBuyTtsp === 'boolean') out.autoBuyTtsp = c.autoBuyTtsp;
+    else if (typeof c.tt2Mua === 'boolean') out.autoBuyTtsp = c.tt2Mua;
+    if (typeof c.autoUseQht === 'boolean') out.autoUseQht = c.autoUseQht;
+    else if (typeof c.qht === 'boolean') out.autoUseQht = c.qht;
+    if (typeof c.autoBuyQht === 'boolean') out.autoBuyQht = c.autoBuyQht;
+    else if (typeof c.qhtMua === 'boolean') out.autoBuyQht = c.qhtMua;
     if (typeof c.autoBuyLdt === 'boolean') out.autoBuyLdt = c.autoBuyLdt;
-    if (typeof c.evChristmasCheckIn === 'boolean') out.evChristmasCheckIn = c.evChristmasCheckIn;
-    if (typeof c.evChristmasEscort === 'boolean') out.evChristmasEscort = c.evChristmasEscort;
-    if (typeof c.evChristmasBoss === 'boolean') out.evChristmasBoss = c.evChristmasBoss;
-    if (typeof c.evChristmasTree === 'boolean') out.evChristmasTree = c.evChristmasTree;
-    if (typeof c.evChristmasTreeHonor === 'boolean') out.evChristmasTreeHonor = c.evChristmasTreeHonor;
-    if (typeof c.evSeasonalExchange === 'boolean') out.evSeasonalExchange = c.evSeasonalExchange;
+    else if (typeof c.ldtMua === 'boolean') out.autoBuyLdt = c.ldtMua;
+    if (typeof c.autoBuyKnbQty === 'number') out.autoBuyKnbQty = c.autoBuyKnbQty;
+    else if (typeof c.knbMua === 'number') out.autoBuyKnbQty = c.knbMua;
+    if (typeof c.autoSellTown === 'boolean') out.autoSellTown = c.autoSellTown;
+    else if (typeof c.autoSellJunk === 'boolean') out.autoSellTown = c.autoSellJunk;
+    if (typeof c.autoRewards === 'boolean') out.autoRewards = c.autoRewards;
+    else if (typeof c.dungDaiHongBao === 'boolean') out.autoRewards = c.dungDaiHongBao;
+    if (typeof c.afterDailyMode === 'string' && (c.afterDailyMode === 'farm' || c.afterDailyMode === 'tower')) {
+      out.afterDailyMode = c.afterDailyMode;
+    } else if (c.thap === true) {
+      out.afterDailyMode = 'tower';
+    } else {
+      out.afterDailyMode = 'farm';
+    }
     return out;
   }
 

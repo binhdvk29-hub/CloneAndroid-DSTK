@@ -243,7 +243,7 @@ class ConfigStore(private val dataDir: File) {
 
     fun exportAccountsText(): String = synchronized(lock) {
         val sb = StringBuilder()
-        sb.appendLine("# Clone PC / Android pages.dev - File luu danh sach tai khoan")
+        sb.appendLine("# Clone PC / Android DSTK - File luu danh sach tai khoan")
         sb.appendLine("# Dinh dang: username|password|role(MAIN/CLONE)|proxyGroupId|charName|keepRunning(1/0)")
         for (acc in accounts) {
             sb.append(acc.username).append('|')

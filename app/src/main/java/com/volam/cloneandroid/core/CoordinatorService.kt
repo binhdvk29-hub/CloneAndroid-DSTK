@@ -33,6 +33,7 @@ import com.volam.cloneandroid.data.AutoConfig
 import com.volam.cloneandroid.data.ConfigStore
 import com.volam.cloneandroid.data.LogEntry
 import com.volam.cloneandroid.data.MAX_ACCOUNTS_PER_IP
+import com.volam.cloneandroid.data.MAX_WORKER_SLOTS
 import com.volam.cloneandroid.data.ProxyGroup
 import com.volam.cloneandroid.data.TransferConfig
 import com.volam.cloneandroid.data.WorkerRuntimeState
@@ -305,7 +306,7 @@ class CoordinatorService : Service() {
                 if (hint != null && now < hint.second) {
                     val hintCap = hint.first.coerceIn(1, g.maxOnline.coerceIn(1, MAX_ACCOUNTS_PER_IP))
                     if (hintCap < g.maxOnline) {
-                        g.copy(maxOnline = hintCap, lastError = "IP dùng chung thiết bị khác (tạm chia sẻ $hintCap/8)")
+                        g.copy(maxOnline = hintCap, lastError = "IP dùng chung thiết bị khác (tạm chia sẻ $hintCap/$MAX_ACCOUNTS_PER_IP)")
                     } else g
                 } else g
             } else {
@@ -514,7 +515,7 @@ class CoordinatorService : Service() {
         val used = slotConns.values.mapNotNull { sc ->
             if (sc.boundAccountIds.isNotEmpty()) sc.slotIndex else null
         }.toSet()
-        for (i in 1..MAX_ACCOUNTS_PER_IP) {
+        for (i in 1..MAX_WORKER_SLOTS) {
             if (!used.contains(i)) {
                 val sc = slotConns.computeIfAbsent(i) { SlotConn(it) }
                 cancelIdleKill(sc)
@@ -522,7 +523,7 @@ class CoordinatorService : Service() {
                 return i
             }
         }
-        throw IllegalStateException("Tất cả $MAX_ACCOUNTS_PER_IP slot WebView đều đang bận.")
+        throw IllegalStateException("Tất cả $MAX_WORKER_SLOTS slot WebView đều đang bận.")
     }
 
     private fun handleWorkerEvent(msg: Message) {
@@ -596,9 +597,9 @@ class CoordinatorService : Service() {
                             sharedDirectCapHint = confirmedInGame to (System.currentTimeMillis() + 10 * 60_000L)
                         }
                         ipCooldownUntil[accId] = System.currentTimeMillis() + 90_000L
-                        val waitErr = "Tạm chờ 90s do IP đủ 8 phiên (máy này: $confirmedInGame/$maxCap)"
+                        val waitErr = "Tạm chờ 90s do IP đủ $MAX_ACCOUNTS_PER_IP phiên (máy này: $confirmedInGame/$maxCap)"
                         val uName = accObj?.username ?: accId
-                        logMsg(accId, "⚠️ [$uName] Nhóm \"${grpObj?.name ?: curGrp}\" báo đủ 8 phiên (ip_du · máy này đang $confirmedInGame/$maxCap) → tạm nghỉ 90s tiết kiệm pin/RAM!", "warn")
+                        logMsg(accId, "⚠️ [$uName] Nhóm \"${grpObj?.name ?: curGrp}\" báo đủ $MAX_ACCOUNTS_PER_IP phiên (ip_du · máy này đang $confirmedInGame/$maxCap) → tạm nghỉ 90s tiết kiệm pin/RAM!", "warn")
                         scope.launch {
                             try {
                                 stopAccount(accId, gracefulLogout = false)
@@ -1178,7 +1179,7 @@ class CoordinatorService : Service() {
             rt.effectiveProxyGroupId = proxyGrpId
 
             val slotIdx = try {
-                if (rt.slotIndex in 1..MAX_ACCOUNTS_PER_IP) {
+                if (rt.slotIndex in 1..MAX_WORKER_SLOTS) {
                     val existingConn = slotConns[rt.slotIndex]
                     if (existingConn != null && (!useMultiProfile || existingConn.proxyGroupId == proxyGrpId || existingConn.boundAccountIds.isEmpty())) {
                         existingConn.proxyGroupId = proxyGrpId
@@ -1274,7 +1275,7 @@ class CoordinatorService : Service() {
         val slotIdx = rt.slotIndex
         var uyThacStarted = false
         val enableUyThac = allowUyThac && (acc?.autoConfig?.uyThacWhenOut == true)
-        if (slotIdx in 1..MAX_ACCOUNTS_PER_IP) {
+        if (slotIdx in 1..MAX_WORKER_SLOTS) {
             val sc = slotConns[slotIdx]
             val messenger = sc?.serviceMessenger
             if (messenger != null && messenger.binder.isBinderAlive) {
@@ -1340,7 +1341,7 @@ class CoordinatorService : Service() {
         var localJson = store.loadSessionSnapshot(accountId)?.toString() ?: "{}"
         var sessionJson = "{}"
 
-        if (rt.slotIndex in 1..MAX_ACCOUNTS_PER_IP) {
+        if (rt.slotIndex in 1..MAX_WORKER_SLOTS) {
             val messenger = slotConns[rt.slotIndex]?.serviceMessenger
             if (messenger != null && messenger.binder.isBinderAlive) {
                 val reqId = UUID.randomUUID().toString()
@@ -1439,7 +1440,7 @@ class CoordinatorService : Service() {
             syncMainCharNameToClones(acc.id, acc.charName, true)
             return JSONObject().put("charName", acc.charName).put("synced", true)
         }
-        if (rt.status == "RUNNING" && rt.slotIndex in 1..MAX_ACCOUNTS_PER_IP) {
+        if (rt.status == "RUNNING" && rt.slotIndex in 1..MAX_WORKER_SLOTS) {
             val messenger = slotConns[rt.slotIndex]?.serviceMessenger
             if (messenger != null) {
                 val reqId = UUID.randomUUID().toString()
@@ -1478,7 +1479,7 @@ class CoordinatorService : Service() {
     suspend fun runTransferForAccount(accountId: String, manual: Boolean = false): JSONObject {
         val acc = store.getAccount(accountId) ?: return JSONObject().put("ok", false).put("error", "Không tìm thấy tài khoản")
         val rt = runtimeFor(accountId)
-        if (rt.status != "RUNNING" || rt.slotIndex !in 1..MAX_ACCOUNTS_PER_IP) {
+        if (rt.status != "RUNNING" || rt.slotIndex !in 1..MAX_WORKER_SLOTS) {
             return JSONObject().put("ok", false).put("error", "Tài khoản chưa sẵn sàng trong game")
         }
         val smartState = rt.telemetry.optString("smartTgdState", "")
@@ -1566,7 +1567,7 @@ class CoordinatorService : Service() {
         val results = JSONArray()
         for (main in store.listAccounts().filter { it.role == "MAIN" }) {
             val rt = workers[main.id] ?: continue
-            if (rt.status != "RUNNING" || rt.slotIndex !in 1..MAX_ACCOUNTS_PER_IP) continue
+            if (rt.status != "RUNNING" || rt.slotIndex !in 1..MAX_WORKER_SLOTS) continue
             val messenger = slotConns[rt.slotIndex]?.serviceMessenger ?: continue
             val reqId = UUID.randomUUID().toString()
             val def = CompletableDeferred<Bundle>()
@@ -1612,7 +1613,7 @@ class CoordinatorService : Service() {
             } catch (_: Throwable) {}
             return
         }
-        if (rt.status != "RUNNING" || rt.slotIndex !in 1..MAX_ACCOUNTS_PER_IP) return
+        if (rt.status != "RUNNING" || rt.slotIndex !in 1..MAX_WORKER_SLOTS) return
         val messenger = slotConns[rt.slotIndex]?.serviceMessenger ?: return
         try {
             val m = Message.obtain(null, SlotProtocol.CMD_PUSH_AUTO).apply {
@@ -1651,7 +1652,7 @@ class CoordinatorService : Service() {
                     try { startAccount(acc.id) } catch (_: Exception) {}
                 }
             }
-            logMsg(null, "Đã khởi động điều phối Xoay Ca cố định (<= 8 acc/IP)")
+            logMsg(null, "Đã khởi động điều phối Xoay Ca cố định (<= 4 acc/IP)")
             emitState()
             return
         }
@@ -1661,7 +1662,7 @@ class CoordinatorService : Service() {
         val modeDesc = if (settings.schedulerMode == "KEEP_ALL_RUNNING") {
             "Đã khởi động điều phối Duy trì chạy tất cả các acc (tôn trọng trần IP & tab)"
         } else {
-            "Đã khởi động điều phối Cuốn Chiếu + Boss HK (<= 8 acc/IP)"
+            "Đã khởi động điều phối Cuốn Chiếu + Boss HK (<= 4 acc/IP)"
         }
         logMsg(null, modeDesc)
         emitState()
@@ -1931,7 +1932,7 @@ class CoordinatorService : Service() {
                             runTransferForAccount(acc.id)
                         }
                         stopAccount(acc.id, gracefulLogout = true)
-                        logMsg(acc.id, "📉 [8 <-> 16] [${acc.username}] Đã xong việc ngày → tự thoát giảm RAM/CPU")
+                        logMsg(acc.id, "📉 [4 <-> 8] [${acc.username}] Đã xong việc ngày → tự thoát giảm RAM/CPU")
                     }
                 }
             }
@@ -2542,7 +2543,7 @@ class CoordinatorService : Service() {
                     "Vào đánh nhưng chưa hạ kịp trong 30p (hết giờ Boss)"
                 (groupsMap[acc.proxyGroupId.ifBlank { "direct" }]?.maxOnline ?: 8) <= 0 ->
                     "Nhóm Proxy đang ngoại tuyến"
-                else -> "Chưa kịp đến lượt xoay ca 30p Boss HK (giới hạn 8 acc/IP)"
+                else -> "Chưa kịp đến lượt xoay ca 30p Boss HK (giới hạn 4 acc/IP)"
             }
             store.markAccountBossSlotMissed(acc.id, targetNorm, vnClock.vnDate, reason)
         }
