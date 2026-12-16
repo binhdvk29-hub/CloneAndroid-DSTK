@@ -472,6 +472,23 @@ object JsScripts {
   if (isVis(restartNotice)) {
     return { phase: 'RETRYING', action: 'Máy chủ đang khởi động lại (#serverRestartNotice)' };
   }
+  var eqNotice = document.getElementById('equipmentRecoveryNotice');
+  if (isVis(eqNotice)) {
+    var eqBtns = eqNotice.querySelectorAll('button');
+    var eqBtn = null;
+    for (var ei = 0; ei < eqBtns.length; ei++) {
+      if (/lưu bản gốc và khôi phục trang bị|khôi phục trang bị/i.test(eqBtns[ei].textContent || '')) {
+        eqBtn = eqBtns[ei];
+        break;
+      }
+    }
+    if (!eqBtn && eqBtns.length) eqBtn = eqBtns[0];
+    if (eqBtn && canClickCooled('eqRecover', 8000)) {
+      realClick(eqBtn);
+      return { phase: 'RETRYING', action: 'Tự chọn Lưu bản gốc và khôi phục trang bị (#equipmentRecoveryNotice)' };
+    }
+    return { phase: 'RETRYING', action: 'Đang chờ khôi phục trang bị (#equipmentRecoveryNotice)' };
+  }
 
   var appLoading = document.getElementById('appLoading');
   if (isVis(appLoading)) {

@@ -1017,31 +1017,45 @@
     const eqNotice = document.getElementById('equipmentRecoveryNotice');
     if (eqNotice && isVisible(eqNotice)) {
       const sqlTxt = (document.getElementById('sqliteStatus')?.textContent || '').replace(/\s+/g, ' ').trim();
-      if (/không hợp lệ|trùng trang bị|đã bị xóa|thế hệ save đã đổi|không thể tự khôi phục|không còn uid|chưa xác nhận|revision đã đổi|phiên chơi đã kết thúc/i.test(sqlTxt)) {
+      if (/phiên chơi đã kết thúc/i.test(sqlTxt)) {
         setAction(`Lỗi khôi phục trang bị: ${sqlTxt.slice(0, 60)}`);
         return true;
       }
       let lastEqAt = 0;
       let eqCnt = 0;
+      let eqWinStart = 0;
       try {
         lastEqAt = parseInt(sessionStorage.getItem('__vlm_equip_recover_at') || '0', 10) || 0;
         eqCnt = parseInt(sessionStorage.getItem('__vlm_equip_recover_cnt') || '0', 10) || 0;
+        eqWinStart = parseInt(sessionStorage.getItem('__vlm_equip_recover_win') || '0', 10) || 0;
       } catch (_) {}
-      if (eqCnt >= 2) {
-        setAction('Khôi phục trang bị 2 lần chưa xong — chờ kiểm tra');
+      if (!eqWinStart || now - eqWinStart > 600000) {
+        eqWinStart = now;
+        eqCnt = 0;
+      }
+      if (eqCnt >= 5) {
+        setAction('Khôi phục trang bị 5 lần chưa xong — chờ kiểm tra');
         return true;
       }
-      if (now - lastEqAt < 25000) return true;
-      const eqBtn = Array.from(eqNotice.querySelectorAll('button')).find((b) => /khôi phục trang bị/i.test(b.textContent || ''));
+      if (now - lastEqAt < 8000) return true;
+      const eqButtons = Array.from(eqNotice.querySelectorAll('button'));
+      const eqBtn = eqButtons.find((b) => /lưu bản gốc và khôi phục trang bị|khôi phục trang bị/i.test(b.textContent || '')) || eqButtons[0];
       if (eqBtn) {
         try {
           sessionStorage.setItem('__vlm_equip_recover_at', String(now));
           sessionStorage.setItem('__vlm_equip_recover_cnt', String(eqCnt + 1));
+          sessionStorage.setItem('__vlm_equip_recover_win', String(eqWinStart));
         } catch (_) {}
-        setAction('Tự khôi phục sai lệch trang bị...');
+        setAction('Tự chọn Lưu bản gốc và khôi phục trang bị');
         safeClick(eqBtn);
       }
       return true;
+    } else {
+      try {
+        if (sessionStorage.getItem('__vlm_equip_recover_cnt') !== '0') {
+          sessionStorage.setItem('__vlm_equip_recover_cnt', '0');
+        }
+      } catch (_) {}
     }
     return false;
   }

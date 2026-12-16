@@ -1042,6 +1042,8 @@ class ShiftSchedulerAndStoreTest {
         val login = JsScripts.buildLoginAndProbeScript("u", "p", "", "")
         assertTrue(login.contains("sessionEndedNotice"))
         assertTrue(login.contains("tabLockBox"))
+        assertTrue(login.contains("equipmentRecoveryNotice"))
+        assertTrue(login.contains("lưu bản gốc và khôi phục trang bị"))
 
         val uiHtmlFile = listOf(File("app/src/main/assets/ui/index.html"), File("src/main/assets/ui/index.html")).first { it.exists() }
         val uiJsFile = listOf(File("app/src/main/assets/ui/app.js"), File("src/main/assets/ui/app.js")).first { it.exists() }

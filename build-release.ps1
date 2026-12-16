@@ -17,7 +17,7 @@ if (-not $Version) {
     }
 }
 
-Write-Host "=== Clone Android DSTK v$Version Build ===" -ForegroundColor Cyan
+Write-Host "=== ĐSTK Clone v$Version Build ===" -ForegroundColor Cyan
 
 function Invoke-GradleSafe([string[]]$GradleArgs) {
     $needsSubst = $Root -match '[^\x00-\x7F]'
@@ -71,6 +71,6 @@ Write-Host "  JS Bundle: $OutZip"
 if ($Upload) {
     $Tag = "v$Version"
     Write-Host "Publishing GitHub Release $Tag..." -ForegroundColor Cyan
-    & gh release create $Tag $OutApk $OutZip --title "Clone Android DSTK $Tag" --notes "Release $Tag (AutoPilot vlmauto-dstk-100, Multi-Process WebView, Dynamic Queue + Boss HK)"
+    & gh release create $Tag $OutApk $OutZip --title "ĐSTK Clone $Tag" --notes "Release $Tag (AutoPilot vlmauto-dstk-100, Multi-Process WebView, Dynamic Queue + Boss HK)"
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
 }

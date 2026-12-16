@@ -2091,7 +2091,7 @@ async function refreshUpdateStatus(force = false) {
     const st = await api(`/api/system/update-status${force ? '?force=1' : ''}`);
     const badge = document.getElementById('buildBadge');
     if (badge) {
-      badge.dataset.baseText = `Clone Android ĐSTK ${st.currentReleaseTag || st.currentVersion || ''} · Multi-WebView`;
+      badge.dataset.baseText = `ĐSTK Clone ${st.currentReleaseTag || st.currentVersion || ''} · Multi-WebView`;
       badge.textContent = `${badge.dataset.baseText} · ≤${state.settings?.maxAccountsPerIp || 4}/IP`;
     }
     const btn = document.getElementById('btnUpdateApp');
