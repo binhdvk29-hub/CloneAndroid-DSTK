@@ -595,9 +595,10 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(preload.contains("window.Audio = function"))
         assertTrue(preload.contains("__vlmLowRamStyle"))
         assertTrue(preload.contains("window.__pcTrimDom"))
-        // Must keep native rAF/Date.now intact for nf() check and set __VLM_SKIP_DRAW__
+        // Must preserve 1.0x speed delta clamp (<= 155ms) and [native code] signature
         assertTrue(preload.contains("__VLM_SKIP_DRAW__"))
-        assertFalse(preload.contains("window.requestAnimationFrame ="))
+        assertTrue(preload.contains("Math.min(Math.max(0, elapsed), 155)"))
+        assertTrue(preload.contains("[native code]"))
         assertTrue(preload.contains("cv.width > 240"))
         assertFalse(preload.contains("ctx.fillText = noop;"))
 
@@ -1042,6 +1043,7 @@ class ShiftSchedulerAndStoreTest {
         val login = JsScripts.buildLoginAndProbeScript("u", "p", "", "")
         assertTrue(login.contains("sessionEndedNotice"))
         assertTrue(login.contains("tabLockBox"))
+        assertTrue(login.contains("heroName"))
         assertTrue(login.contains("equipmentRecoveryNotice"))
         assertTrue(login.contains("lưu bản gốc và khôi phục trang bị"))
 

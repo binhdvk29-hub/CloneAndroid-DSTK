@@ -10,7 +10,11 @@ import java.net.URL
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
 
-    fun interceptGameJsIfMatched(request: WebResourceRequest?, userAgent: String? = null): WebResourceResponse? {
+    fun interceptGameJsIfMatched(
+        request: WebResourceRequest?,
+        userAgent: String? = null,
+        cookieManager: CookieManager? = null
+    ): WebResourceResponse? {
         val url = request?.url?.toString() ?: return null
         if (url.startsWith("data:", true) || url.startsWith("blob:", true)) return null
         if (!GAME_JS_REGEX.containsMatchIn(url)) return null
@@ -22,7 +26,8 @@ object GamePatcher {
                 requestMethod = "GET"
                 val ua = userAgent ?: request.requestHeaders?.get("User-Agent")
                 if (!ua.isNullOrBlank()) setRequestProperty("User-Agent", ua)
-                val cookie = try { CookieManager.getInstance().getCookie(url) } catch (_: Throwable) { null }
+                val cm = cookieManager ?: CookieManager.getInstance()
+                val cookie = try { cm.getCookie(url) } catch (_: Throwable) { null }
                 if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
                 request.requestHeaders?.forEach { (k, v) ->
                     if (!k.equals("Accept-Encoding", true) && !k.equals("Cookie", true)) {

@@ -352,7 +352,7 @@ open class BaseSlotWorkerService : Service() {
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                GamePatcher.interceptGameJsIfMatched(request)?.let { return it }
+                GamePatcher.interceptGameJsIfMatched(request, cookieManager = sess.cookieManager())?.let { return it }
                 if (!sess.blockAssets || request == null) return super.shouldInterceptRequest(view, request)
                 val urlStr = request.url?.toString() ?: return null
                 if (urlStr.startsWith("data:") || urlStr.startsWith("blob:")) return null
@@ -454,7 +454,7 @@ open class BaseSlotWorkerService : Service() {
         if (!sess.isActive || sess.pollBusy) return
         sess.pollBusy = true
 
-        val probeScript = JsScripts.buildLoginAndProbeScript(sess.username, sess.password, sess.charName, sess.autoConfig.preferredServer)
+        val probeScript = JsScripts.buildLoginAndProbeScript(sess.username, sess.password, sess.charName, sess.autoConfig.preferredServer, sess.autoConfig.characterSlot)
         evalAsyncJs(sess, probeScript, 8000L) { wrap ->
             try {
                 if (!sess.isActive) return@evalAsyncJs

@@ -298,7 +298,61 @@ object JsScripts {
   } catch (eVis) {}
 
   window.__VLM_SKIP_DRAW__ = ${if (disableCanvasRender) "true" else "false"};
-  // Keep native rAF/Date.now intact for nf() check
+  try {
+    var origPerfNow = performance.now.bind(performance);
+    var origRaf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : null;
+    var origCancelRaf = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : null;
+    var targetInterval = $clampedMs;
+    var rafId = 1;
+    var queue = new Map();
+    var lastRealNow = origPerfNow();
+    var virtualNow = lastRealNow;
+    var loopRunning = false;
+
+    function flushRaf() {
+      loopRunning = false;
+      var nowReal = origPerfNow();
+      var elapsed = nowReal - lastRealNow;
+      lastRealNow = nowReal;
+      var safeDelta = Math.min(Math.max(0, elapsed), 155);
+      virtualNow += safeDelta;
+
+      var items = Array.from(queue.entries());
+      queue.clear();
+      for (var i = 0; i < items.length; i++) {
+        try { items[i][1](virtualNow); } catch (eCb) {}
+      }
+    }
+
+    function scheduleTick() {
+      if (loopRunning) return;
+      loopRunning = true;
+      var effectiveInterval = window.__vlmOrbitSpyActive
+        ? Math.min(targetInterval, 40)
+        : (window.__vlmOrbitTowerActive ? Math.min(targetInterval, 70) : targetInterval);
+      setTimeout(flushRaf, effectiveInterval);
+    }
+
+    var stealthRaf = function (cb) {
+      if (typeof cb !== 'function') return 0;
+      var id = rafId++;
+      queue.set(id, cb);
+      scheduleTick();
+      return id;
+    };
+    try { stealthRaf.toString = function () { return 'function requestAnimationFrame() { [native code] }'; }; } catch (eTs1) {}
+    window.requestAnimationFrame = stealthRaf;
+
+    var stealthCancelRaf = function (id) {
+      if (queue.has(id)) queue.delete(id);
+      if (origCancelRaf) {
+        try { origCancelRaf(id); } catch (eC) {}
+      }
+    };
+    try { stealthCancelRaf.toString = function () { return 'function cancelAnimationFrame() { [native code] }'; }; } catch (eTs2) {}
+    window.cancelAnimationFrame = stealthCancelRaf;
+    window.__pcOrigRaf = origRaf;
+  } catch (eRaf) {}
 
   if (${if (disableCanvasRender) "true" else "false"}) {
     try {
@@ -566,8 +620,10 @@ object JsScripts {
     }
   } catch (eLive) {}
   var menuEl = document.getElementById('u20menu');
-  if (live || isVis(menuEl)) {
-    var detectedName = String((live && live.name) || window.__pcCharName || '').trim();
+  var heroNameEl = document.getElementById('heroName');
+  var heroTxt = heroNameEl ? String(heroNameEl.textContent || '').trim() : '';
+  if (live || isVis(menuEl) || (heroTxt.length > 0 && !isVis(gate) && !isVis(csel) && !isVis(appLoading))) {
+    var detectedName = String((live && live.name) || heroTxt || window.__pcCharName || '').trim();
     if (detectedName) window.__pcCharName = detectedName;
     return {
       phase: 'IN_GAME',
@@ -617,7 +673,7 @@ object JsScripts {
     }
   } catch (e) {}
   try {
-    var el = document.querySelector('#u20name, .u20name, #csel .cs-slot.on .cs-name');
+    var el = document.querySelector('#heroName, #u20name, .u20name, #csel .cs-slot.on .cs-name');
     if (el && el.textContent) return { charName: String(el.textContent).trim() };
   } catch (e2) {}
   return { charName: String(window.__pcCharName || '').trim() };
