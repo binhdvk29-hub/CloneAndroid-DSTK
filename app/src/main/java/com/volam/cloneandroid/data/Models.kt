@@ -1,0 +1,1073 @@
+package com.volam.cloneandroid.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLDecoder
+import java.text.Normalizer
+import java.util.UUID
+
+const val DEFAULT_GAME_URL = "https://volamidle.vn/"
+const val MAX_ACCOUNTS_PER_IP = 8
+const val DEFAULT_GITHUB_REPO = "binhdvk29-hub/CloneAndroid-DSTK"
+
+data class AutoConfig(
+    val on: Boolean = true,
+    val theGiaoDich: Boolean = false,
+    val theGiaoDichPendingPush: Boolean = false,
+    val dt: Boolean = true,
+    val ldtMua: Boolean = true,
+    val k2k: Int = 0,
+    val pd: Boolean = true,
+    val st: Boolean = true,
+    val lbMua: Int = 0,
+    val knbMua: Int = 0,
+    val knbGiu: Int = 0,
+    val qua: Boolean = true,
+    val khan: Boolean = true,
+    val ttl: Boolean = true,
+    val ttlMua: Boolean = false,
+    val tt2: Boolean = true,
+    val tt2Mua: Boolean = false,
+    val pb: Boolean = true,
+    val wb: Boolean = false,
+    val afterDailyEnabled: Boolean = true,
+    val afterDailyFarm: Boolean = true,
+    val farmMap: String = "Mạc Bắc Thảo Nguyên",
+    val thap: Boolean = false,
+    val thapAfterMode: String = "AUTO",
+    val thapNeDon: Boolean = false,
+    val thapNeDonStyle: String = "AUTO",
+    val thapOrbitSpeed: String = "FAST",
+    val thapMainSkill: String = "",
+    val qht: Boolean = false,
+    val qhtMua: Boolean = false,
+    val tbkTinVat: Boolean = false,
+    val bangLbdt: Boolean = false,
+    val bangPd: Boolean = false,
+    val doiNguyenLieu: List<String> = emptyList(),
+    val dungDaiHongBao: Boolean = true,
+    val tbk: Boolean = true,
+    val stUseMax: Int = 0,
+    val onlyTowerHetAction: String = "FARM",
+    val onlyTowerStMax: Int = 0,
+    val afterTowerHetAction: String = "FARM",
+    val afterTowerStMax: Int = 0,
+    val lienDau: Boolean = false,
+    val lienDauMua: Int = 0,
+    val uyThacWhenOut: Boolean = false,
+    val treoMayToiManHinh: Boolean = true,
+    val autoApplyGamePrefs: Boolean = true,
+    val autoSellJunk: Boolean = true,
+    val preferredServer: String = "",
+    val characterSlot: Int = 0,
+    val doDailyGifts: Boolean = true,
+    val doQuestHelper: Boolean = true,
+    val doDungeon: Boolean = true,
+    val doWeeklyBoss: Boolean = false,
+    val doWorldBossHk: Boolean = true,
+    val doAssassinBoat: Boolean = true,
+    val autoUseLdt: Boolean = true,
+    val autoBuyLdt: Boolean = false,
+    val buyQtyLdt: Int = 1,
+    val autoBuyKnbQty: Int = 0,
+    val autoRewards: Boolean = true,
+    val farmAutoByLevel: Boolean = true,
+    val towerKiteMode: String = "auto",
+    val autoSellTown: Boolean = true,
+    val evChristmasCheckIn: Boolean = true,
+    val evChristmasEscort: Boolean = true,
+    val evChristmasBoss: Boolean = true,
+    val evChristmasTree: Boolean = true,
+    val evChristmasTreeHonor: Boolean = true,
+    val evSeasonalExchange: Boolean = false
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("on", on)
+        put("theGiaoDich", theGiaoDich)
+        put("theGiaoDichPendingPush", theGiaoDichPendingPush)
+        put("dt", dt)
+        put("ldtMua", ldtMua)
+        put("k2k", k2k)
+        put("pd", pd)
+        put("st", st)
+        put("lbMua", lbMua)
+        put("knbMua", knbMua)
+        put("knbGiu", knbGiu)
+        put("qua", qua)
+        put("khan", khan)
+        put("ttl", ttl)
+        put("ttlMua", ttlMua)
+        put("tt2", tt2)
+        put("tt2Mua", tt2Mua)
+        put("pb", pb)
+        put("wb", wb)
+        put("afterDailyEnabled", afterDailyEnabled)
+        put("afterDailyFarm", afterDailyFarm)
+        put("farmMap", farmMap)
+        put("thap", thap)
+        put("thapAfterMode", thapAfterMode)
+        put("thapNeDon", thapNeDon)
+        put("thapNeDonStyle", thapNeDonStyle)
+        put("thapOrbitSpeed", thapOrbitSpeed)
+        put("thapMainSkill", thapMainSkill)
+        put("qht", qht)
+        put("qhtMua", qhtMua)
+        put("tbkTinVat", tbkTinVat)
+        put("bangLbdt", bangLbdt)
+        put("bangPd", bangPd)
+        put("doiNguyenLieu", JSONArray(doiNguyenLieu))
+        put("dungDaiHongBao", dungDaiHongBao)
+        put("tbk", tbk)
+        put("stUseMax", stUseMax)
+        put("onlyTowerHetAction", onlyTowerHetAction)
+        put("onlyTowerStMax", onlyTowerStMax)
+        put("afterTowerHetAction", afterTowerHetAction)
+        put("afterTowerStMax", afterTowerStMax)
+        put("lienDau", lienDau)
+        put("lienDauMua", lienDauMua)
+        put("uyThacWhenOut", uyThacWhenOut)
+        put("treoMayToiManHinh", treoMayToiManHinh)
+        put("autoApplyGamePrefs", autoApplyGamePrefs)
+        put("autoSellJunk", autoSellJunk)
+        put("preferredServer", preferredServer)
+        put("characterSlot", characterSlot)
+        put("doDailyGifts", doDailyGifts)
+        put("doQuestHelper", doQuestHelper)
+        put("doDungeon", doDungeon)
+        put("doWeeklyBoss", doWeeklyBoss)
+        put("doWorldBossHk", doWorldBossHk)
+        put("doAssassinBoat", doAssassinBoat)
+        put("autoUseLdt", autoUseLdt)
+        put("autoBuyLdt", autoBuyLdt)
+        put("buyQtyLdt", buyQtyLdt)
+        put("autoBuyKnbQty", autoBuyKnbQty)
+        put("autoRewards", autoRewards)
+        put("farmAutoByLevel", farmAutoByLevel)
+        put("towerKiteMode", towerKiteMode)
+        put("autoSellTown", autoSellTown)
+        put("evChristmasCheckIn", evChristmasCheckIn)
+        put("evChristmasEscort", evChristmasEscort)
+        put("evChristmasBoss", evChristmasBoss)
+        put("evChristmasTree", evChristmasTree)
+        put("evChristmasTreeHonor", evChristmasTreeHonor)
+        put("evSeasonalExchange", evSeasonalExchange)
+    }
+
+    fun mergePatch(patch: JSONObject): AutoConfig {
+        val mergedDnl = if (patch.has("doiNguyenLieu")) {
+            normalizeDoiNguyenLieuJson(patch.opt("doiNguyenLieu"))
+        } else {
+            doiNguyenLieu
+        }
+        val mergedOrbitSpeed = if (patch.has("thapOrbitSpeed")) {
+            val s = patch.optString("thapOrbitSpeed", thapOrbitSpeed).uppercase().trim()
+            if (s == "NORMAL" || s == "FAST" || s == "TURBO") s else "FAST"
+        } else thapOrbitSpeed
+        val hasTgd = patch.has("theGiaoDich")
+        val nextTgd = if (hasTgd) patch.optBoolean("theGiaoDich", theGiaoDich) else theGiaoDich
+        val fromInGameSync = patch.optBoolean("_fromInGameSync", false)
+        val forcePushTgd = patch.optBoolean("_forcePushTgd", false)
+        val nextTgdPending = when {
+            patch.has("theGiaoDichPendingPush") -> patch.optBoolean("theGiaoDichPendingPush", theGiaoDichPendingPush)
+            fromInGameSync -> false
+            hasTgd && (nextTgd != theGiaoDich || forcePushTgd) -> true
+            else -> theGiaoDichPendingPush
+        }
+        return copy(
+            on = if (patch.has("on")) patch.optBoolean("on", on) else on,
+            theGiaoDich = nextTgd,
+            theGiaoDichPendingPush = nextTgdPending,
+            dt = if (patch.has("dt")) patch.optBoolean("dt", dt) else dt,
+            ldtMua = if (patch.has("ldtMua")) patch.optBoolean("ldtMua", ldtMua) else ldtMua,
+            k2k = if (patch.has("k2k")) patch.optInt("k2k", k2k) else k2k,
+            pd = if (patch.has("pd")) patch.optBoolean("pd", pd) else pd,
+            st = if (patch.has("st")) patch.optBoolean("st", st) else st,
+            lbMua = if (patch.has("lbMua")) patch.optInt("lbMua", lbMua) else lbMua,
+            knbMua = if (patch.has("knbMua")) patch.optInt("knbMua", knbMua) else knbMua,
+            knbGiu = if (patch.has("knbGiu")) patch.optInt("knbGiu", knbGiu) else knbGiu,
+            qua = if (patch.has("qua")) patch.optBoolean("qua", qua) else qua,
+            khan = if (patch.has("khan")) patch.optBoolean("khan", khan) else khan,
+            ttl = if (patch.has("ttl")) patch.optBoolean("ttl", ttl) else ttl,
+            ttlMua = if (patch.has("ttlMua")) patch.optBoolean("ttlMua", ttlMua) else ttlMua,
+            tt2 = if (patch.has("tt2")) patch.optBoolean("tt2", tt2) else tt2,
+            tt2Mua = if (patch.has("tt2Mua")) patch.optBoolean("tt2Mua", tt2Mua) else tt2Mua,
+            pb = if (patch.has("pb")) patch.optBoolean("pb", pb) else pb,
+            wb = if (patch.has("wb")) patch.optBoolean("wb", wb) else wb,
+            afterDailyEnabled = if (patch.has("afterDailyEnabled")) patch.optBoolean("afterDailyEnabled", afterDailyEnabled) else afterDailyEnabled,
+            afterDailyFarm = if (patch.has("afterDailyFarm")) patch.optBoolean("afterDailyFarm", afterDailyFarm) else afterDailyFarm,
+            farmMap = if (patch.has("farmMap")) patch.optString("farmMap", farmMap) else farmMap,
+            thap = if (patch.has("thap")) patch.optBoolean("thap", thap) else thap,
+            thapAfterMode = normalizeTowerMode(if (patch.has("thapAfterMode")) patch.optString("thapAfterMode", thapAfterMode) else thapAfterMode),
+            thapNeDon = if (patch.has("thapNeDon")) patch.optBoolean("thapNeDon", thapNeDon) else thapNeDon,
+            thapNeDonStyle = if (patch.has("thapNeDonStyle")) patch.optString("thapNeDonStyle", thapNeDonStyle) else thapNeDonStyle,
+            thapOrbitSpeed = mergedOrbitSpeed,
+            thapMainSkill = if (patch.has("thapMainSkill")) patch.optString("thapMainSkill", thapMainSkill) else thapMainSkill,
+            qht = if (patch.has("qht")) patch.optBoolean("qht", qht) else qht,
+            qhtMua = if (patch.has("qhtMua")) patch.optBoolean("qhtMua", qhtMua) else qhtMua,
+            tbkTinVat = if (patch.has("tbkTinVat")) patch.optBoolean("tbkTinVat", tbkTinVat) else tbkTinVat,
+            bangLbdt = if (patch.has("bangLbdt")) patch.optBoolean("bangLbdt", bangLbdt) else bangLbdt,
+            bangPd = if (patch.has("bangPd")) patch.optBoolean("bangPd", bangPd) else bangPd,
+            doiNguyenLieu = mergedDnl,
+            dungDaiHongBao = if (patch.has("dungDaiHongBao")) patch.optBoolean("dungDaiHongBao", dungDaiHongBao) else dungDaiHongBao,
+            tbk = if (patch.has("tbk")) patch.optBoolean("tbk", tbk) else tbk,
+            stUseMax = if (patch.has("stUseMax")) patch.optInt("stUseMax", stUseMax) else stUseMax,
+            onlyTowerHetAction = if (patch.has("onlyTowerHetAction")) patch.optString("onlyTowerHetAction", onlyTowerHetAction) else onlyTowerHetAction,
+            onlyTowerStMax = if (patch.has("onlyTowerStMax")) patch.optInt("onlyTowerStMax", onlyTowerStMax) else onlyTowerStMax,
+            afterTowerHetAction = if (patch.has("afterTowerHetAction")) patch.optString("afterTowerHetAction", afterTowerHetAction) else afterTowerHetAction,
+            afterTowerStMax = if (patch.has("afterTowerStMax")) patch.optInt("afterTowerStMax", afterTowerStMax) else afterTowerStMax,
+            lienDau = if (patch.has("lienDau")) patch.optBoolean("lienDau", lienDau) else lienDau,
+            lienDauMua = if (patch.has("lienDauMua")) patch.optInt("lienDauMua", lienDauMua).coerceIn(0, 20) else lienDauMua,
+            uyThacWhenOut = if (patch.has("uyThacWhenOut")) patch.optBoolean("uyThacWhenOut", uyThacWhenOut) else uyThacWhenOut,
+            treoMayToiManHinh = if (patch.has("treoMayToiManHinh")) patch.optBoolean("treoMayToiManHinh", treoMayToiManHinh) else treoMayToiManHinh,
+            autoApplyGamePrefs = if (patch.has("autoApplyGamePrefs")) patch.optBoolean("autoApplyGamePrefs", autoApplyGamePrefs) else autoApplyGamePrefs,
+            autoSellJunk = if (patch.has("autoSellJunk")) patch.optBoolean("autoSellJunk", autoSellJunk) else autoSellJunk,
+            preferredServer = if (patch.has("preferredServer")) patch.optString("preferredServer", preferredServer).trim() else preferredServer,
+            characterSlot = if (patch.has("characterSlot")) patch.optInt("characterSlot", characterSlot).coerceIn(0, 2) else characterSlot,
+            doDailyGifts = if (patch.has("doDailyGifts")) patch.optBoolean("doDailyGifts", doDailyGifts) else doDailyGifts,
+            doQuestHelper = if (patch.has("doQuestHelper")) patch.optBoolean("doQuestHelper", doQuestHelper) else doQuestHelper,
+            doDungeon = if (patch.has("doDungeon")) patch.optBoolean("doDungeon", doDungeon) else doDungeon,
+            doWeeklyBoss = if (patch.has("doWeeklyBoss")) patch.optBoolean("doWeeklyBoss", doWeeklyBoss) else doWeeklyBoss,
+            doWorldBossHk = if (patch.has("doWorldBossHk")) patch.optBoolean("doWorldBossHk", doWorldBossHk) else doWorldBossHk,
+            doAssassinBoat = if (patch.has("doAssassinBoat")) patch.optBoolean("doAssassinBoat", doAssassinBoat) else doAssassinBoat,
+            autoUseLdt = if (patch.has("autoUseLdt")) patch.optBoolean("autoUseLdt", autoUseLdt) else autoUseLdt,
+            autoBuyLdt = if (patch.has("autoBuyLdt")) patch.optBoolean("autoBuyLdt", autoBuyLdt) else autoBuyLdt,
+            buyQtyLdt = if (patch.has("buyQtyLdt")) patch.optInt("buyQtyLdt", buyQtyLdt).coerceIn(1, 100) else buyQtyLdt,
+            autoBuyKnbQty = if (patch.has("autoBuyKnbQty")) patch.optInt("autoBuyKnbQty", autoBuyKnbQty).coerceIn(0, 1000) else autoBuyKnbQty,
+            autoRewards = if (patch.has("autoRewards")) patch.optBoolean("autoRewards", autoRewards) else autoRewards,
+            farmAutoByLevel = if (patch.has("farmAutoByLevel")) patch.optBoolean("farmAutoByLevel", farmAutoByLevel) else farmAutoByLevel,
+            towerKiteMode = if (patch.has("towerKiteMode")) patch.optString("towerKiteMode", towerKiteMode) else towerKiteMode,
+            autoSellTown = if (patch.has("autoSellTown")) patch.optBoolean("autoSellTown", autoSellTown) else autoSellTown,
+            evChristmasCheckIn = if (patch.has("evChristmasCheckIn")) patch.optBoolean("evChristmasCheckIn", evChristmasCheckIn) else evChristmasCheckIn,
+            evChristmasEscort = if (patch.has("evChristmasEscort")) patch.optBoolean("evChristmasEscort", evChristmasEscort) else evChristmasEscort,
+            evChristmasBoss = if (patch.has("evChristmasBoss")) patch.optBoolean("evChristmasBoss", evChristmasBoss) else evChristmasBoss,
+            evChristmasTree = if (patch.has("evChristmasTree")) patch.optBoolean("evChristmasTree", evChristmasTree) else evChristmasTree,
+            evChristmasTreeHonor = if (patch.has("evChristmasTreeHonor")) patch.optBoolean("evChristmasTreeHonor", evChristmasTreeHonor) else evChristmasTreeHonor,
+            evSeasonalExchange = if (patch.has("evSeasonalExchange")) patch.optBoolean("evSeasonalExchange", evSeasonalExchange) else evSeasonalExchange
+        )
+    }
+
+    companion object {
+        fun defaultForRole(role: String): AutoConfig {
+            val isMain = role.equals("MAIN", ignoreCase = true)
+            return AutoConfig(
+                afterDailyEnabled = !isMain,
+                afterDailyFarm = !isMain
+            )
+        }
+
+        fun compactFarmPreset(): AutoConfig = AutoConfig(
+            on = true,
+            dt = true,
+            ldtMua = true,
+            pb = true,
+            wb = false,
+            knbMua = 1000,
+            knbGiu = 0,
+            k2k = 0,
+            qua = true,
+            khan = true,
+            ttl = true,
+            ttlMua = false,
+            tt2 = true,
+            tt2Mua = false,
+            doiNguyenLieu = listOf("Đại Hồng Bao"),
+            dungDaiHongBao = true,
+            afterDailyEnabled = true,
+            afterDailyFarm = true,
+            pd = false,
+            st = false,
+            stUseMax = 0,
+            lbMua = 0,
+            tbk = false,
+            tbkTinVat = false,
+            thap = false,
+            thapNeDon = false,
+            qht = false,
+            qhtMua = false,
+            bangLbdt = false,
+            bangPd = false,
+            onlyTowerHetAction = "FARM",
+            afterTowerHetAction = "FARM"
+        )
+
+        fun fromJson(obj: JSONObject?, role: String = "CLONE"): AutoConfig {
+            val base = defaultForRole(role)
+            return if (obj == null) base else base.mergePatch(obj)
+        }
+    }
+}
+
+data class TransferConfig(
+    val enabled: Boolean = true,
+    val mode: String = "MAIL",
+    val targetMainCharName: String = "",
+    val keepKnb: Int = 0,
+    val sendKnbThreshold: Int = 1000,
+    val categories: List<String> = DEFAULT_CATEGORIES,
+    val intervalMinutes: Int = 60,
+    val transferAfterDaily: Boolean = true
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("enabled", enabled)
+        put("mode", mode)
+        put("targetMainCharName", targetMainCharName)
+        put("keepKnb", keepKnb)
+        put("sendKnbThreshold", sendKnbThreshold)
+        put("categories", JSONArray(categories))
+        put("intervalMinutes", intervalMinutes)
+        put("transferAfterDaily", transferAfterDaily)
+    }
+
+    fun mergePatch(patch: JSONObject): TransferConfig {
+        val cats = if (patch.has("categories")) {
+            val arr = patch.optJSONArray("categories")
+            if (arr != null) {
+                (0 until arr.length()).mapNotNull { i -> arr.optString(i).trim().takeIf { it.isNotEmpty() } }
+            } else categories
+        } else categories
+        return copy(
+            enabled = if (patch.has("enabled")) patch.optBoolean("enabled", enabled) else enabled,
+            mode = if (patch.has("mode")) patch.optString("mode", mode) else mode,
+            targetMainCharName = if (patch.has("targetMainCharName")) patch.optString("targetMainCharName", targetMainCharName).trim() else targetMainCharName,
+            keepKnb = if (patch.has("keepKnb")) patch.optInt("keepKnb", keepKnb).coerceAtLeast(0) else keepKnb,
+            sendKnbThreshold = if (patch.has("sendKnbThreshold")) patch.optInt("sendKnbThreshold", sendKnbThreshold).coerceAtLeast(0) else sendKnbThreshold,
+            categories = cats,
+            intervalMinutes = if (patch.has("intervalMinutes")) patch.optInt("intervalMinutes", intervalMinutes).coerceAtLeast(10) else intervalMinutes,
+            transferAfterDaily = if (patch.has("transferAfterDaily")) patch.optBoolean("transferAfterDaily", transferAfterDaily) else transferAfterDaily
+        )
+    }
+
+    companion object {
+        val DEFAULT_CATEGORIES = listOf("knb", "dophotim")
+        val LEGACY_DEFAULT_CATEGORIES = setOf("vlmt", "ttk", "rngua", "hkmp", "hk", "bk", "dophotim")
+
+        fun isLegacyDefaultCategories(cats: List<String>): Boolean {
+            if (cats.size != LEGACY_DEFAULT_CATEGORIES.size) return false
+            val lower = cats.map { it.lowercase() }.toSet()
+            return lower == LEGACY_DEFAULT_CATEGORIES
+        }
+
+        fun fromJson(obj: JSONObject?): TransferConfig {
+            val base = TransferConfig()
+            return if (obj == null) base else base.mergePatch(obj)
+        }
+    }
+}
+
+data class AccountStats(
+    val totalGoldSent: Long = 0L,
+    val totalKnbSent: Long = 0L,
+    val totalItemsSent: Int = 0,
+    val totalTransfers: Int = 0,
+    val lastTransferAt: String? = null,
+    val dailyDate: String = "",
+    val knbSentToday: Long = 0L,
+    val itemsSentToday: Int = 0,
+    val transfersToday: Int = 0,
+    val runDate: String = "",
+    val runSecondsToday: Long = 0L,
+    val totalRunSeconds: Long = 0L
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("totalGoldSent", totalGoldSent)
+        put("totalKnbSent", totalKnbSent)
+        put("totalItemsSent", totalItemsSent)
+        put("totalTransfers", totalTransfers)
+        put("lastTransferAt", lastTransferAt ?: JSONObject.NULL)
+        put("dailyDate", dailyDate)
+        put("knbSentToday", knbSentToday)
+        put("itemsSentToday", itemsSentToday)
+        put("transfersToday", transfersToday)
+        put("runDate", runDate)
+        put("runSecondsToday", runSecondsToday)
+        put("totalRunSeconds", totalRunSeconds)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): AccountStats {
+            if (obj == null) return AccountStats()
+            return AccountStats(
+                totalGoldSent = obj.optLong("totalGoldSent", 0L),
+                totalKnbSent = obj.optLong("totalKnbSent", 0L),
+                totalItemsSent = obj.optInt("totalItemsSent", 0),
+                totalTransfers = obj.optInt("totalTransfers", 0),
+                lastTransferAt = obj.optString("lastTransferAt", "").takeIf { it.isNotEmpty() && it != "null" },
+                dailyDate = obj.optString("dailyDate", ""),
+                knbSentToday = obj.optLong("knbSentToday", 0L).coerceAtLeast(0L),
+                itemsSentToday = obj.optInt("itemsSentToday", 0).coerceAtLeast(0),
+                transfersToday = obj.optInt("transfersToday", 0).coerceAtLeast(0),
+                runDate = obj.optString("runDate", ""),
+                runSecondsToday = obj.optLong("runSecondsToday", 0L).coerceAtLeast(0L),
+                totalRunSeconds = obj.optLong("totalRunSeconds", 0L).coerceAtLeast(0L)
+            )
+        }
+    }
+}
+
+data class RareLootEntry(
+    val at: Long = System.currentTimeMillis(),
+    val vnDate: String = "",
+    val accountId: String = "",
+    val username: String = "",
+    val charName: String = "",
+    val kind: String = "",
+    val itemName: String = "",
+    val source: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("at", at)
+        put("vnDate", vnDate)
+        put("accountId", accountId)
+        put("username", username)
+        put("charName", charName)
+        put("kind", kind)
+        put("itemName", itemName)
+        put("source", source)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): RareLootEntry? {
+            if (obj == null) return null
+            val name = obj.optString("itemName", "").trim()
+            if (name.isEmpty()) return null
+            return RareLootEntry(
+                at = obj.optLong("at", System.currentTimeMillis()),
+                vnDate = obj.optString("vnDate", ""),
+                accountId = obj.optString("accountId", ""),
+                username = obj.optString("username", ""),
+                charName = obj.optString("charName", ""),
+                kind = obj.optString("kind", ""),
+                itemName = name,
+                source = obj.optString("source", "").trim()
+            )
+        }
+    }
+}
+
+data class DailyProgress(
+    val farmDoneDate: String = "",
+    val towerDoneDate: String = "",
+    val towerSpeedFpm: Double = 0.0,
+    val towerSpeedDate: String = "",
+    val towerFirstMeasureAt: Long = 0L,
+    val towerSpeedSamples: Int = 0,
+    val towerFloorToday: Int = 0,
+    val towerAbsFloor: Int = 0,
+    val lastUyThacAt: Long = 0L,
+    val bossAvgSec: Int = 0,
+    val bossLastSec: Int = 0,
+    val bossSamples: Int = 0,
+    val tgdUntilMs: Long = 0L,
+    val tgdSmartState: String = "",
+    val tgdSmartNote: String = "",
+    val tgdDeferredUntilMs: Long = 0L,
+    val bossHkSlotsDone: List<String> = emptyList(),
+    val bossHkKillsDate: String = "",
+    val bossHkKillsToday: Int = 0,
+    val lbstBossHkDate: String = "",
+    val lbstBossHkKillsToday: Int = 0,
+    val bossHkMissReasons: Map<String, String> = emptyMap()
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("farmDoneDate", farmDoneDate)
+        put("towerDoneDate", towerDoneDate)
+        put("towerSpeedFpm", towerSpeedFpm)
+        put("towerSpeedDate", towerSpeedDate)
+        put("towerFirstMeasureAt", towerFirstMeasureAt)
+        put("towerSpeedSamples", towerSpeedSamples)
+        put("towerFloorToday", towerFloorToday)
+        put("towerAbsFloor", towerAbsFloor)
+        put("lastUyThacAt", lastUyThacAt)
+        put("bossAvgSec", bossAvgSec)
+        put("bossLastSec", bossLastSec)
+        put("bossSamples", bossSamples)
+        put("tgdUntilMs", tgdUntilMs)
+        put("tgdSmartState", tgdSmartState)
+        put("tgdSmartNote", tgdSmartNote)
+        put("tgdDeferredUntilMs", tgdDeferredUntilMs)
+        put("bossHkSlotsDone", JSONArray(bossHkSlotsDone))
+        put("bossHkKillsDate", bossHkKillsDate)
+        put("bossHkKillsToday", bossHkKillsToday)
+        put("lbstBossHkDate", lbstBossHkDate)
+        put("lbstBossHkKillsToday", lbstBossHkKillsToday)
+        put("bossHkMissReasons", JSONObject(bossHkMissReasons))
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): DailyProgress {
+            if (obj == null) return DailyProgress()
+            val arr = obj.optJSONArray("bossHkSlotsDone")
+            val slots = if (arr != null) {
+                (0 until arr.length()).mapNotNull { i -> arr.optString(i).trim().takeIf { it.isNotEmpty() } }
+            } else emptyList()
+            val missObj = obj.optJSONObject("bossHkMissReasons")
+            val missMap = LinkedHashMap<String, String>()
+            if (missObj != null) {
+                val keys = missObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = missObj.optString(k, "").trim()
+                    if (k.isNotBlank() && v.isNotEmpty()) missMap[k] = v
+                }
+            }
+            val rawFpm = obj.optDouble("towerSpeedFpm", 0.0)
+            return DailyProgress(
+                farmDoneDate = obj.optString("farmDoneDate", ""),
+                towerDoneDate = obj.optString("towerDoneDate", ""),
+                towerSpeedFpm = if (rawFpm.isFinite() && rawFpm > 0.0) rawFpm else 0.0,
+                towerSpeedDate = obj.optString("towerSpeedDate", ""),
+                towerFirstMeasureAt = obj.optLong("towerFirstMeasureAt", 0L).coerceAtLeast(0L),
+                towerSpeedSamples = obj.optInt("towerSpeedSamples", 0).coerceAtLeast(0),
+                towerFloorToday = obj.optInt("towerFloorToday", 0).coerceIn(0, 1000),
+                towerAbsFloor = obj.optInt("towerAbsFloor", 0).coerceAtLeast(0),
+                lastUyThacAt = obj.optLong("lastUyThacAt", 0L).coerceAtLeast(0L),
+                bossAvgSec = obj.optInt("bossAvgSec", 0).coerceAtLeast(0),
+                bossLastSec = obj.optInt("bossLastSec", 0).coerceAtLeast(0),
+                bossSamples = obj.optInt("bossSamples", 0).coerceAtLeast(0),
+                tgdUntilMs = obj.optLong("tgdUntilMs", 0L).coerceAtLeast(0L),
+                tgdSmartState = obj.optString("tgdSmartState", ""),
+                tgdSmartNote = obj.optString("tgdSmartNote", ""),
+                tgdDeferredUntilMs = obj.optLong("tgdDeferredUntilMs", 0L).coerceAtLeast(0L),
+                bossHkSlotsDone = slots,
+                bossHkKillsDate = obj.optString("bossHkKillsDate", ""),
+                bossHkKillsToday = obj.optInt("bossHkKillsToday", 0).coerceAtLeast(0),
+                lbstBossHkDate = obj.optString("lbstBossHkDate", ""),
+                lbstBossHkKillsToday = obj.optInt("lbstBossHkKillsToday", 0).coerceAtLeast(0),
+                bossHkMissReasons = missMap
+            )
+        }
+    }
+}
+
+data class AccountRecord(
+    val id: String = UUID.randomUUID().toString(),
+    val username: String,
+    val password: String,
+    val charName: String = "",
+    val sectShort: String = "",
+    val sectName: String = "",
+    val mainSkill: String = "",
+    val role: String = "CLONE",
+    val mainAccountId: String = "",
+    val proxyGroupId: String = "direct",
+    val shiftGroup: Int = 0,
+    val keepRunningAfterDaily: Boolean = false,
+    val enabled: Boolean = true,
+    val notes: String = "",
+    val autoConfig: AutoConfig = AutoConfig.defaultForRole(role),
+    val transferConfig: TransferConfig = TransferConfig(),
+    val stats: AccountStats = AccountStats(),
+    val dailyProgress: DailyProgress = DailyProgress()
+) {
+    fun toJson(maskPassword: Boolean = false): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("username", username)
+        put("password", if (maskPassword) (if (password.isNotEmpty()) "••••••" else "") else password)
+        put("hasPassword", password.isNotEmpty())
+        put("charName", charName)
+        put("sectShort", sectShort)
+        put("sectName", sectName)
+        put("mainSkill", mainSkill)
+        put("role", role)
+        put("mainAccountId", mainAccountId)
+        put("proxyGroupId", proxyGroupId)
+        put("shiftGroup", shiftGroup)
+        put("keepRunningAfterDaily", keepRunningAfterDaily)
+        put("enabled", enabled)
+        put("notes", notes)
+        put("autoConfig", autoConfig.toJson())
+        put("transferConfig", transferConfig.toJson())
+        put("stats", stats.toJson())
+        put("dailyProgress", dailyProgress.toJson())
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject, existing: AccountRecord? = null): AccountRecord {
+            val rawRole = obj.optString("role", existing?.role ?: "CLONE").uppercase()
+            val role = if (rawRole == "MAIN") "MAIN" else "CLONE"
+            val baseAuto = existing?.autoConfig ?: AutoConfig.defaultForRole(role)
+            val baseTransfer = existing?.transferConfig ?: TransferConfig()
+            val acObj = obj.optJSONObject("autoConfig")
+            val tcObj = obj.optJSONObject("transferConfig")
+            val statsObj = obj.optJSONObject("stats")
+            val dpObj = obj.optJSONObject("dailyProgress")
+
+            val rawSectShort = obj.optString("sectShort", existing?.sectShort ?: "").trim()
+            val rawSectName = obj.optString("sectName", existing?.sectName ?: "").trim()
+            val rawMainSkill = obj.optString("mainSkill", existing?.mainSkill ?: "").trim()
+            val normSect = normalizeSectInfo(rawSectShort, rawSectName, rawMainSkill)
+            return AccountRecord(
+                id = obj.optString("id", existing?.id ?: UUID.randomUUID().toString()).ifBlank { existing?.id ?: UUID.randomUUID().toString() },
+                username = obj.optString("username", existing?.username ?: "").trim(),
+                password = obj.optString("password", existing?.password ?: ""),
+                charName = obj.optString("charName", existing?.charName ?: "").trim(),
+                sectShort = normSect.first,
+                sectName = normSect.second,
+                mainSkill = normSect.third,
+                role = role,
+                mainAccountId = obj.optString("mainAccountId", existing?.mainAccountId ?: "").trim(),
+                proxyGroupId = obj.optString("proxyGroupId", existing?.proxyGroupId ?: "direct").trim().ifBlank { "direct" },
+                shiftGroup = if (obj.has("shiftGroup")) obj.optInt("shiftGroup", 0).coerceAtLeast(0) else (existing?.shiftGroup ?: 0),
+                keepRunningAfterDaily = if (obj.has("keepRunningAfterDaily")) obj.optBoolean("keepRunningAfterDaily", false) else (existing?.keepRunningAfterDaily ?: false),
+                enabled = if (obj.has("enabled")) obj.optBoolean("enabled", true) else (existing?.enabled ?: true),
+                notes = obj.optString("notes", existing?.notes ?: "").trim(),
+                autoConfig = if (acObj != null) baseAuto.mergePatch(acObj) else baseAuto,
+                transferConfig = if (tcObj != null) baseTransfer.mergePatch(tcObj) else baseTransfer,
+                stats = if (statsObj != null) AccountStats.fromJson(statsObj) else (existing?.stats ?: AccountStats()),
+                dailyProgress = if (dpObj != null) DailyProgress.fromJson(dpObj) else (existing?.dailyProgress ?: DailyProgress())
+            )
+        }
+    }
+}
+
+data class ProxyGroup(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val proxyUrl: String = "",
+    val username: String = "",
+    val password: String = "",
+    val maxOnline: Int = MAX_ACCOUNTS_PER_IP,
+    val autoPool: Boolean = false,
+    val notes: String = "",
+    val socksBridged: Boolean = false,
+    val lastError: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("proxyUrl", proxyUrl)
+        put("username", username)
+        put("password", password)
+        put("maxOnline", maxOnline)
+        put("autoPool", autoPool)
+        put("notes", notes)
+        put("socksBridged", socksBridged)
+        put("lastError", lastError)
+    }
+
+    companion object {
+        fun defaultDirect(): ProxyGroup = ProxyGroup(
+            id = "direct",
+            name = "IP Gốc (Mạng điện thoại / WiFi)",
+            proxyUrl = "",
+            username = "",
+            password = "",
+            maxOnline = MAX_ACCOUNTS_PER_IP,
+            autoPool = false,
+            notes = "Mạng trực tiếp của máy Android (tối đa 8 acc online cùng lúc / IP)."
+        )
+
+        fun fromJson(obj: JSONObject): ProxyGroup {
+            val id = obj.optString("id", UUID.randomUUID().toString()).trim().ifBlank { UUID.randomUUID().toString() }
+            return ProxyGroup(
+                id = id,
+                name = obj.optString("name", if (id == "direct") "IP Gốc (WiFi / 4G)" else id).trim(),
+                proxyUrl = obj.optString("proxyUrl", "").trim(),
+                username = obj.optString("username", "").trim(),
+                password = obj.optString("password", ""),
+                maxOnline = obj.optInt("maxOnline", MAX_ACCOUNTS_PER_IP).coerceIn(1, MAX_ACCOUNTS_PER_IP),
+                autoPool = id != "direct" && obj.optBoolean("autoPool", false),
+                notes = obj.optString("notes", "").trim()
+            )
+        }
+    }
+}
+
+data class AppSettings(
+    val port: Int = 8787,
+    val gameUrl: String = DEFAULT_GAME_URL,
+    val headless: Boolean = true,
+    val blockHeavyAssets: Boolean = true,
+    val disableCanvasRender: Boolean = true,
+    val lowRamMode: Boolean = true,
+    val maxConcurrentTabs: Int = 4, // Optimal default for 6-8GB RAM phones (up to 8/IP)
+    val fpsHeadlessMs: Int = 150,
+    val staggerLoginMs: Int = 5000,
+    val softReloadMinutes: Int = 60,
+    val maxAccountsPerIp: Int = MAX_ACCOUNTS_PER_IP,
+    val shiftRotationEnabled: Boolean = true,
+    val shiftDurationMinutes: Int = 90,
+    val autoSwitchWhenDailyDone: Boolean = true,
+    val schedulerMode: String = "DYNAMIC_QUEUE",
+    val mainYieldSlotWhenDone: Boolean = true,
+    val maxMinutesPerAccount: Int = 120,
+    val bossHkSchedulerEnabled: Boolean = true,
+    val bossHkMode: String = "AUTO",
+    val bossHkPrepMinutes: Int = 3,
+    val bossHkMaxFightMinutes: Int = 0,
+    val bossHkBurstMaxTabs: Int = 8,
+    val smartScale8to16: Boolean = false,
+    val deviceIdSeed: String = "",
+    val githubRepo: String = DEFAULT_GITHUB_REPO,
+    val githubBranch: String = "main"
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("port", port)
+        put("gameUrl", gameUrl)
+        put("headless", headless)
+        put("blockHeavyAssets", blockHeavyAssets)
+        put("disableCanvasRender", disableCanvasRender)
+        put("lowRamMode", lowRamMode)
+        put("maxConcurrentTabs", maxConcurrentTabs)
+        put("fpsHeadlessMs", fpsHeadlessMs)
+        put("staggerLoginMs", staggerLoginMs)
+        put("softReloadMinutes", softReloadMinutes)
+        put("maxAccountsPerIp", maxAccountsPerIp)
+        put("shiftRotationEnabled", shiftRotationEnabled)
+        put("shiftDurationMinutes", shiftDurationMinutes)
+        put("autoSwitchWhenDailyDone", autoSwitchWhenDailyDone)
+        put("schedulerMode", schedulerMode)
+        put("mainYieldSlotWhenDone", mainYieldSlotWhenDone)
+        put("maxMinutesPerAccount", maxMinutesPerAccount)
+        put("bossHkSchedulerEnabled", bossHkSchedulerEnabled)
+        put("bossHkMode", bossHkMode)
+        put("bossHkPrepMinutes", bossHkPrepMinutes)
+        put("bossHkMaxFightMinutes", bossHkMaxFightMinutes)
+        put("bossHkBurstMaxTabs", bossHkBurstMaxTabs)
+        put("smartScale8to16", smartScale8to16)
+        put("deviceIdSeed", deviceIdSeed)
+        put("githubRepo", githubRepo)
+        put("githubBranch", githubBranch)
+    }
+
+    fun mergePatch(patch: JSONObject): AppSettings {
+        val rawMode = if (patch.has("schedulerMode")) patch.optString("schedulerMode", schedulerMode) else schedulerMode
+        val rawBossMode = if (patch.has("bossHkMode")) patch.optString("bossHkMode", bossHkMode) else bossHkMode
+        return copy(
+            port = (if (patch.has("port")) patch.optInt("port", port) else port).coerceIn(1024, 65535),
+            gameUrl = (if (patch.has("gameUrl")) patch.optString("gameUrl", gameUrl) else gameUrl).trim().ifBlank { DEFAULT_GAME_URL },
+            headless = if (patch.has("headless")) patch.optBoolean("headless", headless) else headless,
+            blockHeavyAssets = if (patch.has("blockHeavyAssets")) patch.optBoolean("blockHeavyAssets", blockHeavyAssets) else blockHeavyAssets,
+            disableCanvasRender = if (patch.has("disableCanvasRender")) patch.optBoolean("disableCanvasRender", disableCanvasRender) else disableCanvasRender,
+            lowRamMode = if (patch.has("lowRamMode")) patch.optBoolean("lowRamMode", lowRamMode) else lowRamMode,
+            maxConcurrentTabs = (if (patch.has("maxConcurrentTabs")) patch.optInt("maxConcurrentTabs", maxConcurrentTabs) else maxConcurrentTabs).coerceIn(0, 24),
+            fpsHeadlessMs = (if (patch.has("fpsHeadlessMs")) patch.optInt("fpsHeadlessMs", fpsHeadlessMs) else fpsHeadlessMs).coerceIn(50, 500),
+            staggerLoginMs = (if (patch.has("staggerLoginMs")) patch.optInt("staggerLoginMs", staggerLoginMs) else staggerLoginMs).coerceIn(1000, 30000),
+            softReloadMinutes = (if (patch.has("softReloadMinutes")) patch.optInt("softReloadMinutes", softReloadMinutes) else softReloadMinutes).coerceIn(30, 1440),
+            maxAccountsPerIp = (if (patch.has("maxAccountsPerIp")) patch.optInt("maxAccountsPerIp", maxAccountsPerIp) else maxAccountsPerIp).coerceIn(1, MAX_ACCOUNTS_PER_IP),
+            shiftRotationEnabled = if (patch.has("shiftRotationEnabled")) patch.optBoolean("shiftRotationEnabled", shiftRotationEnabled) else shiftRotationEnabled,
+            shiftDurationMinutes = (if (patch.has("shiftDurationMinutes")) patch.optInt("shiftDurationMinutes", shiftDurationMinutes) else shiftDurationMinutes).coerceIn(10, 720),
+            autoSwitchWhenDailyDone = if (patch.has("autoSwitchWhenDailyDone")) patch.optBoolean("autoSwitchWhenDailyDone", autoSwitchWhenDailyDone) else autoSwitchWhenDailyDone,
+            schedulerMode = if (rawMode in listOf("FIXED_SHIFT", "KEEP_ALL_RUNNING")) rawMode else "DYNAMIC_QUEUE",
+            mainYieldSlotWhenDone = if (patch.has("mainYieldSlotWhenDone")) patch.optBoolean("mainYieldSlotWhenDone", mainYieldSlotWhenDone) else mainYieldSlotWhenDone,
+            maxMinutesPerAccount = (if (patch.has("maxMinutesPerAccount")) patch.optInt("maxMinutesPerAccount", maxMinutesPerAccount) else maxMinutesPerAccount).coerceIn(15, 720),
+            bossHkSchedulerEnabled = if (patch.has("bossHkSchedulerEnabled")) patch.optBoolean("bossHkSchedulerEnabled", bossHkSchedulerEnabled) else bossHkSchedulerEnabled,
+            bossHkMode = if (rawBossMode in listOf("AUTO", "RELAY_WAVE", "ALL_GROUPS_BURST")) rawBossMode else "AUTO",
+            bossHkPrepMinutes = (if (patch.has("bossHkPrepMinutes")) patch.optInt("bossHkPrepMinutes", bossHkPrepMinutes) else bossHkPrepMinutes).coerceIn(1, 10),
+            bossHkMaxFightMinutes = (if (patch.has("bossHkMaxFightMinutes")) patch.optInt("bossHkMaxFightMinutes", bossHkMaxFightMinutes) else bossHkMaxFightMinutes).coerceIn(0, 30),
+            bossHkBurstMaxTabs = (if (patch.has("bossHkBurstMaxTabs")) patch.optInt("bossHkBurstMaxTabs", bossHkBurstMaxTabs) else bossHkBurstMaxTabs).coerceIn(2, 16),
+            smartScale8to16 = if (patch.has("smartScale8to16")) patch.optBoolean("smartScale8to16", smartScale8to16) else smartScale8to16,
+            deviceIdSeed = (if (patch.has("deviceIdSeed")) patch.optString("deviceIdSeed", deviceIdSeed) else deviceIdSeed).trim(),
+            githubRepo = (if (patch.has("githubRepo")) patch.optString("githubRepo", githubRepo) else githubRepo).trim().ifBlank { DEFAULT_GITHUB_REPO },
+            githubBranch = (if (patch.has("githubBranch")) patch.optString("githubBranch", githubBranch) else githubBranch).trim().ifBlank { "main" }
+        )
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): AppSettings {
+            val base = AppSettings()
+            return if (obj == null) base else base.mergePatch(obj)
+        }
+    }
+}
+
+data class WorkerRuntimeState(
+    val accountId: String,
+    var slotIndex: Int = 0, // 1..8 when bound to :slotN
+    var status: String = "STOPPED", // STOPPED | STARTING | LOGGING_IN | RUNNING | PAUSED_VISIBLE | TRANSFERRING | ERROR
+    var phase: String = "OFFLINE",
+    var error: String = "",
+    var charName: String = "",
+    var sectShort: String = "",
+    var sectName: String = "",
+    var mainSkill: String = "",
+    var gold: Long = 0L,
+    var knb: Long = 0L,
+    var mapName: String = "",
+    var actionStatus: String = "",
+    var telemetry: JSONObject = JSONObject(),
+    var heapMb: Double = 0.0,
+    var manualPaused: Boolean = false,
+    var startedAt: Long? = null,
+    var lastSeenAt: Long? = null,
+    var lastTransferAt: Long? = null,
+    var autoInstalled: Boolean = false,
+    var launchGen: Int = 0,
+    var mailSweepOnly: Boolean = false,
+    var finishingOut: Boolean = false,
+    var bossSlotStartedAt: Long = 0L,
+    var bossSlotTrackedId: String = "",
+    var bossSlotTimedId: String = "",
+    var dhbDoneSeenAt: Long = 0L,
+    var towerMeasureStartAt: Long = 0L,
+    var towerMeasureStartFloor: Int = -1,
+    var towerLatestFloor: Int = -1,
+    var towerAbsFloor: Int = 0,
+    var towerTrackDate: String = "",
+    var towerLiveFpm: Double = -1.0,
+    var towerSampleReady: Boolean = false,
+    var lastTowerMetricPersistAt: Long = 0L,
+    var lastRunMeterAt: Long = 0L,
+    var effectiveProxyGroupId: String = "",
+    var ipFullStreak: Int = 0,
+    var kickRecoverStreak: Int = 0
+)
+
+data class LogEntry(
+    val id: String,
+    val at: String,
+    val accountId: String?,
+    val tag: String,
+    val level: String,
+    val message: String
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("at", at)
+        put("accountId", accountId ?: JSONObject.NULL)
+        put("tag", tag)
+        put("level", level)
+        put("message", message)
+    }
+}
+
+data class ParsedProxy(
+    val proxyUrl: String,
+    val username: String,
+    val password: String
+)
+
+fun normNoAccent(s: String?): String {
+    val raw = (s ?: "").trim()
+    if (raw.isEmpty()) return ""
+    val nfd = Normalizer.normalize(raw, Normalizer.Form.NFD)
+    return nfd.replace(Regex("[\\u0300-\\u036f]"), "")
+        .replace('đ', 'd')
+        .replace('Đ', 'd')
+        .lowercase()
+        .replace(Regex("\\s+"), " ")
+        .trim()
+}
+
+fun normalizeDoiNguyenLieuJson(rawVal: Any?): List<String> {
+    val rawList = when (rawVal) {
+        is JSONArray -> (0 until rawVal.length()).map { rawVal.optString(it) }
+        is Iterable<*> -> rawVal.map { it?.toString() ?: "" }
+        else -> (rawVal?.toString() ?: "").split(Regex("[,;\\r\\n]+"))
+    }
+    return normalizeDoiNguyenLieu(rawList)
+}
+
+fun normalizeTowerMode(rawMode: String?, fallback: String = "AUTO"): String {
+    val m = (rawMode ?: "").uppercase().trim()
+    return if (m in listOf("AUTO", "NORMAL", "ORBIT", "CORNER")) m else fallback
+}
+
+private val SECT_ALIAS_LIST = listOf(
+    Triple("TL", "Thiếu Lâm", listOf("thieu lam", "shaolin", "sl")),
+    Triple("TV", "Thiên Vương", listOf("thien vuong", "tianwang", "tw")),
+    Triple("ĐM", "Đường Môn", listOf("duong mon", "tangmen", "tm", "dm")),
+    Triple("NĐ", "Ngũ Độc", listOf("ngu doc", "wudu", "nd")),
+    Triple("NM", "Nga Mi", listOf("nga mi", "nga my", "emei", "em", "nm")),
+    Triple("TY", "Thúy Yên", listOf("thuy yen", "cuiyan", "cy", "ty")),
+    Triple("CB", "Cái Bang", listOf("cai bang", "gaibang", "gb", "cb")),
+    Triple("TN", "Thiên Nhẫn", listOf("thien nhan", "tianren", "tr", "tn")),
+    Triple("VĐ", "Võ Đang", listOf("vo dang", "wudang", "wd", "vd")),
+    Triple("CL", "Côn Lôn", listOf("con lon", "con luan", "kunlun", "kl", "cl")),
+    Triple("HS", "Hoa Sơn", listOf("hoa son", "huashan", "hs"))
+)
+
+fun normalizeSectInfo(sectShort: String = "", sectName: String = "", mainSkill: String = ""): Triple<String, String, String> {
+    val cleanShort = sectShort.trim()
+    val cleanSect = sectName.trim()
+    val cleanSkill = mainSkill.trim()
+    val fName = normNoAccent(cleanSect).replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+    var matched = SECT_ALIAS_LIST.firstOrNull { (_, _, keys) ->
+        fName.isNotEmpty() && keys.any { k -> fName == k || (k.length >= 4 && fName.contains(k)) }
+    }
+    val fShortLeft = normNoAccent(cleanShort.substringBefore('-')).replace(Regex("[^a-z0-9\\s]"), " ").trim()
+    if (matched == null && fShortLeft.isNotEmpty()) {
+        matched = SECT_ALIAS_LIST.firstOrNull { (_, _, keys) -> keys.any { k -> fShortLeft == k } }
+    }
+    val finalSect = matched?.second ?: cleanSect
+    val finalShort = if (matched != null) {
+        val skPart = if (cleanShort.contains('-')) cleanShort.substringAfter('-').trim() else ""
+        if (skPart.isNotEmpty()) "${matched.first}-$skPart" else matched.first
+    } else cleanShort
+    return Triple(finalShort, finalSect, cleanSkill)
+}
+
+fun normalizeDoiNguyenLieu(list: List<String>): List<String> {
+    val seen = HashSet<String>()
+    val out = ArrayList<String>(list.size)
+
+    for (entry in list) {
+        val label = entry.trim()
+        if (label.isEmpty() || label == "*" || label == "__ALL_OTHERS__") continue
+        val rawKey = normNoAccent(label)
+        val key = if (rawKey == "tieu hong bao") "hong bao" else rawKey
+        if (key.isEmpty() || seen.contains(key)) continue
+        seen.add(key)
+        out.add(if (rawKey == "tieu hong bao") "Hồng Bao" else label)
+    }
+    return out
+}
+
+fun parseProxyInput(raw: String?, schemeHint: String = "http"): ParsedProxy {
+    val s = (raw ?: "").trim()
+    if (s.isEmpty()) return ParsedProxy("", "", "")
+    val defScheme = when (schemeHint.trim().lowercase()) {
+        "socks5" -> "socks5"
+        "socks4" -> "socks4"
+        "https" -> "https"
+        else -> "http"
+    }
+
+    if (!s.contains("://")) {
+        val parts = s.split(':')
+        if (parts.size >= 4 && parts[1].trim().matches(Regex("^\\d+$"))) {
+            return ParsedProxy(
+                proxyUrl = "$defScheme://${parts[0].trim()}:${parts[1].trim()}",
+                username = parts[2].trim(),
+                password = parts.drop(3).joinToString(":").trim()
+            )
+        }
+        if (parts.size == 2 && parts[1].trim().matches(Regex("^\\d+$"))) {
+            return ParsedProxy("$defScheme://${parts[0].trim()}:${parts[1].trim()}", "", "")
+        }
+    }
+
+    val withScheme = if (s.contains("://")) s else "$defScheme://$s"
+    val uri = try {
+        java.net.URI(withScheme)
+    } catch (err: Exception) {
+        throw IllegalArgumentException("Proxy không hợp lệ \"$s\": ${err.message}")
+    }
+    val scheme = (uri.scheme ?: "").lowercase()
+    if (scheme !in listOf("http", "https", "socks4", "socks5")) {
+        throw IllegalArgumentException("Proxy không hỗ trợ giao thức: $scheme")
+    }
+    val host = uri.host ?: ""
+    val port = uri.port
+    if (host.isBlank() || port <= 0) {
+        throw IllegalArgumentException("Proxy thiếu IP hoặc port")
+    }
+    val userInfo = uri.rawUserInfo ?: ""
+    val uiParts = if (userInfo.isNotEmpty()) userInfo.split(':', limit = 2) else emptyList()
+    val user = if (uiParts.isNotEmpty()) URLDecoder.decode(uiParts[0], "UTF-8") else ""
+    val pass = if (uiParts.size > 1) URLDecoder.decode(uiParts[1], "UTF-8") else ""
+    return ParsedProxy("$scheme://$host:$port", user, pass)
+}
+
+data class ParsedBulkRow(
+    val account: AccountRecord,
+    val hasKeepRunningFlag: Boolean
+)
+
+private fun parseKeepRunningFlag(raw: String?): Boolean? {
+    val s = (raw ?: "").trim().lowercase()
+    return when {
+        s in listOf("1", "true", "yes", "y", "keep", "giu", "on") -> true
+        s in listOf("0", "false", "no", "n", "off", "khong") -> false
+        else -> null
+    }
+}
+
+fun parseBulkAccountRows(
+    text: String,
+    defaultRole: String = "CLONE",
+    defaultProxyGroupId: String = "direct",
+    defaultMainAccountId: String = ""
+): List<ParsedBulkRow> {
+    val rawStr = text.trim()
+    if (rawStr.isEmpty()) return emptyList()
+    val out = ArrayList<ParsedBulkRow>()
+    if (rawStr.startsWith("[") || rawStr.startsWith("{")) {
+        try {
+            val arr = if (rawStr.startsWith("[")) {
+                JSONArray(rawStr)
+            } else {
+                JSONObject(rawStr).optJSONArray("accounts")
+            }
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val username = item.optString("username", "").trim()
+                    val password = item.optString("password", "").trim()
+                    if (username.isEmpty() || password.isEmpty()) continue
+                    val roleRaw = item.optString("role", defaultRole).trim().ifEmpty { defaultRole }.uppercase()
+                    val role = if (roleRaw == "MAIN") "MAIN" else "CLONE"
+                    val proxyGroupId = item.optString("proxyGroupId", defaultProxyGroupId).trim().ifEmpty { defaultProxyGroupId }
+                    val charName = item.optString("charName", "").trim()
+                    val hasKeep = item.has("keepRunningAfterDaily") || item.has("keepRunning")
+                    val keepFlag = when {
+                        item.has("keepRunningAfterDaily") -> item.optBoolean("keepRunningAfterDaily", false)
+                        item.has("keepRunning") -> item.optBoolean("keepRunning", false)
+                        else -> false
+                    }
+                    out.add(
+                        ParsedBulkRow(
+                            account = AccountRecord(
+                                username = username,
+                                password = password,
+                                role = role,
+                                proxyGroupId = proxyGroupId,
+                                charName = charName,
+                                mainAccountId = item.optString("mainAccountId", defaultMainAccountId),
+                                keepRunningAfterDaily = keepFlag,
+                                autoConfig = AutoConfig.defaultForRole(role)
+                            ),
+                            hasKeepRunningFlag = hasKeep
+                        )
+                    )
+                }
+                return out
+            }
+        } catch (_: Throwable) {}
+    }
+
+    for (rawLine in rawStr.split(Regex("\\r?\\n"))) {
+        val line = rawLine.trim()
+        if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue
+        val sep = when {
+            line.contains('|') -> '|'
+            line.contains('\t') -> '\t'
+            line.contains(';') -> ';'
+            line.contains(',') -> ','
+            else -> ':'
+        }
+        val parts = line.split(sep)
+        val username = parts.getOrNull(0)?.trim() ?: ""
+        val password = parts.getOrNull(1)?.trim() ?: ""
+        if (username.isEmpty() || password.isEmpty()) continue
+        val roleRaw = (parts.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() } ?: defaultRole).uppercase()
+        val role = if (roleRaw == "MAIN") "MAIN" else "CLONE"
+        val proxyGroupId = parts.getOrNull(3)?.trim()?.takeIf { it.isNotEmpty() } ?: defaultProxyGroupId
+        val charName = parts.getOrNull(4)?.trim() ?: ""
+        val keepParsed = parseKeepRunningFlag(parts.getOrNull(5))
+        out.add(
+            ParsedBulkRow(
+                account = AccountRecord(
+                    username = username,
+                    password = password,
+                    role = role,
+                    proxyGroupId = proxyGroupId,
+                    charName = charName,
+                    mainAccountId = defaultMainAccountId,
+                    keepRunningAfterDaily = (keepParsed == true),
+                    autoConfig = AutoConfig.defaultForRole(role)
+                ),
+                hasKeepRunningFlag = (keepParsed != null)
+            )
+        )
+    }
+    return out
+}
+
+fun parseBulkAccounts(
+    text: String,
+    defaultRole: String = "CLONE",
+    defaultProxyGroupId: String = "direct",
+    defaultMainAccountId: String = ""
+): List<AccountRecord> =
+    parseBulkAccountRows(text, defaultRole, defaultProxyGroupId, defaultMainAccountId).map { it.account }

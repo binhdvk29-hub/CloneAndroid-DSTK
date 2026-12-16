@@ -1,0 +1,690 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clone Android ĐSTK (volamidle.vn) — Quản Lý Tài Khoản &amp; Dồn Tài Nguyên</title>
+  <style>
+    :root {
+      --bg: #f0f0f0;
+      --panel: #ffffff;
+      --border: #adadad;
+      --border-soft: #d9d9d9;
+      --text: #1b1b1b;
+      --muted: #666666;
+      --sel: #cce8ff;
+      --green: #0a8a2a;
+      --red: #c4271b;
+      --yellow: #b07a00;
+      --blue: #0b5cad;
+      --pink: #a83286;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font: 12px/1.38 "Segoe UI", Roboto, system-ui, sans-serif;
+      overflow: auto;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button {
+      font: inherit;
+      color: var(--text);
+      background: linear-gradient(#fdfdfd, #e6e6e6);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 4px 9px;
+      cursor: pointer;
+      white-space: nowrap;
+      touch-action: manipulation;
+    }
+    button:hover:not(:disabled) {
+      background: linear-gradient(#eaf6fd, #d9f0fc);
+      border-color: #3c7fb1;
+    }
+    button:active:not(:disabled) { background: #c4e5f6; }
+    button:disabled { color: #9a9a9a; cursor: default; opacity: 0.72; }
+    button.primary {
+      border-color: #2f6fa7;
+      background: linear-gradient(#f3f9ff, #d7ebfc);
+      font-weight: 600;
+    }
+    button.danger {
+      border-color: #b84a42;
+      background: linear-gradient(#fff5f5, #f9dada);
+      color: #7f1d1d;
+    }
+    button.success {
+      border-color: #2c8a47;
+      background: linear-gradient(#f2fbf4, #d7f3de);
+      color: #0d5e24;
+      font-weight: 600;
+    }
+    button.sm { padding: 3px 7px; font-size: 11px; }
+    input[type="text"], input[type="password"], input[type="number"], select, textarea {
+      font: inherit;
+      border: 1px solid var(--border);
+      background: #fff;
+      padding: 3px 5px;
+      border-radius: 2px;
+      color: var(--text);
+    }
+    input[type="checkbox"] {
+      margin: 0 5px 0 0;
+      vertical-align: -2px;
+      accent-color: #0b5cad;
+    }
+
+    #app {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 280px;
+      padding: 6px;
+      gap: 4px;
+    }
+
+    /* Bảng danh sách trên */
+    #listWrap {
+      flex: 0 0 auto;
+      height: 44%;
+      min-height: 76px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    table {
+      width: max-content;
+      min-width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+    th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: linear-gradient(#ffffff, #eff1f4);
+      border-right: 1px solid var(--border-soft);
+      border-bottom: 1px solid var(--border);
+      font-weight: 600;
+      text-align: left;
+      padding: 4px 8px 4px 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: #222;
+      user-select: none;
+    }
+    .col-resizer {
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 10px;
+      height: 100%;
+      cursor: col-resize;
+      touch-action: none;
+      z-index: 3;
+    }
+    .col-resizer:hover, .col-resizer.active {
+      border-right: 2px solid var(--blue);
+    }
+    #splitBar {
+      flex: 0 0 9px;
+      margin: -2px 0;
+      cursor: ns-resize;
+      touch-action: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+    #splitBar::after {
+      content: "";
+      width: 52px;
+      height: 3px;
+      border-top: 1px solid #a8a8a8;
+      border-bottom: 1px solid #a8a8a8;
+    }
+    #splitBar:hover::after, #splitBar.active::after {
+      border-color: var(--blue);
+    }
+    .drag-grip {
+      display: inline-block;
+      color: #8a8a8a;
+      cursor: grab;
+      touch-action: none;
+      padding: 0 4px 0 0;
+      font-size: 11px;
+      letter-spacing: -1px;
+      user-select: none;
+    }
+    .drag-grip:hover { color: var(--blue); }
+    tr.row.dragging td { opacity: 0.48; background: #eef6ff; }
+    tr.row.drop-above td { border-top: 2px solid var(--blue); }
+    tr.row.drop-below td { border-bottom: 2px solid var(--blue); }
+    .tag-sect {
+      display: inline-block;
+      padding: 0 4px;
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid #8cb6e0;
+      background: #edf5ff;
+      color: #0b5cad;
+      border-radius: 2px;
+      margin-left: 4px;
+      vertical-align: middle;
+    }
+    .audit-wrap {
+      overflow: scroll;
+      scrollbar-gutter: stable;
+      border: 1px solid var(--border-soft);
+      background: #fff;
+      -webkit-overflow-scrolling: touch;
+    }
+    .audit-wrap::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+    .audit-wrap::-webkit-scrollbar-track { background: #f1f3f5; }
+    .audit-wrap::-webkit-scrollbar-thumb {
+      background: #b6bec7;
+      border-radius: 5px;
+      border: 2px solid #f1f3f5;
+    }
+    .audit-wrap::-webkit-scrollbar-thumb:hover { background: #818c99; }
+    .audit-resizer {
+      height: 11px;
+      margin-top: 2px;
+      cursor: ns-resize;
+      touch-action: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      background: #f4f5f7;
+      border: 1px solid var(--border-soft);
+      border-radius: 2px;
+    }
+    .audit-resizer::after {
+      content: "";
+      width: 56px;
+      height: 3px;
+      border-top: 1px solid #969ea8;
+      border-bottom: 1px solid #969ea8;
+    }
+    .audit-resizer:hover, .audit-resizer.active { border-color: var(--blue); background: #eaf3fc; }
+    .audit-resizer:hover::after, .audit-resizer.active::after { border-color: var(--blue); }
+    td {
+      padding: 4px 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      border-bottom: 1px solid #f0f0f0;
+      cursor: default;
+    }
+    tr.row:hover td { background: #eaf4fc; }
+    tr.row.sel td { background: var(--sel); }
+    tr.row.off td { color: var(--muted); }
+    tr.row.vis td.col-name { color: var(--pink); font-weight: 600; }
+    tr.row.err td.col-name { color: var(--red); }
+    .acc-char-link { cursor: pointer; font-weight: 700; }
+    tr.row td.col-name .acc-char-link:hover { color: var(--green); text-decoration: underline; }
+    td.c { text-align: center; padding: 2px; }
+    td.n { text-align: right; font-variant-numeric: tabular-nums; }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #b9b9b9;
+      margin-right: 5px;
+    }
+    .dot.g { background: #23b04a; }
+    .dot.y { background: #e0a800; }
+    .dot.r { background: #d8392b; }
+    .dot.b { background: #0b5cad; }
+    .dot.p { background: #a83286; }
+    .st-g { color: var(--green); }
+    .st-y { color: var(--yellow); }
+    .st-r { color: var(--red); font-weight: 600; }
+    .st-b { color: var(--blue); font-weight: 600; }
+    .st-p { color: var(--pink); }
+    .tag-main {
+      display: inline-block;
+      padding: 0 4px;
+      font-size: 10px;
+      border: 1px solid #c69500;
+      background: #fff7db;
+      color: #7c5800;
+      border-radius: 2px;
+      margin-right: 4px;
+    }
+    .badge-mini {
+      display: inline-block;
+      padding: 0 4px;
+      font-size: 10px;
+      border-radius: 2px;
+      border: 1px solid var(--border-soft);
+      background: #f5f5f5;
+      color: #333;
+      margin-right: 3px;
+    }
+    .badge-mini.ok { border-color: #9dd8ad; background: #edf9f0; color: #0a7a26; }
+    .badge-mini.info { border-color: #9ec5ea; background: #eef6ff; color: #0b5cad; }
+    .badge-mini.warn { border-color: #e3c168; background: #fff9e6; color: #8c5a00; }
+    .badge-mini.err { border-color: #e0a09a; background: #fff0ef; color: #b42318; }
+
+    /* Thanh công cụ + dải trạng thái */
+    #toolbar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    #toolbar .sep {
+      width: 1px;
+      height: 18px;
+      background: var(--border);
+      margin: 0 2px;
+    }
+    #toolbar .sp { flex: 1; }
+    #statusBar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+      background: #fafafa;
+      border: 1px solid var(--border-soft);
+      padding: 3px 8px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    #statusBar b { color: var(--text); }
+    #statusBarLeft, #statusBarRight {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Khu tab dưới */
+    #tabsWrap {
+      flex: 1 1 120px;
+      min-height: 110px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .tab-row {
+      display: flex;
+      gap: 0;
+      padding-left: 2px;
+      overflow-x: auto;
+      flex-wrap: wrap;
+    }
+    .tab-row button {
+      border-radius: 3px 3px 0 0;
+      border-bottom: none;
+      background: #e9e9e9;
+      padding: 4px 10px;
+      margin-right: -1px;
+      position: relative;
+      top: 1px;
+    }
+    .tab-row button.on {
+      background: #ffffff;
+      z-index: 2;
+      padding-bottom: 5px;
+      top: 0;
+      font-weight: 600;
+      color: var(--blue);
+    }
+    #tabBody {
+      flex: 1;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      padding: 9px 11px;
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+      position: relative;
+      z-index: 1;
+    }
+
+    fieldset {
+      border: 1px solid var(--border-soft);
+      border-radius: 3px;
+      margin: 0 0 8px;
+      padding: 7px 10px 9px;
+    }
+    legend { padding: 0 5px; color: var(--blue); font-weight: 600; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 6px 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 6px 12px; }
+    .form-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; flex-wrap: wrap; }
+    .form-row > span.lbl { min-width: 130px; color: var(--muted); }
+    label.ck { display: block; margin: 3px 0; cursor: pointer; }
+    .note { color: var(--muted); font-size: 11px; margin-top: 3px; }
+
+    .logs-box {
+      font: 11px/1.45 monospace;
+      background: #fafafa;
+      border: 1px solid var(--border-soft);
+      padding: 6px 8px;
+      height: 195px;
+      overflow-y: auto;
+      color: #222;
+    }
+    .log-line { margin-bottom: 2px; word-break: break-word; }
+    .log-time { color: #777; margin-right: 5px; }
+    .log-tag { color: var(--blue); font-weight: 600; margin-right: 5px; }
+    .log-success { color: var(--green); }
+    .log-warn { color: var(--yellow); }
+    .log-error { color: var(--red); }
+
+    .ip-list { display: flex; flex-direction: column; gap: 5px; }
+    .ip-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 8px;
+      border: 1px solid var(--border-soft);
+      background: #fafafa;
+      border-radius: 2px;
+    }
+    .ip-row.full { border-color: #d4a115; background: #fffcf0; }
+
+    /* Chân trang */
+    #footer {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    #footer .sp { flex: 1; }
+    #footer .ver { color: var(--muted); font-size: 11px; }
+    @media (max-width: 520px) {
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    }
+
+    /* Hộp thoại chuẩn Classic */
+    dialog {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid #7a7a7a;
+      border-radius: 4px;
+      padding: 0;
+      width: min(680px, 95vw);
+      max-height: 90vh;
+      box-shadow: 0 6px 24px rgba(0,0,0,0.22);
+    }
+    dialog::backdrop { background: rgba(0,0,0,0.35); }
+    .dlg-head {
+      padding: 8px 12px;
+      background: linear-gradient(#ffffff, #ebebeb);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .dlg-head h3 { margin: 0; font-size: 13px; color: #111; }
+    .dlg-body {
+      padding: 10px 12px;
+      background: #ffffff;
+      overflow-y: auto;
+      max-height: 70vh;
+    }
+    .dlg-foot {
+      padding: 8px 12px;
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+    .field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 7px; }
+    .field label { font-size: 11px; color: var(--muted); font-weight: 600; }
+    .field input, .field select, .field textarea { width: 100%; }
+
+    #toast {
+      position: fixed;
+      right: 12px;
+      bottom: 38px;
+      background: #fffbe6;
+      border: 1px solid #d4b145;
+      color: #1b1b1b;
+      padding: 6px 10px;
+      border-radius: 3px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.16);
+      display: none;
+      z-index: 60;
+    }
+
+    .sleep-overlay {
+      position: fixed; inset: 0; z-index: 99999; background: #000000;
+      display: flex; align-items: center; justify-content: center; padding: 24px;
+      user-select: none; -webkit-user-select: none; touch-action: manipulation;
+    }
+    .sleep-overlay.hidden { display: none; }
+    .sleep-card {
+      text-align: center; opacity: 0.45; transition: transform 0.6s ease;
+      max-width: 420px; width: 100%; display: flex; flex-direction: column; gap: 10px; align-items: center;
+    }
+    .sleep-clock { font-size: 38px; font-weight: 700; letter-spacing: 2px; color: #e2e8f0; font-variant-numeric: tabular-nums; }
+    .sleep-stats { font-size: 13px; color: #cbd5e1; line-height: 1.5; }
+    .sleep-hint { font-size: 11px; color: #64748b; }
+    .sleep-wake-btn { background: #18181b; border: 1px solid #3f3f46; color: #e4e4e7; padding: 8px 16px; border-radius: 4px; font-size: 12px; }
+  </style>
+</head>
+<body>
+<div id="app">
+  <!-- Bảng danh sách tài khoản gọn như Manager chuẩn (nhấp/chạm đúp dòng để mở màn hình Xem) -->
+  <div id="listWrap">
+    <table id="accountsTable">
+      <colgroup id="accountsColGroup">
+        <col style="width:28px" />
+        <col style="width:42px" />
+        <col style="width:195px" />
+        <col style="width:115px" />
+        <col style="width:105px" />
+        <col style="width:58px" />
+        <col style="width:74px" />
+        <col style="width:210px" />
+        <col style="width:74px" />
+        <col style="width:54px" />
+      </colgroup>
+      <thead>
+        <tr>
+          <th title="Bật tham gia hàng chờ Auto">✓<span class="col-resizer" data-col-idx="0" title="Kéo ngang chỉnh độ rộng (nhấp đúp để mặc định)"></span></th>
+          <th>#<span class="col-resizer" data-col-idx="1" title="Kéo ngang chỉnh độ rộng (nhấp đúp để mặc định)"></span></th>
+          <th>Nhân vật / Tài khoản<span class="col-resizer" data-col-idx="2" title="Kéo ngang chỉnh độ rộng (nhấp đúp để mặc định)"></span></th>
+          <th>Nhóm IP / Proxy<span class="col-resizer" data-col-idx="3" title="Kéo ngang chỉnh độ rộng (nhấp đúp để mặc định)"></span></th>
+          <th>Tình trạng<span class="col-resizer" data-col-idx="4" title="Kéo ngang chỉnh độ rộng (nhấp đúp để mặc định)"></span></th>
+          <th style="text-align:right">KNB<span class="col-resizer" data-col-idx="5" title="Kéo ngang chỉnh độ rộng (nhấp đúp để mặc định)"></span></th>
+          <th style="text-align:right">Bạc<span class="col-resizer" data-col-idx="6" title="Kéo ngang chỉnh độ rộng (nhấp đúp để mặc định)"></span></th>
+          <th>Hoạt động hiện tại<span class="col-resizer" data-col-idx="7" title="Kéo ngang chỉnh độ rộng (nhấp đúp để mặc định)"></span></th>
+          <th style="text-align:right">Đã dồn<span class="col-resizer" data-col-idx="8" title="Kéo ngang chỉnh độ rộng (nhấp đúp để mặc định)"></span></th>
+          <th style="text-align:right">Heap<span class="col-resizer" data-col-idx="9" title="Kéo ngang chỉnh độ rộng (nhấp đúp để mặc định)"></span></th>
+        </tr>
+      </thead>
+      <tbody id="accountsTbody"></tbody>
+    </table>
+  </div>
+
+  <div id="splitBar" title="Kéo lên / xuống để chỉnh kích thước bảng trên &amp; bảng dưới"></div>
+
+  <!-- Thanh công cụ -->
+  <div id="toolbar">
+    <button id="btnRowStart" title="Chạy tài khoản đang chọn">▶ Chạy</button>
+    <button id="btnRowTransfer" title="Dồn Thư (KNB &amp; đồ) cho tài khoản đang chọn">📦 Dồn Thư</button>
+    <button id="btnRowStop" title="Dừng tài khoản đang chọn">■ Dừng</button>
+    <span class="sep"></span>
+    <button id="btnAddAcc" title="Thêm 1 tài khoản mới">＋ Thêm</button>
+    <button id="btnBulkImport" title="Nhập / Xuất danh sách nhiều tài khoản (PC &amp; Android)">📋 Nhập nhiều</button>
+    <button id="btnStartAll" class="primary" title="Chạy tất cả (cuốn chiếu ≤ 8 acc/IP)">⏩ Chạy tất cả</button>
+    <button id="btnStopAll" title="Dừng toàn bộ tab đang chạy">⏹ Dừng hết</button>
+    <span class="sep"></span>
+    <button id="btnProxyMgr" title="Quản lý Proxy HTTP/SOCKS5 (≤ 8 acc/IP)">🌐 Proxy / IP</button>
+    <button id="btnFreeRam" title="Dọn RAM WebView &amp; diệt nhân rảnh">🧹 Dọn RAM</button>
+    <button id="btnCompactPreset" title="Áp dụng Preset Farm Gọn KNB cho tất cả tài khoản">⚡ Farm gọn</button>
+    <button id="btnSleepScreen" title="Tối màn hình OLED khi treo máy 24/7">🌑 Treo máy</button>
+    <span class="sp"></span>
+    <button id="btnClaimAll" class="sm" title="Cho Nick Chính nhận hết Thư ngay">📬 Main nhận Thư</button>
+  </div>
+
+  <!-- Dải tóm tắt phiên chạy -->
+  <div id="statusBar">
+    <span id="statusBarLeft">Đang kết nối dữ liệu...</span>
+    <span id="statusBarRight"></span>
+  </div>
+
+  <!-- Khối Tab 2 hàng kiểu cổ điển -->
+  <div id="tabsWrap">
+    <div class="tab-row" id="tabRow1"></div>
+    <div class="tab-row" id="tabRow2"></div>
+    <div id="tabBody"></div>
+  </div>
+
+  <!-- Chân trang -->
+  <div id="footer">
+    <span class="ver" id="buildBadge">Clone Android pages.dev · Multi-WebView · ≤8/IP</span>
+    <button id="btnUpdateApp">🔄 Cập nhật GitHub</button>
+    <span class="sp"></span>
+    <span class="note" style="margin:0 6px 0 0;">Chạm đúp tên nhân vật để mở game · Thay đổi tự động lưu</span>
+    <button id="btnExitApp" class="danger">⏻ Thoát</button>
+    <button id="btnApplyAll" class="primary" title="Lưu &amp; áp dụng cấu hình Auto đang mở cho TẤT CẢ các tài khoản">Áp dụng tất cả</button>
+  </div>
+</div>
+
+<!-- Hộp thoại Thêm tài khoản mới -->
+<dialog id="dlgAddAcc">
+  <div class="dlg-head">
+    <h3>＋ Thêm Tài Khoản Mới</h3>
+    <button class="sm" onclick="document.getElementById('dlgAddAcc').close()">✕</button>
+  </div>
+  <div class="dlg-body">
+    <div class="grid-2">
+      <div class="field"><label>Tên đăng nhập</label><input type="text" id="newUser" placeholder="taikhoan01" /></div>
+      <div class="field"><label>Mật khẩu</label><input type="password" id="newPass" placeholder="••••••" /></div>
+      <div class="field">
+        <label>Vai trò</label>
+        <select id="newRole">
+          <option value="CLONE">CLONE (Cày dồn tài nguyên)</option>
+          <option value="MAIN">MAIN (Nick Chính nhận tài nguyên)</option>
+        </select>
+      </div>
+      <div class="field"><label>Nhóm IP / Proxy</label><select id="newProxy"></select></div>
+      <div class="field"><label>Tên nhân vật (tự nhận khi vào game)</label><input type="text" id="newChar" placeholder="Tùy chọn" /></div>
+      <div class="field"><label>Số Ca cố định (0 = tự chia ≤ 8/IP)</label><input type="number" id="newShift" min="0" value="0" /></div>
+    </div>
+    <label class="ck"><input type="checkbox" id="newKeepRunning" /> 📌 Giữ chạy sau khi hết tất cả hoạt động (không tự out nhường slot)</label>
+  </div>
+  <div class="dlg-foot">
+    <button onclick="document.getElementById('dlgAddAcc').close()">Hủy</button>
+    <button class="primary" id="btnSaveNewAcc">Lưu tài khoản</button>
+  </div>
+</dialog>
+
+<!-- Bulk Import / Export Dialog -->
+<dialog id="dlgBulk">
+  <div class="dlg-head">
+    <h3>Nhập / Xuất hàng loạt tài khoản (Dùng chung PC &amp; Android)</h3>
+    <button class="sm" onclick="document.getElementById('dlgBulk').close()">✕</button>
+  </div>
+  <div class="dlg-body">
+    <div class="note" style="margin-bottom:6px;">Định dạng mỗi dòng: <code>username|password</code> hoặc <code>username|password|role|proxyGroupId|TenNV|1(Giữ chạy)</code> (hỗ trợ cả JSON)</div>
+    <div class="form-row" style="margin-bottom:8px;">
+      <button type="button" class="sm" id="btnBulkPickFile">📂 Chọn file (.txt / .json)</button>
+      <button type="button" class="sm" id="btnBulkExportFile">📤 Xuất file lưu (.txt)</button>
+      <button type="button" class="sm" id="btnBulkLoadCurrent">📋 Nạp DS hiện tại</button>
+      <input type="file" id="bulkFileInput" accept=".txt,.csv,.json,text/plain" style="display:none" />
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label>Vai trò mặc định</label>
+        <select id="bulkRole">
+          <option value="CLONE">CLONE (Cày dồn tài nguyên)</option>
+          <option value="MAIN">MAIN (Nick Chính nhận đồ)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Nhóm IP / Proxy mặc định</label>
+        <select id="bulkProxy"></select>
+      </div>
+    </div>
+    <div class="field">
+      <label>Danh sách tài khoản</label>
+      <textarea id="bulkText" rows="7" placeholder="clone01|matkhau123&#10;clone02|matkhau123|CLONE|direct||1"></textarea>
+    </div>
+    <label class="ck"><input type="checkbox" id="bulkUpdateExisting" /> Cập nhật lại thông tin nếu tài khoản đã tồn tại (mật khẩu, vai trò, proxy, tên NV, giữ chạy)</label>
+  </div>
+  <div class="dlg-foot">
+    <button onclick="document.getElementById('dlgBulk').close()">Hủy</button>
+    <button class="primary" id="btnRunBulk">Nhập ngay</button>
+  </div>
+</dialog>
+
+<!-- Proxy Manager Dialog (HTTP / SOCKS5 only on Android) -->
+<dialog id="dlgProxy">
+  <div class="dlg-head">
+    <h3>Quản lý Proxy HTTP / SOCKS5 (Tối đa 8 acc / IP)</h3>
+    <button class="sm" onclick="document.getElementById('dlgProxy').close()">✕</button>
+  </div>
+  <div class="dlg-body">
+    <div id="proxyListEdit" style="margin-bottom:10px;"></div>
+    <fieldset><legend>Thêm Proxy HTTP / SOCKS5</legend>
+      <div class="grid-3">
+        <div class="field"><label>Tên gợi nhớ</label><input type="text" id="pxName" placeholder="VD: Proxy HK #1" /></div>
+        <div class="field"><label>Giao thức (khi nhập ip:port:u:p)</label><select id="pxScheme"><option value="socks5">SOCKS5 (khuyên dùng)</option><option value="http">HTTP / HTTPS</option></select></div>
+        <div class="field"><label>Chuỗi Proxy (ip:port:user:pass hoặc socks5://...)</label><input type="text" id="pxRaw" placeholder="103.1.2.3:21610:user:pass" /></div>
+      </div>
+      <div class="grid-3" style="margin-top:6px;">
+        <div class="field"><label>Giới hạn acc/IP (1-8)</label><input type="number" id="pxMax" value="8" min="1" max="8" /></div>
+        <div class="field" style="grid-column:span 2;display:flex;align-items:flex-end;padding-bottom:4px;"><label class="ck"><input type="checkbox" id="pxAutoPool" checked /> Tự chia tải Auto-Pool (tự động đẩy acc dư từ IP Gốc sang Proxy này)</label></div>
+      </div>
+      <button class="primary sm" id="btnAddProxy" style="margin-top:6px;">＋ Thêm Proxy</button>
+    </fieldset>
+  </div>
+  <div class="dlg-foot">
+    <button onclick="document.getElementById('dlgProxy').close()">Đóng</button>
+  </div>
+</dialog>
+
+<div id="toast"></div>
+
+<div id="updateOverlay" style="display:none;position:fixed;inset:0;background:rgba(240,240,240,0.92);z-index:9999;align-items:center;justify-content:center;flex-direction:column;gap:10px;text-align:center;padding:24px;">
+  <div style="font-size:17px;font-weight:700;color:#0b5cad;">🔄 Đang tải &amp; cập nhật...</div>
+  <div id="updateOverlayMsg" style="font-size:12px;max-width:440px;color:#333;">Vui lòng đợi quá trình tải hoàn tất.</div>
+</div>
+
+<div id="sleepScreenOverlay" class="sleep-overlay hidden">
+  <div class="sleep-card" id="sleepCard">
+    <div class="sleep-clock" id="sleepClock">00:00:00</div>
+    <div class="sleep-stats" id="sleepStats">🌑 Chế độ Treo máy tối màn hình — Auto vẫn chạy nền</div>
+    <div class="sleep-hint">Chạm đúp màn hình, nhấn phím bất kỳ hoặc bấm nút bên dưới để mở sáng lại</div>
+    <button type="button" class="sleep-wake-btn" id="btnWakeScreen">☀ Mở sáng màn hình</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  window.__vlmUiReady = false;
+  var KEY = 'vlm_boot_reload_cnt';
+  setTimeout(function () {
+    if (window.__vlmUiReady) return;
+    var cnt = 0;
+    try { cnt = Number(sessionStorage.getItem(KEY) || 0) || 0; } catch (e) {}
+    if (cnt < 3) {
+      try { sessionStorage.setItem(KEY, String(cnt + 1)); } catch (e) {}
+      location.reload();
+    } else {
+      var el = document.getElementById('statusBarLeft');
+      if (el) el.innerHTML = '<span style="color:#b42318;font-weight:600;">⚠ Không thể tải dữ liệu sau 3 lần thử.</span> <button type="button" onclick="try{sessionStorage.removeItem(\'vlm_boot_reload_cnt\')}catch(e){};location.reload()" style="margin-left:6px;padding:1px 8px;">🔄 Tải lại</button>';
+    }
+  }, 8000);
+})();
+</script>
+<script src="/app.js"></script>
+</body>
+</html>

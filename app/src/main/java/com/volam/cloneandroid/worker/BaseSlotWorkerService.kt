@@ -1,0 +1,995 @@
+package com.volam.cloneandroid.worker
+
+import android.annotation.SuppressLint
+import android.app.Service
+import android.content.ComponentCallbacks2
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.Process
+import android.util.Base64
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.HttpAuthHandler
+import android.webkit.JavascriptInterface
+import android.webkit.JsResult
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.webkit.Profile
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.volam.cloneandroid.data.AutoConfig
+import com.volam.cloneandroid.data.DEFAULT_GAME_URL
+import com.volam.cloneandroid.data.TransferConfig
+import com.volam.cloneandroid.inject.GamePatcher
+import com.volam.cloneandroid.inject.JsScripts
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+open class BaseSlotWorkerService : Service() {
+
+    companion object {
+        private val TRANSPARENT_PNG = Base64.decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==",
+            Base64.DEFAULT
+        )
+        private val EMPTY_BYTES = ByteArray(0)
+        private val IMAGE_EXT_REGEX = Regex(".*\\.(png|jpe?g|gif|webp|avif|ico|bmp|svg)(\\?.*)?$", RegexOption.IGNORE_CASE)
+        private val MEDIA_FONT_EXT_REGEX = Regex(".*\\.(mp3|ogg|wav|m4a|aac|mp4|webm|woff2?|ttf|otf)(\\?.*)?$", RegexOption.IGNORE_CASE)
+    }
+
+    private inner class AccountSession(val accountId: String) {
+        var username: String = ""
+        var password: String = ""
+        var charName: String = ""
+        var role: String = "CLONE"
+        var gameUrl: String = DEFAULT_GAME_URL
+        var useMultiProfile: Boolean = true
+        var autoConfig: AutoConfig = AutoConfig()
+        var sessionSnapshot: JSONObject? = null
+        var tabIndex: Int = 0
+        var fpsMs: Int = 150
+        var blockAssets: Boolean = true
+        var lightCanvas: Boolean = true
+        var softReloadMin: Int = 60
+        var deviceSeed: String = ""
+
+        var webView: WebView? = null
+        var profile: Profile? = null
+
+        var currentStatus: String = "STOPPED"
+        var currentPhase: String = "OFFLINE"
+        var autoInstalled: Boolean = false
+        var lastAutoPushAt: Long = 0L
+        var lastReloadAt: Long = 0L
+        var lastSnapshotAt: Long = 0L
+        var loadingSince: Long = 0L
+        var retryingSince: Long = 0L
+        var evalFailStreak: Int = 0
+        var lastTelemetryAt: Long = 0L
+        var lastStuckReloadAt: Long = 0L
+        var isActive: Boolean = false
+        var pollBusy: Boolean = false
+        var transferBusy: Boolean = false
+
+        val pollRunnable: Runnable = object : Runnable {
+            override fun run() {
+                if (!isActive) return
+                runPollStep(this@AccountSession)
+                mainHandler.postDelayed(this, 2500L)
+            }
+        }
+
+        fun cookieManager(): CookieManager = profile?.cookieManager ?: CookieManager.getInstance()
+        fun webStorage(): WebStorage = profile?.webStorage ?: WebStorage.getInstance()
+    }
+
+    private fun sendBridgeLog(session: AccountSession, msg: String) {
+        try {
+            val payload = JSONObject().put("type", "gameLog").put("data", msg).toString()
+            sendEvent(SlotProtocol.EVT_BRIDGE_MSG, Bundle().apply {
+                putString(SlotProtocol.KEY_ACCOUNT_ID, session.accountId)
+                putString(SlotProtocol.KEY_PAYLOAD, payload)
+            })
+        } catch (_: Throwable) {}
+    }
+
+    private inner class AndroidHostBridge(private val session: AccountSession) {
+        @JavascriptInterface
+        fun emit(payloadJson: String) {
+            if (payloadJson.contains("\"telemetry\"") || payloadJson.contains("\"gameLog\"")) {
+                session.lastTelemetryAt = System.currentTimeMillis()
+            }
+            mainHandler.post {
+                if (!session.isActive) return@post
+                sendEvent(SlotProtocol.EVT_BRIDGE_MSG, Bundle().apply {
+                    putString(SlotProtocol.KEY_ACCOUNT_ID, session.accountId)
+                    putString(SlotProtocol.KEY_PAYLOAD, payloadJson)
+                })
+            }
+        }
+
+        @JavascriptInterface
+        fun onAsyncResult(cbId: Int, jsonStr: String) {
+            val cb = pendingAsync.remove(cbId) ?: return
+            mainHandler.post { cb(jsonStr) }
+        }
+    }
+
+    private class IncomingHandler(service: BaseSlotWorkerService) : Handler(Looper.getMainLooper()) {
+        private val ref = WeakReference(service)
+        override fun handleMessage(msg: Message) {
+            ref.get()?.handleCommand(msg)
+        }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val asyncCounter = AtomicInteger(1)
+    private val pendingAsync = ConcurrentHashMap<Int, (String) -> Unit>()
+    private val sessions = ConcurrentHashMap<String, AccountSession>()
+    private val incomingMessenger = Messenger(IncomingHandler(this))
+
+    private var replyTo: Messenger? = null
+    private var appliedProxyUrl: String? = null
+    private var proxyUser: String = ""
+    private var proxyPass: String = ""
+
+    override fun onBind(intent: Intent?): IBinder = incomingMessenger.binder
+
+    private fun resolveSession(accountId: String): AccountSession? {
+        if (accountId.isNotEmpty()) return sessions[accountId]
+        return sessions.values.firstOrNull()
+    }
+
+    private fun handleCommand(msg: Message) {
+        if (msg.replyTo != null) {
+            replyTo = msg.replyTo
+        }
+        val b = msg.data
+        val accId = b.getString(SlotProtocol.KEY_ACCOUNT_ID, "")
+        when (msg.what) {
+            SlotProtocol.CMD_REGISTER_CLIENT -> {}
+            SlotProtocol.CMD_START -> startSession(b)
+            SlotProtocol.CMD_STOP -> stopSession(
+                session = resolveSession(accId),
+                gracefulLogout = b.getBoolean(SlotProtocol.KEY_GRACEFUL_LOGOUT, false),
+                enableUyThac = b.getBoolean(SlotProtocol.KEY_ENABLE_UY_THAC, true),
+                requestId = b.getString(SlotProtocol.KEY_REQUEST_ID, ""),
+                fallbackAccountId = accId
+            )
+            SlotProtocol.CMD_PUSH_AUTO -> {
+                val sess = resolveSession(accId) ?: return
+                val acStr = b.getString(SlotProtocol.KEY_AUTO_CONFIG, "")
+                val imm = b.getBoolean(SlotProtocol.KEY_IMMEDIATE, true)
+                if (acStr.isNotEmpty()) {
+                    try {
+                        sess.autoConfig = AutoConfig.fromJson(JSONObject(acStr), sess.role)
+                    } catch (_: Exception) {}
+                }
+                pushAutoToPage(sess, imm)
+            }
+            SlotProtocol.CMD_RUN_TRANSFER -> runTransfer(resolveSession(accId), b)
+            SlotProtocol.CMD_RUN_CLAIM_MAIL -> runClaimMail(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
+            SlotProtocol.CMD_SCAN_CHAR_NAME -> runScanCharName(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
+            SlotProtocol.CMD_FREE_RAM -> freeRamNow(accId)
+            SlotProtocol.CMD_EXPORT_INSPECT_SESSION -> exportInspectSession(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
+            SlotProtocol.CMD_KILL_PROCESS -> {
+                mainHandler.removeCallbacksAndMessages(null)
+                pendingAsync.clear()
+                sessions.values.toList().forEach { sess ->
+                    sess.isActive = false
+                    destroyWebView(sess)
+                }
+                sessions.clear()
+                stopSelf()
+                Process.killProcess(Process.myPid())
+            }
+        }
+    }
+
+    private fun startSession(b: Bundle) {
+        val accId = b.getString(SlotProtocol.KEY_ACCOUNT_ID, "")
+        if (accId.isBlank()) return
+
+        val sess = sessions.computeIfAbsent(accId) { AccountSession(it) }
+        sess.isActive = true
+        sess.autoInstalled = false
+        sess.pollBusy = false
+        sess.transferBusy = false
+        mainHandler.removeCallbacks(sess.pollRunnable)
+
+        sess.username = b.getString(SlotProtocol.KEY_USERNAME, "")
+        sess.password = b.getString(SlotProtocol.KEY_PASSWORD, "")
+        sess.charName = b.getString(SlotProtocol.KEY_CHAR_NAME, "")
+        sess.role = b.getString(SlotProtocol.KEY_ROLE, "CLONE")
+        sess.gameUrl = b.getString(SlotProtocol.KEY_GAME_URL, DEFAULT_GAME_URL).ifBlank { DEFAULT_GAME_URL }
+        sess.useMultiProfile = b.getBoolean(SlotProtocol.KEY_USE_MULTI_PROFILE, true)
+        sess.tabIndex = b.getInt(SlotProtocol.KEY_TAB_INDEX, 0)
+        sess.fpsMs = b.getInt(SlotProtocol.KEY_FPS_MS, 150)
+        sess.blockAssets = b.getBoolean(SlotProtocol.KEY_BLOCK_ASSETS, true)
+        sess.lightCanvas = b.getBoolean(SlotProtocol.KEY_LIGHT_CANVAS, true)
+        sess.softReloadMin = b.getInt(SlotProtocol.KEY_SOFT_RELOAD_MIN, 60).coerceIn(30, 1440)
+        sess.deviceSeed = b.getString(SlotProtocol.KEY_DEVICE_SEED, "") ?: ""
+
+        val targetProxyUrl = b.getString(SlotProtocol.KEY_PROXY_URL, "")
+        proxyUser = b.getString(SlotProtocol.KEY_PROXY_USER, "")
+        proxyPass = b.getString(SlotProtocol.KEY_PROXY_PASS, "")
+
+        val acStr = b.getString(SlotProtocol.KEY_AUTO_CONFIG, "")
+        sess.autoConfig = try {
+            if (acStr.isNotEmpty()) AutoConfig.fromJson(JSONObject(acStr), sess.role) else AutoConfig.defaultForRole(sess.role)
+        } catch (_: Exception) {
+            AutoConfig.defaultForRole(sess.role)
+        }
+
+        val snapStr = b.getString(SlotProtocol.KEY_SNAPSHOT, "")
+        sess.sessionSnapshot = try {
+            if (snapStr.isNotEmpty()) JSONObject(snapStr) else null
+        } catch (_: Exception) {
+            null
+        }
+
+        sess.currentStatus = "LOGGING_IN"
+        sess.currentPhase = "NAVIGATING"
+        sess.lastReloadAt = System.currentTimeMillis()
+        sess.lastSnapshotAt = System.currentTimeMillis()
+        sess.loadingSince = System.currentTimeMillis()
+        sess.retryingSince = 0L
+        sess.evalFailStreak = 0
+        sess.lastTelemetryAt = 0L
+        sess.lastStuckReloadAt = 0L
+
+        applyProxyAndLaunch(sess, targetProxyUrl)
+    }
+
+    private fun applyProxyAndLaunch(sess: AccountSession, targetProxyUrl: String) {
+        val afterProxy = Runnable {
+            appliedProxyUrl = targetProxyUrl
+            if (!sess.isActive) return@Runnable
+            createAndLoadWebView(sess)
+            mainHandler.removeCallbacks(sess.pollRunnable)
+            mainHandler.postDelayed(sess.pollRunnable, 1800L)
+        }
+
+        if (appliedProxyUrl == targetProxyUrl) {
+            afterProxy.run()
+            return
+        }
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            val ctrl = ProxyController.getInstance()
+            val exec = java.util.concurrent.Executor { r -> mainHandler.post(r) }
+            if (targetProxyUrl.isNotEmpty()) {
+                val cfg = ProxyConfig.Builder()
+                    .addProxyRule(targetProxyUrl)
+                    .addBypassRule("127.0.0.1")
+                    .addBypassRule("localhost")
+                    .build()
+                ctrl.setProxyOverride(cfg, exec, afterProxy)
+            } else {
+                ctrl.clearProxyOverride(exec, afterProxy)
+            }
+        } else {
+            afterProxy.run()
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createAndLoadWebView(sess: AccountSession) {
+        destroyWebView(sess)
+
+        val wv = WebView(applicationContext)
+        if (sess.useMultiProfile && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            try {
+                val safeId = sess.accountId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(48)
+                WebViewCompat.setProfile(wv, "acc_$safeId")
+                sess.profile = WebViewCompat.getProfile(wv)
+            } catch (_: Throwable) {
+                sess.profile = null
+            }
+        } else {
+            sess.profile = null
+        }
+
+        clearBrowserDataSync(sess)
+
+        // Smallest functional headless layout cuts layer/compositor bitmap RAM dramatically
+        wv.setLayerType(View.LAYER_TYPE_NONE, null)
+        wv.layout(0, 0, 320, 480)
+        wv.setInitialScale(100)
+
+        val ws = wv.settings
+        ws.javaScriptEnabled = true
+        ws.domStorageEnabled = true
+        ws.databaseEnabled = false
+        ws.mediaPlaybackRequiresUserGesture = true
+        ws.setSupportZoom(false)
+        ws.builtInZoomControls = false
+        ws.allowFileAccess = false
+        ws.allowContentAccess = false
+        ws.useWideViewPort = true
+        ws.loadWithOverviewMode = true
+        ws.cacheMode = WebSettings.LOAD_DEFAULT
+        if (sess.blockAssets) {
+            ws.loadsImagesAutomatically = false
+            ws.blockNetworkImage = true
+        } else {
+            ws.loadsImagesAutomatically = true
+            ws.blockNetworkImage = false
+        }
+
+        val cm = sess.cookieManager()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(wv, true)
+
+        wv.addJavascriptInterface(AndroidHostBridge(sess), "__androidHost")
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                result?.confirm()
+                return true
+            }
+
+            override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                result?.confirm()
+                return true
+            }
+        }
+
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                GamePatcher.interceptGameJsIfMatched(request)?.let { return it }
+                if (!sess.blockAssets || request == null) return super.shouldInterceptRequest(view, request)
+                val urlStr = request.url?.toString() ?: return null
+                if (urlStr.startsWith("data:") || urlStr.startsWith("blob:")) return null
+                if (IMAGE_EXT_REGEX.matches(urlStr)) {
+                    return WebResourceResponse("image/png", "binary", ByteArrayInputStream(TRANSPARENT_PNG))
+                }
+                if (MEDIA_FONT_EXT_REGEX.matches(urlStr)) {
+                    return WebResourceResponse("application/octet-stream", "binary", ByteArrayInputStream(EMPTY_BYTES))
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                val preload = JsScripts.buildPreloadScript(
+                    tabIndex = sess.tabIndex,
+                    accountId = sess.accountId,
+                    fpsHeadlessMs = sess.fpsMs,
+                    disableCanvasRender = sess.lightCanvas,
+                    sessionSnapshot = sess.sessionSnapshot,
+                    deviceIdSeed = sess.deviceSeed
+                )
+                view?.evaluateJavascript(preload, null)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                val preload = JsScripts.buildPreloadScript(
+                    tabIndex = sess.tabIndex,
+                    accountId = sess.accountId,
+                    fpsHeadlessMs = sess.fpsMs,
+                    disableCanvasRender = sess.lightCanvas,
+                    sessionSnapshot = sess.sessionSnapshot,
+                    deviceIdSeed = sess.deviceSeed
+                )
+                view?.evaluateJavascript(preload, null)
+            }
+
+            override fun onReceivedHttpAuthRequest(
+                view: WebView?,
+                handler: HttpAuthHandler?,
+                host: String?,
+                realm: String?
+            ) {
+                if (handler != null && proxyUser.isNotEmpty()) {
+                    handler.proceed(proxyUser, proxyPass)
+                } else {
+                    super.onReceivedHttpAuthRequest(view, handler, host, realm)
+                }
+            }
+        }
+
+        sess.webView = wv
+        wv.loadUrl(sess.gameUrl)
+    }
+
+    private fun evalAsyncJs(sess: AccountSession, script: String, timeoutMs: Long = 10_000L, onDone: (JSONObject?) -> Unit) {
+        val wv = sess.webView
+        if (wv == null || !sess.isActive) {
+            onDone(null)
+            return
+        }
+        val cbId = asyncCounter.getAndIncrement()
+        val timeoutRun = Runnable {
+            val removed = pendingAsync.remove(cbId)
+            if (removed != null) onDone(null)
+        }
+        pendingAsync[cbId] = { rawJson ->
+            mainHandler.removeCallbacks(timeoutRun)
+            val parsed = try {
+                val wrap = JSONObject(rawJson)
+                if (wrap.optBoolean("ok", false)) wrap else null
+            } catch (_: Exception) {
+                null
+            }
+            onDone(parsed)
+        }
+        mainHandler.postDelayed(timeoutRun, timeoutMs)
+
+        val trimmed = script.trim().removeSuffix(";")
+        val wrapper = """
+(function(){
+  var __id = $cbId;
+  try {
+    Promise.resolve($trimmed).then(
+      function(r){ try { window.__androidHost && window.__androidHost.onAsyncResult(__id, JSON.stringify({ok:true,result:r})); } catch(e){} },
+      function(err){ try { window.__androidHost && window.__androidHost.onAsyncResult(__id, JSON.stringify({ok:false,error:(err&&err.message)?err.message:String(err)})); } catch(e){} }
+    );
+  } catch (eSync) {
+    try { window.__androidHost && window.__androidHost.onAsyncResult(__id, JSON.stringify({ok:false,error:eSync.message})); } catch(e2){}
+  }
+})();
+        """.trimIndent()
+        wv.evaluateJavascript(wrapper, null)
+    }
+
+    private fun runPollStep(sess: AccountSession) {
+        val wv = sess.webView ?: return
+        if (!sess.isActive || sess.pollBusy) return
+        sess.pollBusy = true
+
+        val probeScript = JsScripts.buildLoginAndProbeScript(sess.username, sess.password, sess.charName, sess.autoConfig.preferredServer)
+        evalAsyncJs(sess, probeScript, 8000L) { wrap ->
+            try {
+                if (!sess.isActive) return@evalAsyncJs
+                val nowErr = System.currentTimeMillis()
+                val probe = wrap?.optJSONObject("result")
+                if (probe == null) {
+                    sess.evalFailStreak++
+                    if (sess.evalFailStreak >= 2 && nowErr - sess.lastStuckReloadAt >= 25_000L) {
+                        sess.lastStuckReloadAt = nowErr
+                        sess.evalFailStreak = 0
+                        sess.autoInstalled = false
+                        sendBridgeLog(sess, "🔄 [${sess.username}] WebView lag/treo JS -> tự tải lại cửa sổ acc để khôi phục!")
+                        wv.clearCache(false)
+                        wv.reload()
+                    }
+                    return@evalAsyncJs
+                }
+                sess.evalFailStreak = 0
+                val phase = probe.optString("phase", "")
+                val action = probe.optString("action", "")
+                val loginErr = probe.optString("loginError", "")
+                val detChar = probe.optString("charName", "")
+                if (detChar.isNotEmpty()) sess.charName = detChar
+                val gold = probe.optLong("gold", 0L)
+                val knb = probe.optLong("knb", 0L)
+                val mapName = probe.optString("mapName", "")
+                val autoState = probe.opt("autoState")
+
+                val now = System.currentTimeMillis()
+                if (phase == "IN_GAME") {
+                    sess.currentStatus = "RUNNING"
+                    sess.currentPhase = "IN_GAME"
+                    sess.loadingSince = 0L
+                    sess.retryingSince = 0L
+                    if (sess.lastTelemetryAt == 0L) sess.lastTelemetryAt = now
+
+                    val wantsTower = sess.autoConfig.thapNeDon || (sess.autoConfig.afterDailyEnabled && sess.autoConfig.thap && !sess.autoConfig.afterDailyFarm)
+                    if (wantsTower && sess.lastTelemetryAt > 0L &&
+                        now - sess.lastTelemetryAt >= 40_000L &&
+                        now - sess.lastStuckReloadAt >= 40_000L
+                    ) {
+                        sess.lastStuckReloadAt = now
+                        sess.lastTelemetryAt = now
+                        sess.lastReloadAt = now
+                        sess.autoInstalled = false
+                        sendBridgeLog(sess, "🔄 [${sess.username}] Phát hiện lag/treo khi Leo Tháp (>40s không phản hồi) -> tự tải lại cửa sổ acc!")
+                        evalAsyncJs(sess, "window.__pcQueryGame ? window.__pcQueryGame('luu', null, 3000) : null", 3500L) {
+                            wv.clearCache(false)
+                            wv.reload()
+                        }
+                        return@evalAsyncJs
+                    }
+
+                    val verOk = autoState != null && autoState != JSONObject.NULL
+                    if (!sess.autoInstalled || !verOk) {
+                        val autoScript = JsScripts.buildAutoPilotInjectScript(
+                            context = applicationContext,
+                            tabIndex = sess.tabIndex,
+                            autoConfig = sess.autoConfig,
+                            touchMs = 0L,
+                            immediate = true
+                        )
+                        wv.evaluateJavascript(autoScript, null)
+                        sess.autoInstalled = true
+                        sess.lastAutoPushAt = now
+                    } else if (now - sess.lastAutoPushAt > 45_000L) {
+                        pushAutoToPage(sess, false)
+                    }
+
+                    if (now - sess.lastSnapshotAt >= 55_000L) {
+                        sess.lastSnapshotAt = now
+                        wv.evaluateJavascript("(function(){return window.__pcSnapshotStorage?window.__pcSnapshotStorage():null;})();") { raw ->
+                            saveSnapshotFromEval(sess, raw)
+                        }
+                    }
+                } else {
+                    if (sess.currentStatus == "RUNNING") {
+                        sess.currentStatus = "LOGGING_IN"
+                        sess.autoInstalled = false
+                    }
+                    sess.currentPhase = phase.ifBlank { sess.currentPhase }
+                    if (phase == "LOADING") {
+                        sess.retryingSince = 0L
+                        if (sess.loadingSince == 0L) sess.loadingSince = now
+                        if (now - sess.loadingSince >= 30_000L && now - sess.lastStuckReloadAt >= 30_000L) {
+                            sess.lastStuckReloadAt = now
+                            sess.loadingSince = now
+                            sess.autoInstalled = false
+                            sendBridgeLog(sess, "🔄 [${sess.username}] Tab kẹt LOADING > 30s -> tự tải lại cửa sổ acc")
+                            wv.reload()
+                        }
+                    } else if (phase == "RETRYING") {
+                        sess.loadingSince = 0L
+                        if (sess.retryingSince == 0L) sess.retryingSince = now
+                        if (now - sess.retryingSince >= 20_000L && now - sess.lastStuckReloadAt >= 30_000L) {
+                            sess.lastStuckReloadAt = now
+                            sess.retryingSince = now
+                            sess.autoInstalled = false
+                            sendBridgeLog(sess, "🔌 [${sess.username}] Mất kết nối máy chủ (#h5lost / #sfRe > 20s) -> tự tải lại cửa sổ acc")
+                            wv.reload()
+                        }
+                    } else {
+                        sess.loadingSince = 0L
+                        sess.retryingSince = 0L
+                    }
+                }
+
+                // Read JS heap estimate
+                wv.evaluateJavascript(
+                    "(function(){try{var p=window.performance&&performance.memory;return p?Math.round((p.usedJSHeapSize/1048576)*10)/10:0;}catch(e){return 0;}})();"
+                ) { heapStr ->
+                    val jsHeap = heapStr?.trim()?.toDoubleOrNull() ?: 0.0
+                    val heapFinal = if (jsHeap > 0) jsHeap else {
+                        val rt = Runtime.getRuntime()
+                        ((rt.totalMemory() - rt.freeMemory()) / (1024.0 * 1024.0) * 10).toLong() / 10.0
+                    }
+
+                    sendEvent(SlotProtocol.EVT_STATUS, Bundle().apply {
+                        putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                        putString(SlotProtocol.KEY_STATUS, sess.currentStatus)
+                        putString(SlotProtocol.KEY_PHASE, sess.currentPhase)
+                        putString(SlotProtocol.KEY_ERROR, if (phase == "IN_GAME") "" else loginErr)
+                        putString(SlotProtocol.KEY_CHAR_NAME, detChar)
+                        putLong(SlotProtocol.KEY_GOLD, gold)
+                        putLong(SlotProtocol.KEY_KNB, knb)
+                        putString(SlotProtocol.KEY_MAP_NAME, mapName)
+                        if (phase != "IN_GAME" && action.isNotEmpty()) {
+                            putString(SlotProtocol.KEY_ACTION_STATUS, action)
+                        }
+                        putDouble(SlotProtocol.KEY_HEAP_MB, heapFinal)
+                        putBoolean(SlotProtocol.KEY_AUTO_INSTALLED, sess.autoInstalled)
+                    })
+                }
+
+                // Soft reload guard to reset accumulated Chromium caches safely via __pcQueryGame('f5'/'luu')
+                val reloadMs = sess.softReloadMin * 60_000L
+                if (sess.lastReloadAt > 0L && (now - sess.lastReloadAt) >= reloadMs) {
+                    evalAsyncJs(sess, "window.__pcQueryGame ? window.__pcQueryGame('f5', null, 3000) : null", 4000L) { f5Wrap ->
+                        val f5Obj = f5Wrap?.optJSONObject("result")
+                        if (f5Obj != null && !f5Obj.optBoolean("ok", true)) {
+                            sess.lastReloadAt = System.currentTimeMillis() - (reloadMs - 5 * 60_000L).coerceAtLeast(0L)
+                        } else {
+                            sess.lastReloadAt = System.currentTimeMillis()
+                            evalAsyncJs(sess, "window.__pcQueryGame ? window.__pcQueryGame('luu', null, 3000) : null", 4000L) {
+                                wv.evaluateJavascript("(function(){return window.__pcSnapshotStorage?window.__pcSnapshotStorage():null;})();") { raw ->
+                                    saveSnapshotFromEval(sess, raw)
+                                    sess.autoInstalled = false
+                                    wv.clearCache(false)
+                                    wv.reload()
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                sess.pollBusy = false
+            }
+        }
+    }
+
+    private fun saveSnapshotFromEval(sess: AccountSession, raw: String?) {
+        val clean = raw?.trim() ?: return
+        if (clean.isEmpty() || clean == "null" || clean == "undefined") return
+        try {
+            val obj = JSONObject(clean)
+            sess.sessionSnapshot = obj
+            sendEvent(SlotProtocol.EVT_SNAPSHOT, Bundle().apply {
+                putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                putString(SlotProtocol.KEY_SNAPSHOT, obj.toString())
+            })
+        } catch (_: Exception) {}
+    }
+
+    private fun pushAutoToPage(sess: AccountSession, immediate: Boolean) {
+        val wv = sess.webView ?: return
+        if (!sess.isActive || sess.currentStatus != "RUNNING") return
+        val script = JsScripts.buildPushAutoConfigScript(sess.autoConfig, 0L, immediate)
+        wv.evaluateJavascript(script, null)
+        sess.lastAutoPushAt = System.currentTimeMillis()
+    }
+
+    private fun runTransfer(sess: AccountSession?, b: Bundle) {
+        val reqId = b.getString(SlotProtocol.KEY_REQUEST_ID, "")
+        val targetMainChar = b.getString(SlotProtocol.KEY_TARGET_MAIN_CHAR, "")
+        val tcStr = b.getString(SlotProtocol.KEY_TRANSFER_CONFIG, "")
+        val fallbackAccId = b.getString(SlotProtocol.KEY_ACCOUNT_ID, "")
+        val tc = try {
+            if (tcStr.isNotEmpty()) TransferConfig.fromJson(JSONObject(tcStr)) else TransferConfig()
+        } catch (_: Exception) {
+            TransferConfig()
+        }
+
+        if (sess == null || !sess.isActive || sess.webView == null || sess.currentStatus != "RUNNING") {
+            sendEvent(SlotProtocol.EVT_TRANSFER_RESULT, Bundle().apply {
+                putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                putString(SlotProtocol.KEY_ACCOUNT_ID, sess?.accountId ?: fallbackAccId)
+                putString(SlotProtocol.KEY_PAYLOAD, JSONObject().apply {
+                    put("ok", false)
+                    put("error", "Tài khoản chưa sẵn sàng trong game")
+                }.toString())
+            })
+            return
+        }
+        if (sess.transferBusy) {
+            sendEvent(SlotProtocol.EVT_TRANSFER_RESULT, Bundle().apply {
+                putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                putString(SlotProtocol.KEY_PAYLOAD, JSONObject().apply {
+                    put("ok", false)
+                    put("error", "Đang thực hiện dồn thư trên tab này...")
+                }.toString())
+            })
+            return
+        }
+        sess.transferBusy = true
+
+        val isMain = sess.role == "MAIN"
+        if (isMain) {
+            evalAsyncJs(sess, JsScripts.buildMainClaimMailScript(), 25_000L) { claimWrap ->
+                val claimRes = claimWrap?.optJSONObject("result")
+                val claimed = claimRes?.optInt("claimed", 0) ?: 0
+                if (targetMainChar.isEmpty()) {
+                    sess.transferBusy = false
+                    sendEvent(SlotProtocol.EVT_TRANSFER_RESULT, Bundle().apply {
+                        putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                        putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                        putString(SlotProtocol.KEY_PAYLOAD, JSONObject().apply {
+                            put("ok", true)
+                            put("claimed", claimed)
+                            put("sentKnb", 0)
+                            put("sentItems", 0)
+                            put("note", "Main chỉ nhận thư")
+                        }.toString())
+                    })
+                    return@evalAsyncJs
+                }
+                mainHandler.postDelayed({
+                    runSendMailBatchLoop(sess, reqId, targetMainChar, tc, claimed, 0, 0L, 0, -1L, null)
+                }, 800L)
+            }
+        } else {
+            runSendMailBatchLoop(sess, reqId, targetMainChar, tc, 0, 0, 0L, 0, -1L, null)
+        }
+    }
+
+    private fun runSendMailBatchLoop(
+        sess: AccountSession,
+        reqId: String,
+        targetChar: String,
+        tc: TransferConfig,
+        claimed: Int,
+        batchIdx: Int,
+        accKnb: Long,
+        accItems: Int,
+        knbAfter: Long,
+        lastErr: String?
+    ) {
+        if (!sess.isActive || batchIdx >= 5) {
+            sess.transferBusy = false
+            sendTransferFinal(sess.accountId, reqId, claimed, accKnb, accItems, knbAfter, lastErr)
+            return
+        }
+        val script = JsScripts.buildCloneSendMailScript(
+            targetMainCharName = targetChar,
+            keepKnb = tc.keepKnb,
+            sendKnbThreshold = tc.sendKnbThreshold,
+            categories = tc.categories,
+            note = "Android Funnel - ${sess.username}"
+        )
+        evalAsyncJs(sess, script, 35_000L) { wrap ->
+            val res = wrap?.optJSONObject("result")
+            if (res == null || !res.optBoolean("ok", false)) {
+                sess.transferBusy = false
+                val err = res?.optString("error", "") ?: wrap?.optString("error", "") ?: "Gửi thư thất bại"
+                sendTransferFinal(sess.accountId, reqId, claimed, accKnb, accItems, knbAfter, err)
+                return@evalAsyncJs
+            }
+            if (res.optBoolean("skipped", false)) {
+                sess.transferBusy = false
+                val ka = if (res.has("knbAfter")) res.optLong("knbAfter", knbAfter) else knbAfter
+                sendTransferFinal(sess.accountId, reqId, claimed, accKnb, accItems, ka, null)
+                return@evalAsyncJs
+            }
+            val sKnb = res.optLong("sentKnb", 0L)
+            val sItems = res.optInt("sentItems", 0)
+            val ka = if (res.has("knbAfter")) res.optLong("knbAfter", knbAfter) else knbAfter
+            val newKnb = accKnb + sKnb
+            val newItems = accItems + sItems
+            if (sItems < 10) {
+                sess.transferBusy = false
+                sendTransferFinal(sess.accountId, reqId, claimed, newKnb, newItems, ka, null)
+            } else {
+                mainHandler.postDelayed({
+                    runSendMailBatchLoop(sess, reqId, targetChar, tc, claimed, batchIdx + 1, newKnb, newItems, ka, null)
+                }, 800L)
+            }
+        }
+    }
+
+    private fun sendTransferFinal(
+        accountId: String,
+        reqId: String,
+        claimed: Int,
+        totalKnb: Long,
+        totalItems: Int,
+        knbAfter: Long,
+        errorMsg: String?
+    ) {
+        val ok = totalKnb > 0 || totalItems > 0 || errorMsg.isNullOrBlank()
+        val payload = JSONObject().apply {
+            put("ok", ok)
+            put("claimed", claimed)
+            put("sentKnb", totalKnb)
+            put("sentItems", totalItems)
+            put("knbAfter", knbAfter)
+            if (!errorMsg.isNullOrBlank()) put("error", errorMsg)
+        }
+        sendEvent(SlotProtocol.EVT_TRANSFER_RESULT, Bundle().apply {
+            putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+            putString(SlotProtocol.KEY_ACCOUNT_ID, accountId)
+            putString(SlotProtocol.KEY_PAYLOAD, payload.toString())
+        })
+    }
+
+    private fun runClaimMail(sess: AccountSession?, fallbackAccId: String, reqId: String) {
+        if (sess == null || !sess.isActive || sess.webView == null || sess.currentStatus != "RUNNING") {
+            sendEvent(SlotProtocol.EVT_CLAIM_RESULT, Bundle().apply {
+                putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                putString(SlotProtocol.KEY_ACCOUNT_ID, sess?.accountId ?: fallbackAccId)
+                putString(SlotProtocol.KEY_PAYLOAD, """{"ok":false,"claimed":0}""")
+            })
+            return
+        }
+        evalAsyncJs(sess, JsScripts.buildMainClaimMailScript(), 25_000L) { wrap ->
+            val res = wrap?.optJSONObject("result") ?: JSONObject("""{"ok":false,"claimed":0}""")
+            sendEvent(SlotProtocol.EVT_CLAIM_RESULT, Bundle().apply {
+                putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                putString(SlotProtocol.KEY_PAYLOAD, res.toString())
+            })
+        }
+    }
+
+    private fun runScanCharName(sess: AccountSession?, fallbackAccId: String, reqId: String) {
+        if (sess == null || !sess.isActive || sess.webView == null || sess.currentStatus != "RUNNING") {
+            sendEvent(SlotProtocol.EVT_SCAN_NAME_RESULT, Bundle().apply {
+                putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                putString(SlotProtocol.KEY_ACCOUNT_ID, sess?.accountId ?: fallbackAccId)
+                putString(SlotProtocol.KEY_CHAR_NAME, "")
+            })
+            return
+        }
+        evalAsyncJs(sess, JsScripts.buildScanCharNameScript(), 10_000L) { wrap ->
+            val found = wrap?.optJSONObject("result")?.optString("charName", "") ?: ""
+            sendEvent(SlotProtocol.EVT_SCAN_NAME_RESULT, Bundle().apply {
+                putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                putString(SlotProtocol.KEY_CHAR_NAME, found)
+            })
+        }
+    }
+
+    private fun exportInspectSession(sess: AccountSession?, fallbackAccId: String, reqId: String) {
+        if (sess == null) {
+            sendEvent(SlotProtocol.EVT_INSPECT_SESSION, Bundle().apply {
+                putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                putString(SlotProtocol.KEY_ACCOUNT_ID, fallbackAccId)
+                putString(SlotProtocol.KEY_COOKIES, "")
+                putString(SlotProtocol.KEY_LOCAL_JSON, "{}")
+                putString(SlotProtocol.KEY_SESSION_JSON, "{}")
+            })
+            return
+        }
+        val wv = sess.webView
+        val cookies = try {
+            sess.cookieManager().getCookie(sess.gameUrl) ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        if (wv == null || !sess.isActive) {
+            sendEvent(SlotProtocol.EVT_INSPECT_SESSION, Bundle().apply {
+                putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                putString(SlotProtocol.KEY_COOKIES, cookies)
+                putString(SlotProtocol.KEY_LOCAL_JSON, sess.sessionSnapshot?.toString() ?: "{}")
+                putString(SlotProtocol.KEY_SESSION_JSON, "{}")
+            })
+            return
+        }
+        wv.evaluateJavascript(
+            "(function(){var l={},s={};try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k)l[k]=localStorage.getItem(k);}}catch(e){}try{for(var j=0;j<sessionStorage.length;j++){var sk=sessionStorage.key(j);if(sk)s[sk]=sessionStorage.getItem(sk);}}catch(e2){}return JSON.stringify({l:l,s:s});})();"
+        ) { raw ->
+            var localJson = sess.sessionSnapshot?.toString() ?: "{}"
+            var sessJson = "{}"
+            try {
+                val decodedStr = if (raw != null && raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw
+                if (!decodedStr.isNullOrBlank()) {
+                    val obj = JSONObject(decodedStr)
+                    obj.optJSONObject("l")?.let { localJson = it.toString() }
+                    obj.optJSONObject("s")?.let { sessJson = it.toString() }
+                }
+            } catch (_: Exception) {}
+            sendEvent(SlotProtocol.EVT_INSPECT_SESSION, Bundle().apply {
+                putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                putString(SlotProtocol.KEY_COOKIES, cookies)
+                putString(SlotProtocol.KEY_LOCAL_JSON, localJson)
+                putString(SlotProtocol.KEY_SESSION_JSON, sessJson)
+            })
+        }
+    }
+
+    private fun freeRamNow(accountId: String = "") {
+        val targets = if (accountId.isNotEmpty()) {
+            listOfNotNull(sessions[accountId])
+        } else {
+            sessions.values.toList()
+        }
+        for (sess in targets) {
+            sess.webView?.let { wv ->
+                wv.clearCache(false)
+                wv.evaluateJavascript(
+                    "(function(){try{if(window.__pcTrimDom)window.__pcTrimDom();if(window.gc)window.gc();}catch(e){}})();",
+                    null
+                )
+            }
+        }
+        System.gc()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            freeRamNow("")
+        }
+    }
+
+    private fun stopSession(
+        session: AccountSession?,
+        gracefulLogout: Boolean,
+        enableUyThac: Boolean,
+        requestId: String,
+        fallbackAccountId: String
+    ) {
+        if (session == null) {
+            sendEvent(SlotProtocol.EVT_STOPPED, Bundle().apply {
+                putString(SlotProtocol.KEY_REQUEST_ID, requestId)
+                putString(SlotProtocol.KEY_ACCOUNT_ID, fallbackAccountId)
+                putBoolean(SlotProtocol.KEY_GRACEFUL_LOGOUT, gracefulLogout)
+                putBoolean(SlotProtocol.KEY_UY_THAC_STARTED, false)
+            })
+            return
+        }
+        val wv = session.webView
+        if (wv == null) {
+            finishStop(session, gracefulLogout, false, requestId)
+            return
+        }
+        evalAsyncJs(session, "window.__pcQueryGame ? window.__pcQueryGame('luu', null, 2500) : null", 3000L) {
+            wv.evaluateJavascript("(function(){return window.__pcSnapshotStorage?window.__pcSnapshotStorage():null;})();") { raw ->
+                saveSnapshotFromEval(session, raw)
+                if (gracefulLogout) {
+                    evalAsyncJs(session, JsScripts.buildCleanLogoutScript(enableUyThac), 5500L) { resJson ->
+                        val uyStarted = resJson?.optBoolean("uyThac", false) == true
+                        finishStop(session, true, uyStarted, requestId)
+                    }
+                } else {
+                    finishStop(session, false, false, requestId)
+                }
+            }
+        }
+    }
+
+    private fun finishStop(sess: AccountSession, gracefulLogout: Boolean, uyThacStarted: Boolean, requestId: String) {
+        sess.isActive = false
+        sess.pollBusy = false
+        sess.transferBusy = false
+        sess.autoInstalled = false
+        sess.currentStatus = "STOPPED"
+        sess.currentPhase = "OFFLINE"
+        mainHandler.removeCallbacks(sess.pollRunnable)
+        destroyWebView(sess)
+        clearBrowserDataSync(sess)
+        sessions.remove(sess.accountId)
+        System.gc()
+        sendEvent(SlotProtocol.EVT_STOPPED, Bundle().apply {
+            putString(SlotProtocol.KEY_REQUEST_ID, requestId)
+            putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+            putBoolean(SlotProtocol.KEY_GRACEFUL_LOGOUT, gracefulLogout)
+            putBoolean(SlotProtocol.KEY_UY_THAC_STARTED, uyThacStarted)
+        })
+    }
+
+    private fun destroyWebView(sess: AccountSession) {
+        sess.webView?.let { wv ->
+            try {
+                wv.stopLoading()
+                wv.loadUrl("about:blank")
+                wv.clearHistory()
+                wv.clearCache(false)
+                wv.removeAllViews()
+                wv.destroy()
+            } catch (_: Throwable) {}
+        }
+        sess.webView = null
+    }
+
+    private fun clearBrowserDataSync(sess: AccountSession) {
+        try {
+            val cm = sess.cookieManager()
+            cm.removeAllCookies(null)
+            cm.flush()
+        } catch (_: Throwable) {}
+        try {
+            sess.webStorage().deleteAllData()
+        } catch (_: Throwable) {}
+    }
+
+    private fun sendEvent(what: Int, data: Bundle) {
+        val target = replyTo ?: return
+        try {
+            val m = Message.obtain(null, what)
+            m.data = data
+            target.send(m)
+        } catch (_: Throwable) {}
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        pendingAsync.clear()
+        sessions.values.toList().forEach { sess ->
+            sess.isActive = false
+            destroyWebView(sess)
+        }
+        sessions.clear()
+        super.onDestroy()
+    }
+}

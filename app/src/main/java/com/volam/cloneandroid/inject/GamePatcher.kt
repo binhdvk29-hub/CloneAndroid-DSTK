@@ -1,0 +1,1583 @@
+package com.volam.cloneandroid.inject
+
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+object GamePatcher {
+    private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
+
+    fun interceptGameJsIfMatched(request: WebResourceRequest?, userAgent: String? = null): WebResourceResponse? {
+        val url = request?.url?.toString() ?: return null
+        if (url.startsWith("data:", true) || url.startsWith("blob:", true)) return null
+        if (!GAME_JS_REGEX.containsMatchIn(url)) return null
+        return try {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10000
+                readTimeout = 15000
+                instanceFollowRedirects = true
+                requestMethod = "GET"
+                val ua = userAgent ?: request.requestHeaders?.get("User-Agent")
+                if (!ua.isNullOrBlank()) setRequestProperty("User-Agent", ua)
+                val cookie = try { CookieManager.getInstance().getCookie(url) } catch (_: Throwable) { null }
+                if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
+                request.requestHeaders?.forEach { (k, v) ->
+                    if (!k.equals("Accept-Encoding", true) && !k.equals("Cookie", true)) {
+                        setRequestProperty(k, v)
+                    }
+                }
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                conn.disconnect()
+                return null
+            }
+            val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.disconnect()
+            val patched = patchGameScriptSource(raw)
+            val bytes = patched.toByteArray(Charsets.UTF_8)
+            WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(bytes))
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun patchGameScriptSource(code: String): String {
+        var patched = code.replace("\r\n", "\n")
+
+        val isSatThuHelper = """
+var __vlmIsSatThu = (s) => Boolean(s && (s.sat || s.satG || /sát thủ/i.test(s.n || "") || /^hộ vệ\s*·/i.test(s.n || "")));
+var __vlmDoingSatThu = () => o.mode === "quest" && !!l.sat && !l.dg && !l.tower && !l.battlefield;
+""".trimStart()
+
+        val oDAnchor = "  const A = l.P,\n    n = _1().filter(target => !(typeof arenaSimulator !== \"undefined\" && arenaSimulator?.isHidden?.(target)));\n  if (!n.length) return 0.3;"
+        val oDRepl = "  const A = l.P,\n" +
+            "    n = _1().filter(target => !(typeof arenaSimulator !== \"undefined\" && arenaSimulator?.isHidden?.(target)) && (__vlmDoingSatThu() || !__vlmIsSatThu(target)));\n" +
+            "  if (!n.length) { if (l.moveTo && !__vlmDoingSatThu() && __vlmIsSatThu(l.moveTo)) l.moveTo = null; return 0.3; }"
+        if (patched.contains(oDAnchor)) {
+            patched = patched.replace(oDAnchor, oDRepl)
+        }
+
+        val qsSatAnchor = "  if (A && (A.sat || A.satG)) return !0;"
+        val qsSatRepl = "  if (A && (A.sat || A.satG)) return __vlmDoingSatThu();"
+        if (patched.contains(qsSatAnchor)) {
+            patched = patched.replace(qsSatAnchor, qsSatRepl)
+        }
+
+        val iDAnchor = "  let a = A,\n    i = !1;"
+        val iDRepl = "  let a = __vlmDoingSatThu() ? A : A.filter((w) => !__vlmIsSatThu(w)),\n    i = !1;\n  if (!a.length) a = A;"
+        if (patched.contains(iDAnchor)) {
+            patched = patched.replace(iDAnchor, iDRepl)
+        }
+
+        val questAnchor = "if (n && o.mode === \"quest\" && typeof Qs == \"function\") {"
+        val questRepl = "if (n && (window.__VLM_TARGET_PRIO__ === \"quest\" || (window.__VLM_TARGET_PRIO__ !== \"boss\" && o.mode === \"quest\")) && typeof Qs == \"function\") {"
+        if (patched.contains(questAnchor)) {
+            patched = patched.replace(questAnchor, questRepl)
+        }
+
+        val questConcatAnchor = "((a = w.length ? u.concat(w) : u), (i = !0));"
+        val questConcatRepl = "((a = window.__VLM_TARGET_PRIO__ === \"quest\" ? u : (w.length ? u.concat(w) : u)), (i = !0));"
+        if (patched.contains(questConcatAnchor)) {
+            patched = patched.replace(questConcatAnchor, questConcatRepl)
+        }
+
+        val jdAnchor = "var jd = () => (o.tgtPri === \"near\" ? \"near\" : o.tgtPri || o.bossFirst ? \"hk\" : \"near\");"
+        val jdRepl = isSatThuHelper +
+            "var jd = () => { const p = window.__VLM_TARGET_PRIO__; if (p === \"boss\") return \"boss3tier\"; if (p === \"quest\") return \"near\"; if (p === \"near\") return \"near\"; return (o.tgtPri === \"near\" ? \"near\" : o.tgtPri || o.bossFirst ? \"hk\" : \"near\"); };"
+        if (patched.contains(jdAnchor)) {
+            patched = patched.replace(jdAnchor, jdRepl)
+        }
+
+        val jDAnchor = "  hk: (s) => (s.goldBoss ? 2 : s.cls === \"boss\" ? 1 : 0),"
+        val jDRepl = "  boss3tier: (s) => (s.goldBoss ? 3 : s.cls === \"boss\" ? 2 : s.cls === \"elite\" ? 1 : 0),\n  hk: (s) => (s.goldBoss ? 2 : s.cls === \"boss\" ? 1 : 0),"
+        if (patched.contains(jDAnchor)) {
+            patched = patched.replace(jDAnchor, jDRepl)
+        }
+
+        val towerKiteHelper = """
+window.__VLM_GAME_PATCHED__ = true;
+window.__VLM_TOWER_KITE_NATIVE__ = true;
+var __vlmGetTowerCorners = function () {
+  const g = typeof Z0 !== "undefined" && Z0 ? Z0.g : null;
+  const key = (typeof Z0 !== "undefined" && Z0 && Z0.key) || (g ? (g.gw + "x" + g.gh) : "default");
+  if (l.__vlmCornerCache && l.__vlmCornerCache.key === key && l.__vlmCornerCache.corners.length === 4) {
+    return l.__vlmCornerCache.corners;
+  }
+  const canPlace = (x, y) => {
+    if (typeof wt !== "function") return true;
+    return wt(x, y) && wt(x + 14, y) && wt(x - 14, y) && wt(x, y + 8) && wt(x, y - 8);
+  };
+  let corners = [];
+  if (g && g.ok && g.gw > 0 && g.gh > 0) {
+    let sumX = 0, sumY = 0, cnt = 0;
+    let minY = 1e9, maxY = -1, minX = 1e9, maxX = -1;
+    let minSum = 1e9, maxSum = -1e9, minDiff = 1e9, maxDiff = -1e9;
+    let ptT = null, ptB = null, ptL = null, ptR = null;
+    let ptTL = null, ptTR = null, ptBL = null, ptBR = null;
+    for (let r = 0; r < g.gh; r++) {
+      const rowOff = r * g.gw;
+      const y = (r + 0.5) * g.ch;
+      for (let c = 0; c < g.gw; c++) {
+        if (g.ok[rowOff + c] !== 1) continue;
+        const x = (c + 0.5) * g.cw;
+        sumX += x; sumY += y; cnt++;
+        if (y < minY) { minY = y; ptT = { x, y }; }
+        if (y > maxY) { maxY = y; ptB = { x, y }; }
+        if (x < minX) { minX = x; ptL = { x, y }; }
+        if (x > maxX) { maxX = x; ptR = { x, y }; }
+        if (x + y < minSum) { minSum = x + y; ptTL = { x, y }; }
+        if (x + y > maxSum) { maxSum = x + y; ptBR = { x, y }; }
+        if (x - y < minDiff) { minDiff = x - y; ptBL = { x, y }; }
+        if (x - y > maxDiff) { maxDiff = x - y; ptTR = { x, y }; }
+      }
+    }
+    if (cnt > 0) {
+      const cx = sumX / cnt, cy = sumY / cnt;
+      const isDiamond = ptT && ptB && ptL && ptR &&
+        Math.hypot(ptT.x - ptL.x, ptT.y - ptL.y) >= 200 &&
+        Math.hypot(ptB.x - ptR.x, ptB.y - ptR.y) >= 200 &&
+        Math.hypot(ptT.x - ptR.x, ptT.y - ptR.y) >= 200;
+      const raw = isDiamond ? [ptT, ptR, ptB, ptL] : [ptTL, ptTR, ptBR, ptBL];
+      corners = raw.filter(Boolean).map((p) => {
+        const dx = cx - p.x, dy = cy - p.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const ux = dx / len, uy = dy / len;
+        for (const stepIn of [20, 32, 48, 64, 80]) {
+          const tx = p.x + ux * stepIn, ty = p.y + uy * stepIn;
+          if (canPlace(tx, ty)) return { x: Math.round(tx), y: Math.round(ty) };
+        }
+        return { x: Math.round(p.x + ux * 32), y: Math.round(p.y + uy * 32) };
+      });
+    }
+  }
+  if (corners.length < 4) {
+    const bw = (typeof O0 !== "undefined" && O0 && O0.w) || (Z0 && Z0.bounds && Z0.bounds.w) || 3584;
+    const bh = (typeof O0 !== "undefined" && O0 && O0.h) || (Z0 && Z0.bounds && Z0.bounds.h) || 3584;
+    const padX = Math.min(180, bw * 0.14), padY = Math.min(180, bh * 0.14);
+    corners = [
+      { x: Math.round(bw * 0.5), y: Math.round(padY) },
+      { x: Math.round(bw - padX), y: Math.round(bh * 0.5) },
+      { x: Math.round(bw * 0.5), y: Math.round(bh - padY) },
+      { x: Math.round(padX), y: Math.round(bh * 0.5) }
+    ];
+  }
+  l.__vlmCornerCache = { key, corners };
+  return corners;
+};
+
+var __vlmIsSafeTowerPos = function (x, y) {
+  const bw = (Z0 && Z0.bounds && Z0.bounds.w) || (typeof O0 !== "undefined" && O0 && O0.w) || 3584;
+  const bh = (Z0 && Z0.bounds && Z0.bounds.h) || (typeof O0 !== "undefined" && O0 && O0.h) || 3584;
+  const padX = Math.min(175, bw * 0.14);
+  const padY = Math.min(145, bh * 0.14);
+  if (x < padX || x > bw - padX || y < padY + 30 || y > bh - padY) return false;
+  if (typeof wt === "function") {
+    if (!wt(x, y)) return false;
+    if (!wt(x + 26, y) || !wt(x - 26, y) || !wt(x, y + 16) || !wt(x, y - 16)) return false;
+  }
+  return true;
+};
+
+var __vlmTowerAuthMode = function () {
+  return {
+    auth: typeof localEquipmentSourceAuthoritative === "function" && localEquipmentSourceAuthoritative(),
+    pred: typeof localEquipmentSourcePredicting === "function" && localEquipmentSourcePredicting()
+  };
+};
+
+var __vlmClearOwnMoveTarget = function () {
+  if (typeof Y !== "undefined" && Y && Y.__vlmAutoTarget) {
+    Y.target = null;
+    Y.tmp = false;
+    Y.__vlmAutoTarget = false;
+  }
+};
+
+var __vlmSetAuthMoveTarget = function (x, y) {
+  if (typeof Y !== "undefined" && Y) {
+    Y.target = { x: Math.round(x), y: Math.round(y) };
+    Y.tmp = true;
+    Y.__vlmAutoTarget = true;
+  }
+};
+
+var __vlmTowerKiteStep = function (dt) {
+  const kiteMode = window.__VLM_TOWER_KITE__ || "auto";
+  if (kiteMode === "off" || !l.tower || l.town || l.dg || l.battlefield || l.deadT > 0 || l.stunT > 0) {
+    __vlmClearOwnMoveTarget();
+    return;
+  }
+  if (${'$'}1() || hA() || actorActionLocked(v)) return;
+  if (typeof Y !== "undefined" && Y) {
+    const userMoving = (Y.active && Y.moved) ||
+      (typeof T1 !== "undefined" && (T1.v[0] || T1.v[1])) ||
+      !!(Y.keys && (Y.keys.ArrowRight || Y.keys.d || Y.keys.ArrowLeft || Y.keys.a || Y.keys.ArrowDown || Y.keys.s || Y.keys.ArrowUp || Y.keys.w)) ||
+      (Y.target && !Y.__vlmAutoTarget && Math.hypot(Y.target.x - v.x, Y.target.y - v.y) >= 6);
+    if (userMoving) {
+      Y.__vlmAutoTarget = false;
+      return;
+    }
+  }
+  const authMode = __vlmTowerAuthMode();
+
+  const live = _1().filter((e) => !e.dead && e.hp > 0);
+  if (kiteMode === "corner") {
+    const corners = __vlmGetTowerCorners();
+    if (!corners.length) return;
+    const mapKey = (typeof Z0 !== "undefined" && Z0 && Z0.key) || "tower";
+    if (l.__vlmCornerKey !== mapKey || l.__vlmCornerIdx == null || !corners[l.__vlmCornerIdx]) {
+      let bestIdx = 0;
+      let bestScore = Infinity;
+      for (let i = 0; i < corners.length; i++) {
+        const c = corners[i];
+        let sc = Math.hypot(c.x - v.x, c.y - v.y);
+        for (const e of live) {
+          if (Math.hypot(e.x - c.x, e.y - c.y) < 160) sc += 220;
+        }
+        if (sc < bestScore) {
+          bestScore = sc;
+          bestIdx = i;
+        }
+      }
+      l.__vlmCornerIdx = bestIdx;
+      l.__vlmCornerKey = mapKey;
+    }
+    const corner = corners[l.__vlmCornerIdx];
+    const distCorner = Math.hypot(corner.x - v.x, corner.y - v.y);
+    if (live.length) {
+      const mainSkillC = l.P && l.P.main;
+      const rawReachC = mainSkillC
+        ? (mainSkillC.geo && mainSkillC.geo.k === "self" ? (mainSkillC.geo.r || mainSkillC.rad) : mainSkillC.rad)
+        : 140;
+      const effSkillRC = Math.max(85, rawReachC || 180);
+      let minDC = Infinity;
+      for (const e of live) {
+        const d = q0(v, e);
+        if (d < minDC) minDC = d;
+      }
+      if (minDC > effSkillRC * 0.96 && (l.clock || 0) - (l.tgtHitT || 0) >= 4.5) {
+        __vlmClearOwnMoveTarget();
+        l.moveTo = null;
+        return;
+      }
+    }
+    if (distCorner <= 18) {
+      __vlmClearOwnMoveTarget();
+      l.moveTo = null;
+      return;
+    }
+    l.moveTo = null;
+    if (authMode.auth) {
+      __vlmSetAuthMoveTarget(corner.x, corner.y);
+      if (!authMode.pred) return;
+    }
+    const stepC = 150 * Ra() * dt;
+    const bx = v.x, by = v.y;
+    if (typeof wa === "function") wa(v, corner.x, corner.y, stepC);
+    if (Math.hypot(v.x - bx, v.y - by) < 0.1 && typeof gt === "function") {
+      const uxC = (corner.x - v.x) / distCorner;
+      const uyC = (corner.y - v.y) / distCorner;
+      gt(v, v.x + uxC * stepC, v.y + uyC * stepC);
+    }
+    const dxC = corner.x - v.x;
+    v.face = dxC >= 0 ? 1 : -1;
+    if (typeof kn === "function" && v.act !== "at") v.dir = kn(dxC, corner.y - v.y);
+    return;
+  }
+
+  if (!live.length) {
+    __vlmClearOwnMoveTarget();
+    return;
+  }
+
+  const mainSkill = l.P && l.P.main;
+  const rawReach = mainSkill
+    ? (mainSkill.geo && mainSkill.geo.k === "self" ? (mainSkill.geo.r || mainSkill.rad) : mainSkill.rad)
+    : 140;
+
+  let isRanged = false;
+  if (kiteMode === "melee") isRanged = false;
+  else if (kiteMode === "ranged") isRanged = true;
+  else isRanged = mainSkill ? (!mainSkill.melee && rawReach >= 130) : (window.__VLM_COMBAT_RANGE__ !== "MELEE");
+
+  // Với cận chiến: chỉ chạy vòng né trong lúc hồi chiêu; khi sắp ra chiêu thì để auto áp sát đánh
+  if (!isRanged && l.atkT <= 0.08) {
+    __vlmClearOwnMoveTarget();
+    return;
+  }
+
+  let sumX = 0, sumY = 0, minD = Infinity, nearest = live[0], maxMReach = 60;
+  for (const e of live) {
+    sumX += e.x;
+    sumY += e.y;
+    const d = q0(v, e);
+    const mr = e.ranged ? (e.reach || 200) : Math.max(((e.r || 17) + 24) / QA, Math.min(e.reach || 0, 90));
+    if (d < minD) {
+      minD = d;
+      nearest = e;
+      maxMReach = mr;
+    }
+  }
+
+  const focusTgt = (l.tgt && !l.tgt.dead && l.tgt.hp > 0 && live.includes(l.tgt)) ? l.tgt : nearest;
+  const cx = sumX / live.length;
+  const cy = sumY / live.length;
+  // Tâm quây quái: kết hợp mục tiêu chính (65%) và tâm đàn quái (35%) để vừa gom quái vừa không mất tầm chiêu
+  const ox = focusTgt.x * 0.65 + cx * 0.35;
+  const oy = focusTgt.y * 0.65 + cy * 0.35;
+
+  const effSkillR = Math.max(135, rawReach || 220);
+  const orbitR = isRanged
+    ? Math.max(105, Math.min(effSkillR * 0.85, Math.max(maxMReach + 55, effSkillR * 0.72)))
+    : Math.max(95, Math.min(145, maxMReach + 42));
+  const safeMin = isRanged
+    ? Math.min(orbitR - 12, maxMReach + 34)
+    : Math.max(70, maxMReach + 22);
+
+  // Nếu quái áp sát quá gần vòng nguy hiểm, không để l.moveTo kéo nhân vật lao thẳng vào quái
+  if (isRanged && l.moveTo && minD < safeMin && q0(v, focusTgt) <= effSkillR * 0.94) {
+    l.moveTo = null;
+  }
+
+  l.__vlmKiteDir = l.__vlmKiteDir || 1;
+  l.__vlmKiteFlipT = l.__vlmKiteFlipT || 0;
+  l.__vlmKiteStuckT = l.__vlmKiteStuckT || 0;
+  if (l.__vlmKiteLastX == null) {
+    l.__vlmKiteLastX = v.x;
+    l.__vlmKiteLastY = v.y;
+  }
+  l.__vlmKiteStuckT += dt;
+  if (l.__vlmKiteStuckT >= 0.45) {
+    const moved = Math.hypot(v.x - l.__vlmKiteLastX, v.y - l.__vlmKiteLastY);
+    l.__vlmKiteLastX = v.x;
+    l.__vlmKiteLastY = v.y;
+    l.__vlmKiteStuckT = 0;
+    if (moved < 4) {
+      l.__vlmKiteDir *= -1;
+      l.__vlmKiteFlipT = l.clock || 0;
+      l.__vlmKiteEscapeT = 0.7;
+    }
+  }
+  if (l.__vlmKiteEscapeT > 0) l.__vlmKiteEscapeT = Math.max(0, l.__vlmKiteEscapeT - dt);
+
+  const bw = (Z0 && Z0.bounds && Z0.bounds.w) || 3072;
+  const bh = (Z0 && Z0.bounds && Z0.bounds.h) || 3072;
+  const arenaCx = bw * 0.5;
+  const arenaCy = bh * 0.5;
+
+  const ix = (v.x - ox) / QA;
+  const iy = ((v.y - oy) * 2) / QA;
+  const baseAng = Math.atan2(iy, ix);
+  const desiredR = minD < safeMin ? orbitR + 22 : orbitR;
+
+  const candidates = [
+    { ang: baseAng + l.__vlmKiteDir * 0.55, rad: desiredR, dir: l.__vlmKiteDir, bias: 18 },
+    { ang: baseAng + l.__vlmKiteDir * 0.95, rad: desiredR, dir: l.__vlmKiteDir, bias: 10 },
+    { ang: baseAng + l.__vlmKiteDir * 0.45, rad: Math.max(95, desiredR - 25), dir: l.__vlmKiteDir, bias: 6 },
+    { ang: baseAng - l.__vlmKiteDir * 0.65, rad: desiredR, dir: -l.__vlmKiteDir, bias: 0 },
+    { ang: baseAng - l.__vlmKiteDir * 1.05, rad: desiredR, dir: -l.__vlmKiteDir, bias: -4 }
+  ];
+
+  // Bổ sung điểm kéo về tâm đấu trường nếu nhân vật đang gần góc/mép tường
+  const centerAng = Math.atan2(((arenaCy - oy) * 2) / QA, (arenaCx - ox) / QA);
+  candidates.push({ ang: centerAng, rad: desiredR, dir: l.__vlmKiteDir, bias: !__vlmIsSafeTowerPos(v.x, v.y) || l.__vlmKiteEscapeT > 0 ? 28 : -10 });
+
+  let best = null;
+  let bestScore = -1e9;
+  const maxSkillCap = isRanged ? effSkillR * 0.95 : orbitR * 1.3;
+
+  for (const c of candidates) {
+    const tx = ox + Math.cos(c.ang) * c.rad * QA;
+    const ty = oy + Math.sin(c.ang) * c.rad * QA * 0.5;
+    if (typeof wt === "function" && !wt(tx, ty)) continue;
+    if (typeof ${'$'}5 === "function" && !${'$'}5(v.x, v.y, tx, ty)) continue;
+
+    let score = c.bias;
+    if (__vlmIsSafeTowerPos(tx, ty)) score += 60;
+    else score -= 45;
+
+    const dNear = q0({ x: tx, y: ty }, nearest);
+    if (dNear >= safeMin) score += 35;
+    else score -= (safeMin - dNear) * 1.2;
+
+    const dFoc = q0({ x: tx, y: ty }, focusTgt);
+    if (dFoc <= maxSkillCap) score += 20;
+    else score -= (dFoc - maxSkillCap) * 0.6;
+
+    // Ưu tiên điểm gần tâm bản đồ hơn nếu đang ở rìa
+    const distFromCenter = Math.hypot(tx - arenaCx, ty - arenaCy);
+    score -= distFromCenter * 0.015;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = { tx, ty, dir: c.dir };
+    }
+  }
+
+  let goalX, goalY;
+  if (best) {
+    if (best.dir !== l.__vlmKiteDir && (l.clock || 0) - l.__vlmKiteFlipT > 0.7) {
+      l.__vlmKiteDir = best.dir;
+      l.__vlmKiteFlipT = l.clock || 0;
+    }
+    goalX = best.tx;
+    goalY = best.ty;
+  } else {
+    // Dự phòng: chạy về trung tâm đấu trường nếu tất cả hướng quanh quái bị kẹt
+    goalX = arenaCx;
+    goalY = arenaCy;
+  }
+
+  const dx = goalX - v.x;
+  const dy = goalY - v.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 4) {
+    __vlmClearOwnMoveTarget();
+    return;
+  }
+
+  if (authMode.auth) {
+    if (l.atkT <= 0.12 && minD >= safeMin) {
+      __vlmClearOwnMoveTarget();
+      return;
+    }
+    __vlmSetAuthMoveTarget(goalX, goalY);
+    if (!authMode.pred) return;
+  }
+
+  const step = 150 * Ra() * dt;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const moved = typeof gt === "function"
+    ? gt(v, v.x + ux * step, v.y + uy * step)
+    : false;
+  if (moved) {
+    v.face = ux >= 0 ? 1 : -1;
+    if (typeof kn === "function" && v.act !== "at") v.dir = kn(ux, uy);
+  } else if (typeof wa === "function") {
+    wa(v, goalX, goalY, step);
+  }
+};
+""".trimIndent()
+
+        val buffBridgeHelper = """
+window.__VLM_GAME_BUFFS__ = {
+  getState: function () {
+    if (typeof o === "undefined" || !o || !o.fac) return null;
+    const now = Date.now();
+    const buf = o.buf || {};
+    const remSec = function (k) {
+      const e = buf[k];
+      return e && e.until > now ? Math.max(0, Math.round((e.until - now) / 1000)) : 0;
+    };
+    const countInv = function (k) {
+      if (!Array.isArray(o.inv)) return 0;
+      let total = 0;
+      for (const it of o.inv) {
+        if (it && it.ktc && it.ktc.k === k) total += (it.ktc.c | 0);
+      }
+      return total;
+    };
+    return {
+      ttRem: remSec("tt"),
+      tt2Rem: remSec("tt2"),
+      luckRem: remSec("luck"),
+      ttCount: countInv("tt"),
+      ttspCount: countInv("ttsp"),
+      qhtCount: countInv("qht")
+    };
+  },
+  useBuffBottle: function (itemKey) {
+    if (typeof o === "undefined" || !o || !o.fac || !Array.isArray(o.inv)) {
+      return { ok: false, reason: "no_char" };
+    }
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (window.localGameStorage && window.localGameStorage.frozen) ||
+        (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0)) {
+      return { ok: false, reason: "reward_busy" };
+    }
+    if (typeof c6 !== "function") return { ok: false, reason: "no_fn" };
+    const item = o.inv.find(function (a) {
+      return a && a.ktc && a.ktc.k === itemKey && (a.ktc.c | 0) > 0;
+    });
+    if (!item) return { ok: false, reason: "empty" };
+    return { ok: !!c6(item) };
+  },
+  buyAndUseFromKtc: async function (itemKey, reqQty) {
+    if (typeof o === "undefined" || !o || !o.fac) {
+      return { ok: false, reason: "no_char" };
+    }
+    if (window.__vlmKtcBuyBusy) return { ok: false, reason: "busy" };
+    if (typeof localRewardBusy !== "undefined" && localRewardBusy) return { ok: false, reason: "reward_busy" };
+    if (typeof localRewardPending === "function" && localRewardPending()) return { ok: false, reason: "reward_pending" };
+    if (window.localGameStorage && window.localGameStorage.frozen) return { ok: false, reason: "storage_frozen" };
+    if (typeof J0 === "undefined" || (typeof Ba !== "function" && typeof u6 !== "function")) {
+      return { ok: false, reason: "no_fn" };
+    }
+    const entry = J0.find(function (x) {
+      return x && x.k === itemKey;
+    });
+    if (!entry) return { ok: false, reason: "not_found" };
+    const inShop = typeof e5 !== "undefined" && Array.isArray(e5)
+      ? e5.some(function (cat) {
+          return Array.isArray(cat[1]) && cat[1].includes(itemKey);
+        })
+      : false;
+    if (entry.hide || !inShop || !(entry.knb > 0 || entry.gold > 0)) {
+      return { ok: false, reason: "not_in_ktc" };
+    }
+    if (typeof es === "function" && !es(entry)) {
+      return { ok: false, reason: "restricted" };
+    }
+    const want = Math.max(1, Math.min(100, Math.floor(Number(reqQty) || 1)));
+    const affordable = entry.knb
+      ? Math.floor((o.knb || 0) / entry.knb)
+      : Math.floor((o.gold || 0) / entry.gold);
+    const actualQty = Math.min(want, affordable);
+    if (actualQty <= 0) {
+      return { ok: false, reason: "not_enough_currency" };
+    }
+    if (typeof ie === "function" && !ie(entry, actualQty)) {
+      return { ok: false, reason: "cannot_buy" };
+    }
+    window.__vlmKtcBuyBusy = true;
+    try {
+      if (entry.knb && typeof Ba === "function" && window.localGameAuth && window.localGameStorage) {
+        const beforeQty = typeof E4 === "function" ? E4(itemKey) : 0;
+        const res = await Ba(itemKey, actualQty);
+        const afterQty = typeof E4 === "function" ? E4(itemKey) : beforeQty;
+        const delta = Math.max(0, afterQty - beforeQty);
+        return { ok: Boolean(res || delta > 0), bought: delta || (res ? actualQty : 0) };
+      }
+      const bought = entry.knb && typeof AB === "function" && !window.localGameAuth
+        ? await AB(entry.knb * actualQty, function () {
+            return u6(itemKey, actualQty, true);
+          }, "KTC " + itemKey)
+        : (entry.knb && typeof Ba === "function" ? await Ba(itemKey, actualQty) : u6(itemKey, actualQty, true));
+      return { ok: Boolean(bought && (typeof bought !== "number" || bought > 0)), bought: typeof bought === "number" ? bought : (bought ? actualQty : 0) };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    } finally {
+      window.__vlmKtcBuyBusy = false;
+    }
+  }
+};
+
+window.__VLM_GAME_STATE__ = {
+  getLive: function () {
+    if (typeof o === "undefined" || !o || !o.fac) return null;
+    const curZone = typeof DA === "function" && typeof d0 !== "undefined"
+      ? DA(Math.min(o.stage || 1, d0))
+      : null;
+    const curAlt = curZone !== null && o.zalt ? (Number(o.zalt[curZone]) || 0) : 0;
+    const safe = function (fn, fallback) {
+      try {
+        const res = fn();
+        return res === undefined ? fallback : res;
+      } catch (_) {
+        return fallback;
+      }
+    };
+    const minDtLv = typeof kA === "number" ? kA : 20;
+    const hasDtClockFn = typeof localDaTauClockDay === "function";
+    const dtClockDay = safe(function () { return hasDtClockFn ? (localDaTauClockDay() || "") : ""; }, "");
+    const dtClockReady = !hasDtClockFn || Boolean(dtClockDay);
+    const dtProg = safe(function () { return typeof nA === "function" ? nA() : (o.dt || {}); }, o.dt || {});
+    const dtLimit = safe(function () { return typeof Qe === "function" ? (Number(Qe()) || 40) : 40; }, 40);
+    const dtToday = dtProg && dtProg.today != null ? (Number(dtProg.today) || 0) : 0;
+    const ldtCount = safe(function () { return typeof N === "function" ? (N("misc", "ldt") | 0) : 0; }, 0);
+    const ldtUsed = safe(function () {
+      if (typeof localDaTauTokenUses === "function") return Number(localDaTauTokenUses(dtProg)) || 0;
+      const byDay = (dtProg && dtProg.ldtDay && dtProg.ldtDay === dtProg.day) ? (Number(dtProg.ldtUsed) || 0) : 0;
+      const byExtra = Math.ceil((Number(dtProg && dtProg.extra) || 0) / 20);
+      return Math.max(byDay, byExtra);
+    }, 0);
+    const dtHardCap = 140;
+    const ldtCap = 5;
+    const dtAuto = Boolean(dtProg && dtProg.auto !== false);
+    const autoLdt = o.autoLdt !== false;
+    const dtCanUseLdt = (o.lvl >= minDtLv) && autoLdt && (ldtCount > 0) && (ldtUsed < ldtCap) && (dtToday < dtHardCap);
+    const dtRemaining = (o.lvl >= minDtLv) && ((dtToday < dtLimit) || dtCanUseLdt);
+    const lb = safe(function () { return typeof N === "function" ? (Number(N("misc", "lb")) || 0) : 0; }, 0);
+    const serverAuthority = safe(function () {
+      return typeof localEquipmentSourceActive === "function" && !!localEquipmentSourceActive();
+    }, false);
+    const assassinBudgetKnown = safe(function () {
+      return Boolean(typeof sourceAssassinBudget !== "undefined" && sourceAssassinBudget && sourceAssassinBudget.characterId === o.characterId);
+    }, false);
+    const assassinRemaining = safe(function () {
+      if (!assassinBudgetKnown) return -1;
+      if (Date.now() >= (Number(sourceAssassinBudget.resetAt) || 0)) return 20;
+      return Math.max(0, Number(sourceAssassinBudget.remaining) || 0);
+    }, -1);
+    const lbOk = safe(function () {
+      if (o.lvl < 20) return false;
+      if (serverAuthority) {
+        if (assassinBudgetKnown && assassinRemaining <= 0) return false;
+        return true;
+      }
+      if (hasDtClockFn && typeof localAssassinCanUse === "function") {
+        if (!dtClockDay) return true;
+        if (!localAssassinCanUse(dtClockDay, true)) return false;
+      }
+      return true;
+    }, false);
+    const boatLeft = safe(function () {
+      return (typeof Xo === "function" && Xo() && typeof y0 === "function" && y0() && typeof Ve === "function") ? Ve() : 0;
+    }, 0);
+    const dgAvailable = safe(function () { return typeof qo === "function" && !!qo(); }, false);
+    const dgRunsLeft = safe(function () {
+      if (typeof l2 === "undefined" || !Array.isArray(l2) || typeof Io !== "function" || typeof So !== "function") return -1;
+      let total = 0;
+      for (let i = 0; i < l2.length; i++) {
+        const d = l2[i];
+        if (d && Io(d) && !(typeof l !== "undefined" && l && l.dgSkip && l.dgSkip[d.id])) {
+          total += Math.max(0, Number(So(d)) || 0);
+        }
+      }
+      return total;
+    }, -1);
+    const wb = safe(function () {
+      const r = I1();
+      return { tries: r.wbTries | 0, rank: r.wbRank || "", claimed: !!r.wbClaimed };
+    }, null);
+    const wbMax = safe(function () { return typeof qe === "number" ? qe : 3; }, 3);
+    const reborn = safe(function () { return Q().stat.reborn | 0; }, 0);
+    const invCount = Array.isArray(o.inv) ? o.inv.length : 0;
+    const invMax = safe(function () { return typeof INV_MAX === "number" ? INV_MAX : 0; }, 0);
+    const pendingTx = safe(function () { return typeof localRewardPending === "function" && !!localRewardPending(); }, false);
+    const rewardBusy = safe(function () { return typeof localRewardBusy !== "undefined" && !!localRewardBusy; }, false);
+    const storageFrozen = safe(function () { return !!(window.localGameStorage && window.localGameStorage.frozen); }, false);
+    const aroundActive = safe(function () { return typeof localAroundEnabled === "function" && !!localAroundEnabled(); }, false);
+    const enemyCount = safe(function () {
+      return typeof _1 === "function"
+        ? _1().filter(function (e) { return e && !e.dead && e.hp > 0; }).length
+        : -1;
+    }, -1);
+    const rawEnemyCount = safe(function () {
+      return typeof l !== "undefined" && l && Array.isArray(l.enemies) ? l.enemies.length : -1;
+    }, -1);
+    const inTransition = Boolean(
+      (document.getElementById("sceneTransition") && !document.getElementById("sceneTransition").hidden) ||
+      (window.localGameLoading && window.localGameLoading.active)
+    );
+    const inWorldBossArena = Boolean(
+      document.querySelector(".world-boss-native-hud") ||
+      document.getElementById("worldBossArena") ||
+      (typeof l !== "undefined" && l && l.worldBoss && l.worldBoss.eventId)
+    );
+    const posX = safe(function () {
+      return typeof v !== "undefined" && v && typeof v.x === "number" ? Math.round(v.x) : null;
+    }, null);
+    const posY = safe(function () {
+      return typeof v !== "undefined" && v && typeof v.y === "number" ? Math.round(v.y) : null;
+    }, null);
+    const totalKills = safe(function () { return Number(o.totalKills) || 0; }, 0);
+    const deadNow = Boolean(typeof l !== "undefined" && l && (l.deadT > 0 || l.trongThuong));
+    const wbCanChallenge = safe(function () {
+      return typeof d2 === "function" && !d2() &&
+        !(typeof l !== "undefined" && l && l.town && (l.tpCd || 0) > 0) &&
+        !(typeof l !== "undefined" && l && l.battlefield) &&
+        (o.lvl >= 20 || (typeof Q === "function" && Q().stat && Q().stat.reborn > 0)) &&
+        typeof I1 === "function" && (I1().wbTries | 0) < (typeof qe === "number" ? qe : 3);
+    }, false);
+    const qua = safe(function () {
+      if (typeof yh !== "function") return null;
+      const y = yh();
+      return { login: y.login | 0, lvms: y.lvms | 0, chest: y.chest | 0 };
+    }, null);
+    const ldtMua = safe(function () { return typeof C4 === "function" ? (C4().n | 0) : 0; }, 0);
+    const ldtMax = safe(function () { return typeof T4 === "number" ? (T4 | 0) : 100; }, 100);
+    const knbBoughtToday = safe(function () { return typeof Ji === "function" ? (Ji().n | 0) : 0; }, 0);
+    const knbDailyLimit = safe(function () { return typeof q7 === "number" ? (q7 | 0) : 1000; }, 1000);
+    const goldNow = safe(function () { return Number(o.gold) || 0; }, 0);
+    const knbNow = safe(function () { return Number(o.knb) || 0; }, 0);
+    const knbkNow = safe(function () { return Number(o.knbk) || 0; }, 0);
+    const uiBlocking = Boolean(
+      (document.body && document.body.classList.contains("u20win")) ||
+      (document.getElementById("modal") && !document.getElementById("modal").classList.contains("hidden"))
+    );
+    const inWbNow = Boolean(typeof l !== "undefined" && l && l.dg && l.dg.kind === "wb");
+    const inBattleNow = Boolean(typeof l !== "undefined" && l && l.battlefield);
+    const tpCdNow = (typeof l !== "undefined" && l && typeof l.tpCd === "number") ? l.tpCd : 0;
+    return {
+      mode: o.mode || "farm",
+      zone: curZone,
+      alt: curAlt,
+      town: Boolean(typeof l !== "undefined" && l && l.town),
+      dead: deadNow,
+      inDg: Boolean(typeof l !== "undefined" && l && l.dg),
+      inWb: inWbNow,
+      wbElapsed: inWbNow ? (Number(l.dg.t) || 0) : 0,
+      wbLimit: inWbNow ? (Number(l.dg.limit) || 75) : 75,
+      inTower: Boolean(typeof l !== "undefined" && l && l.tower),
+      inSat: Boolean(typeof l !== "undefined" && l && l.sat),
+      inBattlefield: inBattleNow,
+      tpCd: tpCdNow,
+      dtToday: dtToday,
+      dtLimit: dtLimit,
+      dtCon: Math.max(0, dtLimit - dtToday),
+      dtAuto: dtAuto,
+      autoLdt: autoLdt,
+      dtClockReady: dtClockReady,
+      dtClockDay: dtClockDay,
+      dtDay: String((dtProg && dtProg.day) || ""),
+      ldtCount: ldtCount,
+      ldtUsed: ldtUsed,
+      ldtCap: ldtCap,
+      dtHardCap: dtHardCap,
+      dtCanUseLdt: dtCanUseLdt,
+      dtRemaining: dtRemaining,
+      ldtMua: ldtMua,
+      ldtMax: ldtMax,
+      gold: goldNow,
+      knb: knbNow,
+      knbk: knbkNow,
+      knbBoughtToday: knbBoughtToday,
+      knbDailyLimit: knbDailyLimit,
+      lvl: o.lvl | 0,
+      reborn: reborn,
+      lb: lb,
+      lbOk: lbOk,
+      serverAuthority: serverAuthority,
+      assassinBudgetKnown: assassinBudgetKnown,
+      assassinRemaining: assassinRemaining,
+      boatLeft: boatLeft,
+      dgAvailable: dgAvailable,
+      dgRunsLeft: dgRunsLeft,
+      wb: wb,
+      wbMax: wbMax,
+      wbCanChallenge: wbCanChallenge,
+      qua: qua,
+      invCount: invCount,
+      invMax: invMax,
+      pendingTx: pendingTx,
+      rewardBusy: rewardBusy,
+      storageFrozen: storageFrozen,
+      aroundActive: aroundActive,
+      kps: Number(o.kps) || 0,
+      enemyCount: enemyCount,
+      rawEnemyCount: rawEnemyCount,
+      inTransition: inTransition,
+      inWorldBossArena: inWorldBossArena,
+      posX: posX,
+      posY: posY,
+      totalKills: totalKills,
+      uiBlocking: uiBlocking
+    };
+  }
+};
+
+window.__VLM_GAME_ACTIONS__ = {
+  switchMode: function (targetMode) {
+    if (typeof o === "undefined" || !o || !o.fac || typeof rg !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    try {
+      rg(String(targetMode || "farm"));
+      if (typeof V === "function") V();
+      return { ok: true, mode: o.mode || "farm" };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  selectZone: function (zoneIdx, altIdx, allowFallbackDown) {
+    if (typeof o === "undefined" || !o || !o.fac || typeof On !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    if (typeof l !== "undefined" && l && (l.dg || l.tower)) {
+      return { ok: false, reason: "in_instance" };
+    }
+    try {
+      const zStart = Math.max(0, zoneIdx | 0);
+      const aWant = Math.max(0, altIdx | 0);
+      const isUnlocked = function (z) {
+        return typeof Wo === "function" ? !!Wo(z) : true;
+      };
+      const enterZone = function (z, a, reasonMsg) {
+        if (!isUnlocked(z)) return false;
+        if (a > 0 && typeof Un !== "undefined" && Un[z] && Un[z][a - 1] &&
+            typeof MapsEngine !== "undefined" && MapsEngine.isMapAvailable &&
+            !MapsEngine.isMapAvailable(Un[z][a - 1].id)) {
+          return false;
+        }
+        if (o.mode === "quest" || o.mode === "dg") o.mode = "farm";
+        o.autoMap = false;
+        (o.zalt || (o.zalt = {}))[z] = a;
+        const ok = !!On(z, reasonMsg, false, true);
+        if (ok) {
+          if (typeof ${'$'} === "function") ${'$'}();
+          if (typeof V === "function") V();
+        }
+        return ok;
+      };
+      if (allowFallbackDown) {
+        for (let z = zStart; z >= 0; z--) {
+          if (enterZone(z, 0, "Tự đổi map theo cấp")) {
+            const zName = (typeof k0 !== "undefined" && k0[z]) ? k0[z].n : "";
+            return { ok: true, zone: z, alt: 0, name: zName };
+          }
+        }
+        return { ok: false, reason: "no_available_zone" };
+      }
+      if (enterZone(zStart, aWant, "Chọn bãi luyện công")) {
+        return { ok: true, zone: zStart, alt: aWant };
+      }
+      return { ok: false, reason: "zone_locked_or_unavailable" };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  setQuestHelpers: function (enableDt, enableLdt) {
+    if (typeof o === "undefined" || !o || !o.fac) {
+      return { ok: false, reason: "no_char" };
+    }
+    try {
+      const bat = [];
+      if (enableDt && typeof nA === "function") {
+        const dt = nA();
+        if (dt && !dt.auto) {
+          dt.auto = true;
+          bat.push("dt");
+        }
+      }
+      if (enableLdt && o.autoLdt === false) {
+        o.autoLdt = true;
+        bat.push("ldt");
+      }
+      if (bat.length && typeof ${'$'} === "function") ${'$'}();
+      return { ok: true, bat: bat };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  exitTowerForWb: function () {
+    if (typeof o === "undefined" || !o || !o.fac) {
+      return { ok: false, reason: "no_char" };
+    }
+    try {
+      if (o.mode === "tower" && typeof rg === "function") {
+        rg("farm");
+      }
+      if (typeof l !== "undefined" && l && l.tower && typeof Cs === "function") {
+        Cs(false);
+      }
+      if (typeof V === "function") V();
+      return { ok: true, exited: !(typeof l !== "undefined" && l && l.tower) };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  claimWeeklyBoss: function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof I1 !== "function" || typeof Pu !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    try {
+      const r = I1();
+      if (r && r.wbRank && !r.wbClaimed) {
+        Pu();
+        return { ok: true, claimed: true, rank: r.wbRank };
+      }
+      return { ok: true, claimed: false };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  challengeWeeklyBoss: function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof d2 !== "function" || typeof wu !== "function" || typeof I1 !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    try {
+      const r = I1();
+      const cap = typeof qe === "number" ? qe : 3;
+      const lvlOk = o.lvl >= 20 || (typeof Q === "function" && Q().stat && Q().stat.reborn > 0);
+      const tpBlocked = Boolean(typeof l !== "undefined" && l && l.town && (l.tpCd || 0) > 0);
+      const inBf = Boolean(typeof l !== "undefined" && l && l.battlefield);
+      if (!d2() && !tpBlocked && !inBf && lvlOk && r && (r.wbTries | 0) < cap) {
+        wu();
+        return { ok: true, challenged: true };
+      }
+      return { ok: true, challenged: false };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  claimGifts: async function (wantLogin, wantLvms) {
+    if (typeof o === "undefined" || !o || !o.fac || typeof yh !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    try {
+      const y = yh();
+      const claimed = [];
+      if (wantLogin && (y.login | 0) > 0 && typeof Wv === "function") {
+        await Wv();
+        claimed.push("điểm danh");
+      }
+      if (wantLvms && (y.lvms | 0) > 0) {
+        if (window.localGameAuth && window.localGameStorage && typeof localRewardAction === "function") {
+          await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "level", level: "all" });
+          claimed.push("mốc cấp");
+        } else if (typeof go === "function" && typeof gh === "function") {
+          for (const [lv] of go()) gh(lv);
+          if (typeof ${'$'} === "function") ${'$'}();
+          claimed.push("mốc cấp");
+        }
+      }
+      return { ok: true, claimed: claimed };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  openChest: async function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof yh !== "function" || typeof bh !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    try {
+      const y = yh();
+      if ((y.chest | 0) > 0) {
+        await bh();
+        return { ok: true, opened: 1 };
+      }
+      return { ok: true, opened: 0 };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  useDaTauTicketIfReady: async function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof nA !== "function" || typeof Qe !== "function" || typeof N !== "function" || typeof f2 !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    try {
+      if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+          (typeof localRewardPending === "function" && localRewardPending())) {
+        return { ok: false, reason: "busy" };
+      }
+      const minLv = typeof kA === "number" ? kA : 20;
+      if ((o.lvl | 0) < minLv) return { ok: false, reason: "low_lvl" };
+      if (o.autoLdt === false) return { ok: true, used: false, reason: "auto_ldt_off" };
+      const dt = nA();
+      const ldtNow = N("misc", "ldt") | 0;
+      const beforeLim = Qe();
+      const beforeUsed = typeof localDaTauTokenUses === "function"
+        ? (Number(localDaTauTokenUses(dt)) || 0)
+        : Math.max((dt.ldtDay === dt.day ? (dt.ldtUsed | 0) : 0), Math.ceil((dt.extra || 0) / 20));
+      if (beforeUsed >= 5 || (dt.today | 0) >= 140 || (dt.today | 0) < beforeLim || ldtNow <= 0) {
+        return { ok: true, used: false, today: dt.today | 0, limit: beforeLim, ldt: ldtNow, ldtUsed: beforeUsed };
+      }
+      const res = await Promise.resolve(f2(true));
+      const dtAfter = nA();
+      const afterLim = Qe();
+      const afterLdt = N("misc", "ldt") | 0;
+      const afterUsed = typeof localDaTauTokenUses === "function"
+        ? (Number(localDaTauTokenUses(dtAfter)) || 0)
+        : Math.max((dtAfter.ldtDay === dtAfter.day ? (dtAfter.ldtUsed | 0) : 0), Math.ceil((dtAfter.extra || 0) / 20));
+      return {
+        ok: true,
+        used: Boolean(res !== false && (afterLim > beforeLim || afterLdt < ldtNow)),
+        today: dtAfter.today | 0,
+        limit: afterLim,
+        ldt: afterLdt,
+        ldtUsed: afterUsed
+      };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  buyKtcItem: async function (itemKey, reqQty) {
+    if (typeof o === "undefined" || !o || !o.fac || typeof J0 === "undefined" || typeof Ba !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    if (window.__vlmKtcBuyBusy) return { ok: false, reason: "busy" };
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending())) {
+      return { ok: false, reason: "reward_busy" };
+    }
+    const key = String(itemKey || "");
+    const entry = J0.find(function (x) { return x && x.k === key; });
+    if (!entry) return { ok: false, reason: "not_found" };
+    const want = Math.max(1, Math.min(100, Math.floor(Number(reqQty) || 1)));
+    let maxCan = want;
+    if (entry.knb > 0) {
+      maxCan = Math.min(maxCan, Math.floor((Number(o.knb) || 0) / entry.knb));
+    } else if (entry.gold > 0) {
+      maxCan = Math.min(maxCan, Math.floor((Number(o.gold) || 0) / entry.gold));
+    }
+    if (key === "ldt" && typeof T4 === "number" && typeof C4 === "function") {
+      maxCan = Math.min(maxCan, Math.max(0, (T4 | 0) - (C4().n | 0)));
+    }
+    if (maxCan <= 0) return { ok: false, reason: "limit_or_currency", n: 0 };
+    window.__vlmKtcBuyBusy = true;
+    try {
+      const prevLdt = typeof N === "function" && key === "ldt" ? (N("misc", "ldt") | 0) : 0;
+      const res = await Ba(key, maxCan);
+      if (res === false || res === 0) return { ok: false, reason: "rejected", n: 0 };
+      const afterLdt = typeof N === "function" && key === "ldt" ? (N("misc", "ldt") | 0) : 0;
+      const bought = typeof res === "number" ? res : (key === "ldt" && afterLdt > prevLdt ? (afterLdt - prevLdt) : maxCan);
+      return {
+        ok: bought > 0,
+        n: bought,
+        ldt: afterLdt,
+        ldtMua: typeof C4 === "function" ? (C4().n | 0) : 0
+      };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err), n: 0 };
+    } finally {
+      window.__vlmKtcBuyBusy = false;
+    }
+  },
+  getKnbStatus: async function () {
+    if (typeof o === "undefined" || !o || !o.fac) {
+      return { ok: false, reason: "no_char" };
+    }
+    const price = typeof ${'$'}4 === "number" ? ${'$'}4 : 100000;
+    let gold = Number(o.gold) || 0;
+    let knb = Number(o.knb) || 0;
+    let used = typeof Ji === "function" ? (Ji().n | 0) : 0;
+    let limit = typeof q7 === "number" ? (q7 | 0) : 1000;
+    if (window.localGameAuth && typeof localTradeApi === "function" && typeof m0 === "number") {
+      try {
+        const res = await localTradeApi("/api/gold/exchange?slot=" + m0);
+        if (res && typeof res === "object") {
+          if (typeof res.gold === "number") gold = res.gold;
+          if (typeof res.balance === "number") knb = res.balance;
+          if (typeof res.used === "number") used = res.used | 0;
+          if (typeof res.limit === "number") limit = res.limit | 0;
+        }
+      } catch (_) {}
+    }
+    return { ok: true, gold: gold, knb: knb, used: used, limit: limit, price: price };
+  },
+  buyKnbBatch: async function (amount) {
+    if (typeof o === "undefined" || !o || !o.fac || typeof Ba !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    if (window.__vlmKnbBuyBusy) return { ok: false, reason: "busy" };
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending())) {
+      return { ok: false, reason: "reward_busy" };
+    }
+    const limit = typeof q7 === "number" ? (q7 | 0) : 1000;
+    const amt = Math.max(1, Math.min(limit, Math.floor(Number(amount) || 0)));
+    const price = typeof ${'$'}4 === "number" ? ${'$'}4 : 100000;
+    if ((Number(o.gold) || 0) < amt * price) {
+      return { ok: false, reason: "not_enough_gold", gold: Number(o.gold) || 0 };
+    }
+    window.__vlmKnbBuyBusy = true;
+    try {
+      const beforeUsed = typeof Ji === "function" ? (Ji().n | 0) : 0;
+      const beforeKnb = Number(o.knb) || 0;
+      const res = await Ba("knb", amt);
+      if (!res || (typeof res === "number" && res <= 0)) {
+        return { ok: false, reason: "failed", bought: 0 };
+      }
+      const used = (res && typeof res.used === "number") ? (res.used | 0) : (typeof Ji === "function" ? (Ji().n | 0) : (beforeUsed + amt));
+      const srvLimit = (res && typeof res.limit === "number") ? (res.limit | 0) : limit;
+      const gold = (res && typeof res.gold === "number") ? res.gold : (Number(o.gold) || 0);
+      const knb = (res && typeof res.balance === "number") ? res.balance : (Number(o.knb) || 0);
+      const bought = (res && typeof res.amount === "number") ? (res.amount | 0) : Math.max(0, Math.min(amt, used - beforeUsed || knb - beforeKnb || amt));
+      return { ok: bought > 0, bought: bought, used: used, limit: srvLimit, gold: gold, knb: knb };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err), bought: 0 };
+    } finally {
+      window.__vlmKnbBuyBusy = false;
+    }
+  }
+};
+
+window.__VLM_WORLD_BOSS__ = {
+  getStatus: async function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof localTradeApi !== "function" || typeof m0 !== "number") {
+      return { ok: false, reason: "not_ready" };
+    }
+    try {
+      const native = Boolean(window.localGameConfig && window.localGameConfig.worldBossNative === true);
+      const data = await localTradeApi((native ? "/api/world-boss/native/status?" : "/api/world-boss/status?") +
+        new URLSearchParams({ slot: m0, characterId: o.characterId }));
+      const boss = data && data.boss;
+      const live = Boolean(boss && boss.phase === "active" && data.serverNow < boss.endsAt);
+      const inArena = Boolean(
+        document.querySelector(".world-boss-native-hud") ||
+        (typeof l !== "undefined" && l && l.worldBoss && l.worldBoss.eventId)
+      );
+      return {
+        ok: true,
+        enabled: Boolean(data && data.enabled),
+        native: native,
+        live: live,
+        phase: boss ? boss.phase : "none",
+        participating: Boolean(data && data.me && data.me.participating),
+        inArena: inArena
+      };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  leaveInstanceIfNeeded: function () {
+    if (typeof l === "undefined" || !l) return false;
+    let exited = false;
+    if (l.tower && typeof Cs === "function") { Cs(false); exited = true; }
+    if (l.dg && typeof Qt === "function") { Qt(); exited = true; }
+    if (l.sat && typeof zs === "function") { zs(); exited = true; }
+    return exited;
+  },
+  openAndJoin: async function () {
+    if (typeof N1 !== "function") return { ok: false, reason: "no_fn" };
+    this.leaveInstanceIfNeeded();
+    N1("world-boss");
+    for (let i = 0; i < 12; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      const btn = document.getElementById("worldBossJoin");
+      if (btn && !btn.disabled) {
+        btn.click();
+        return { ok: true, joined: true };
+      }
+      if (document.getElementById("worldBossArena") || document.querySelector(".world-boss-native-hud")) {
+        return { ok: true, alreadyIn: true };
+      }
+    }
+    return { ok: false, reason: "join_btn_unavailable" };
+  },
+  closeArenaIfEnded: function () {
+    try {
+      if (typeof worldBossPresence !== "undefined" && worldBossPresence && typeof worldBossPresence.stop === "function") {
+        worldBossPresence.stop();
+      }
+      if (typeof worldBossBattle !== "undefined" && worldBossBattle && typeof worldBossBattle.close === "function") {
+        worldBossBattle.close();
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  }
+};
+
+window.__VLM_EXTRAS__ = {
+  ready: function () {
+    const auth = window.localGameAuth;
+    const storage = window.localGameStorage;
+    return Boolean(auth && storage && typeof o !== "undefined" && o && o.fac && typeof m0 === "number");
+  },
+  busy: function () {
+    const modal = document.getElementById("modal");
+    const storage = window.localGameStorage;
+    try {
+      return Boolean(
+        (typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (storage && storage.frozen) ||
+        (modal && !modal.classList.contains("hidden"))
+      );
+    } catch (_) {
+      return true;
+    }
+  },
+  inCombatInstance: function () {
+    try {
+      return Boolean(typeof l !== "undefined" && l && (l.tower || l.dg || l.sat || l.battlefield));
+    } catch (_) {
+      return false;
+    }
+  },
+  getRewardInfo: async function () {
+    if (!this.ready()) return { ok: false, reason: "not_ready" };
+    try {
+      if (typeof ka === "function" && typeof oe !== "undefined" && !oe.localLoading &&
+          (!oe.wallet || Date.now() - (oe.t || 0) > 60000)) {
+        await ka();
+      }
+    } catch (_) {}
+    const w = typeof oe !== "undefined" ? oe.wallet : null;
+    if (!w) return { ok: false, reason: "no_wallet" };
+    const limHb = (w.dailyLimits && w.dailyLimits.hb) ?? (w.dailyLimit ?? 20);
+    const limDhb = (w.dailyLimits && w.dailyLimits.dhb) ?? (w.dailyLimit ?? 20);
+    const usedHb = w.dailyUsed ? (w.dailyUsed.hb | 0) : 0;
+    const usedDhb = w.dailyUsed ? (w.dailyUsed.dhb | 0) : 0;
+    let achReady = 0;
+    try {
+      if (typeof localClaimableAchievements === "function") achReady = localClaimableAchievements(Q()).length;
+    } catch (_) {}
+    return {
+      ok: true,
+      hb: w.hb | 0,
+      dhb: w.dhb | 0,
+      hbOpenable: (w.hb | 0) > 0 && usedHb < limHb,
+      dhbOpenable: (w.dhb | 0) > 0 && usedDhb < limDhb,
+      achReady: achReady
+    };
+  },
+  openWallet: async function (kind) {
+    if (!this.ready() || this.busy() || this.inCombatInstance()) return { ok: false, reason: "busy" };
+    try {
+      const r = await localRewardAction("/api/reward-wallet/open", { slot: m0, kind: kind, all: true });
+      return { ok: Boolean(r && r.ok !== false) };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  claimAchievements: async function () {
+    if (!this.ready() || this.busy() || this.inCombatInstance()) return { ok: false, reason: "busy" };
+    try {
+      const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "achievement" });
+      return { ok: Boolean(r && r.ok !== false) };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  }
+};
+
+window.__VLM_CHRISTMAS__ = {
+  getContext: function () {
+    const auth = window.localGameAuth;
+    const storage = window.localGameStorage;
+    if (!auth || !auth.user || auth.user.id == null || !storage || typeof o === "undefined" || !o || !o.fac || typeof m0 !== "number") {
+      return { ok: false, reason: "not_ready" };
+    }
+    if (typeof localTradeApi !== "function") {
+      return { ok: false, reason: "no_api" };
+    }
+    const key = "vltk_christmas_pending:" + auth.user.id + ":" + storage.generation;
+    const rawPending = localStorage.getItem(key);
+    let pendingSlot = null;
+    if (rawPending) {
+      try {
+        const parsed = JSON.parse(rawPending);
+        if (parsed && parsed.payload && Number.isInteger(parsed.payload.slot)) {
+          pendingSlot = parsed.payload.slot;
+        }
+      } catch (_) {}
+    }
+    const modal = document.getElementById("modal");
+    const panelOpen = Boolean(document.getElementById("christmasPanel") && modal && !modal.classList.contains("hidden"));
+    const rewardBusy = Boolean(
+      (typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+      (typeof localRewardPending === "function" && localRewardPending()) ||
+      storage.frozen
+    );
+    return {
+      ok: true,
+      slot: m0,
+      accountId: auth.user.id,
+      generation: storage.generation,
+      pendingKey: key,
+      hasPending: Boolean(rawPending),
+      pendingSlot: pendingSlot,
+      panelOpen: panelOpen,
+      rewardBusy: rewardBusy
+    };
+  },
+  fetchState: async function () {
+    const ctx = this.getContext();
+    if (!ctx.ok) return ctx;
+    try {
+      const data = await localTradeApi("/api/events/christmas/state");
+      if (!data || data.seasonId !== "christmas-2026") {
+        return { ok: false, reason: "invalid_state" };
+      }
+      return { ok: true, state: data, slot: ctx.slot, receivedAt: performance.now() };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  runAction: async function (actionPayload, seasonId, retryPendingOnly) {
+    const ctx = this.getContext();
+    if (!ctx.ok) return ctx;
+    if (ctx.panelOpen) return { ok: false, reason: "panel_open" };
+    if (ctx.rewardBusy) return { ok: false, reason: "reward_busy" };
+    if (window.__vlmChristmasActionBusy) return { ok: false, reason: "busy" };
+    const key = ctx.pendingKey;
+    const existingRaw = localStorage.getItem(key);
+    let operation = null;
+    if (existingRaw) {
+      if (!retryPendingOnly) return { ok: false, reason: "pending_exists" };
+      try {
+        operation = JSON.parse(existingRaw);
+      } catch (_) {
+        return { ok: false, reason: "pending_corrupt" };
+      }
+      if (!operation || operation.url !== "/api/events/christmas/action" || !operation.payload ||
+          operation.payload.accountId !== ctx.accountId || operation.payload.generation !== ctx.generation ||
+          operation.payload.slot !== ctx.slot || typeof operation.payload.requestId !== "string") {
+        return { ok: false, reason: "pending_mismatch" };
+      }
+    } else {
+      if (retryPendingOnly) return { ok: false, reason: "no_pending" };
+      if (!window.crypto || typeof window.crypto.randomUUID !== "function") {
+        return { ok: false, reason: "no_uuid" };
+      }
+      operation = {
+        url: "/api/events/christmas/action",
+        payload: {
+          ...actionPayload,
+          slot: ctx.slot,
+          accountId: ctx.accountId,
+          generation: ctx.generation,
+          seasonId: seasonId || "christmas-2026",
+          requestId: window.crypto.randomUUID()
+        }
+      };
+      localStorage.setItem(key, JSON.stringify(operation));
+    }
+    window.__vlmChristmasActionBusy = true;
+    let acknowledged = false;
+    try {
+      const result = await localTradeApi(operation.url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(operation.payload)
+      });
+      if (!result || result.ok !== true || result.action !== operation.payload.action) {
+        throw Object.assign(new Error("Máy chủ chưa xác nhận kết quả."), { uncertain: true });
+      }
+      acknowledged = true;
+      if (localStorage.getItem(key) === JSON.stringify(operation)) {
+        localStorage.removeItem(key);
+      }
+      return { ok: true, result: result };
+    } catch (err) {
+      if (!err?.uncertain && !acknowledged) {
+        try {
+          if (localStorage.getItem(key) === JSON.stringify(operation)) {
+            localStorage.removeItem(key);
+          }
+        } catch (_) {}
+      }
+      return {
+        ok: false,
+        uncertain: Boolean(err?.uncertain || acknowledged),
+        error: String(err && err.message ? err.message : err)
+      };
+    } finally {
+      window.__vlmChristmasActionBusy = false;
+    }
+  }
+};
+
+var __vlmCaptureScrolls = function (selectors) {
+  const saved = [];
+  for (const sel of selectors) {
+    const el = document.querySelector(sel);
+    if (el && el.scrollTop > 0) saved.push([el, el.scrollTop]);
+  }
+  return saved;
+};
+var __vlmRestoreScrolls = function (saved) {
+  for (const [el, top] of saved) {
+    if (el && el.isConnected) el.scrollTop = top;
+  }
+};
+""".trimIndent()
+
+        val tdCombatAnchor = "      !(l.stunT > 0) && !actorActionLocked(v) &&\n" +
+            "        !(hA() && !l.manTgt) &&\n" +
+            "        (l.atkT <= 0 && (l.atkT = oD()))));"
+        val tdCombatRepl = tdCombatAnchor + "\n  __vlmTowerKiteStep(A);"
+        val rDAnchor = "var rD = function () {"
+
+        if (patched.contains(tdCombatAnchor) && patched.contains(rDAnchor)) {
+            patched = patched.replace(rDAnchor, towerKiteHelper + "\n" + buffBridgeHelper + "\n" + rDAnchor)
+            patched = patched.replace(tdCombatAnchor, tdCombatRepl)
+        }
+        val tdAuthAnchor =
+            "  if (!prediction && typeof localEquipmentSourceAuthoritative === \"function\" && localEquipmentSourceAuthoritative()) {\n" +
+            "    localEquipmentSourceFrame(A);\n" +
+            "    return;\n" +
+            "  }"
+        val tdAuthRepl =
+            "  if (!prediction && typeof localEquipmentSourceAuthoritative === \"function\" && localEquipmentSourceAuthoritative()) {\n" +
+            "    if (typeof __vlmTowerKiteStep === \"function\") __vlmTowerKiteStep(A);\n" +
+            "    localEquipmentSourceFrame(A);\n" +
+            "    return;\n" +
+            "  }"
+        if (patched.contains(tdAuthAnchor)) {
+            patched = patched.replace(tdAuthAnchor, tdAuthRepl)
+        }
+
+        val dprAnchor = "  const requested = Math.min(2, window.devicePixelRatio || 1) * ${'$'}8();"
+        val dprRepl = "  const requested = Math.min(window.__VLM_DPR_CAP__ || 1.25, window.devicePixelRatio || 1) * ${'$'}8();"
+        if (patched.contains(dprAnchor)) {
+            patched = patched.replace(dprAnchor, dprRepl)
+        }
+
+        val drawFnAnchor = "var D_ = function (A) {"
+        val drawFnRepl = "var D_ = function (A) {\n  if (window.__VLM_SKIP_DRAW__) return;"
+        if (patched.contains(drawFnAnchor)) {
+            patched = patched.replace(drawFnAnchor, drawFnRepl)
+        }
+
+        val sourceLootAnchor =
+            "  if (result.equipmentIds.length) {\n" +
+            "    localEquipmentRun(\"source-loot\", async () => {\n" +
+            "      await localEquipmentAutoEquip();\n" +
+            "      await localEquipmentLoot(true, false, true);\n" +
+            "      await localEquipmentAutoFuse(true);\n" +
+            "      await localEquipmentAutoStable();\n" +
+            "      await localEquipmentAutoJunk();\n" +
+            "    });\n" +
+            "  }"
+        val sourceLootRepl =
+            "  if (result.equipmentIds.length) {\n" +
+            "    localEquipmentRun(\"source-loot\", async () => {\n" +
+            "      window.__vlmBgLootDepth = (window.__vlmBgLootDepth || 0) + 1;\n" +
+            "      try {\n" +
+            "        await localEquipmentAutoEquip();\n" +
+            "        await localEquipmentLoot(true, false, true);\n" +
+            "        await localEquipmentAutoFuse(true);\n" +
+            "        await localEquipmentAutoStable();\n" +
+            "        await localEquipmentAutoJunk();\n" +
+            "      } finally {\n" +
+            "        window.__vlmBgLootDepth = Math.max(0, (window.__vlmBgLootDepth || 1) - 1);\n" +
+            "      }\n" +
+            "    });\n" +
+            "  }"
+        if (patched.contains(sourceLootAnchor)) {
+            patched = patched.replace(sourceLootAnchor, sourceLootRepl)
+        }
+
+        val anAnchor =
+            "var An = function () {\n" +
+            "  renderLootInventory();\n" +
+            "};"
+        val anRepl =
+            "var An = function () {\n" +
+            "  const __s = typeof __vlmCaptureScrolls === \"function\" ? __vlmCaptureScrolls([\"#panel\", \"#u2bagw\", \"#t-inv\"]) : [];\n" +
+            "  renderLootInventory();\n" +
+            "  if (typeof __vlmRestoreScrolls === \"function\") __vlmRestoreScrolls(__s);\n" +
+            "};"
+        if (patched.contains(anAnchor)) {
+            patched = patched.replace(anAnchor, anRepl)
+        }
+
+        val vAnchor =
+            "var V = function () {\n" +
+            "  (typeof cg == \"function\" && cg(),\n" +
+            "    o.fac &&\n" +
+            "      (l.dirty && D0(),\n" +
+            "      { log: yv, char: Bs, skill: Zn, inv: An, forge: ll, quest: m2, more: Ao }[PA](),\n" +
+            "      PA !== \"inv\" && typeof dn == \"function\" && dn() && ((R = !1), An()),\n" +
+            "      qA(),\n" +
+            "      _s()));\n" +
+            "};"
+        val vRepl =
+            "var V = function () {\n" +
+            "  typeof cg == \"function\" && cg();\n" +
+            "  if (!o.fac) return;\n" +
+            "  l.dirty && D0();\n" +
+            "  const __bgLoot = (window.__vlmBgLootDepth || 0) > 0;\n" +
+            "  if (__bgLoot && PA !== \"inv\" && PA !== \"char\") {\n" +
+            "    if (typeof dn == \"function\" && dn()) R = !0;\n" +
+            "  } else {\n" +
+            "    const __s = typeof __vlmCaptureScrolls === \"function\" ? __vlmCaptureScrolls([\"#panel\", \"#t-\" + PA, \"#u2bagw\"]) : [];\n" +
+            "    ({ log: yv, char: Bs, skill: Zn, inv: An, forge: ll, quest: m2, more: Ao }[PA]());\n" +
+            "    PA !== \"inv\" && typeof dn == \"function\" && dn() && ((R = !1), An());\n" +
+            "    if (typeof __vlmRestoreScrolls === \"function\") __vlmRestoreScrolls(__s);\n" +
+            "  }\n" +
+            "  qA();\n" +
+            "  _s();\n" +
+            "};"
+        if (patched.contains(vAnchor)) {
+            patched = patched.replace(vAnchor, vRepl)
+        }
+
+        val pInvAnchor = "R && (PA === \"inv\" || (typeof dn == \"function\" && dn())) && An());"
+        val pInvRepl = "R && (PA === \"inv\" || (typeof dn == \"function\" && dn())) && (performance.now() - (window.__vlmLastAnAt || 0) >= 350) && ((window.__vlmLastAnAt = performance.now()), An()));"
+        if (patched.contains(pInvAnchor)) {
+            patched = patched.replace(pInvAnchor, pInvRepl)
+        }
+
+        val tradeApiAnchor =
+            "var localTradeApi = async function (url, options) {\n" +
+            "  const attempts = options && options.method === \"POST\" ? 2 : 1;\n" +
+            "  for (let attempt = 0; attempt < attempts; attempt++) {\n" +
+            "    let response;\n" +
+            "    try {\n" +
+            "      response = await fetch(url, {\n" +
+            "        cache: \"no-store\",\n" +
+            "        credentials: \"same-origin\",\n" +
+            "        signal: AbortSignal.timeout(10000),\n" +
+            "        ...options,\n" +
+            "      });\n" +
+            "    } catch (error) {\n" +
+            "      if (attempt + 1 < attempts) continue;\n" +
+            "      const message = error && error.name === \"TimeoutError\" ? \"Máy chủ phản hồi quá chậm\" : String(error && error.message || error);\n" +
+            "      throw Object.assign(new Error(message), { uncertain: !!(options && options.method === \"POST\") });\n" +
+            "    }\n" +
+            "    let result;\n" +
+            "    try {\n" +
+            "      result = await response.json();\n" +
+            "    } catch {\n" +
+            "      throw Object.assign(new Error(\"Phản hồi máy chủ không hợp lệ.\"), { uncertain: !!(options && options.method === \"POST\") });\n" +
+            "    }\n" +
+            "    if (!response.ok)\n" +
+            "      throw Object.assign(new Error(result.error || `HTTP ${'$'}{response.status}`), { uncertain: response.status >= 500 });\n" +
+            "    return result;\n" +
+            "  }\n" +
+            "  throw new Error(\"Không thể kết nối máy chủ.\");\n" +
+            "};"
+        val tradeApiRepl =
+            "var localTradeApi = async function (url, options) {\n" +
+            "  const isPost = Boolean(options && options.method === \"POST\");\n" +
+            "  const retryablePost = isPost && (typeof url === \"string\") && (\n" +
+            "    url.indexOf(\"/api/equipment/sources\") === 0 || url.indexOf(\"/api/storage\") === 0 ||\n" +
+            "    (options && typeof options.body === \"string\" && options.body.indexOf(\"\\\"requestId\\\"\") >= 0)\n" +
+            "  );\n" +
+            "  const attempts = isPost ? (retryablePost ? 4 : 1) : 4;\n" +
+            "  for (let attempt = 0; attempt < attempts; attempt++) {\n" +
+            "    let response;\n" +
+            "    try {\n" +
+            "      response = await fetch(url, {\n" +
+            "        cache: \"no-store\",\n" +
+            "        credentials: \"same-origin\",\n" +
+            "        signal: AbortSignal.timeout(isPost ? 15000 : 12000),\n" +
+            "        ...options,\n" +
+            "      });\n" +
+            "    } catch (error) {\n" +
+            "      if (attempt + 1 < attempts) {\n" +
+            "        await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));\n" +
+            "        continue;\n" +
+            "      }\n" +
+            "      const message = error && error.name === \"TimeoutError\" ? \"Máy chủ phản hồi quá chậm\" : String(error && error.message || error);\n" +
+            "      throw Object.assign(new Error(message), { uncertain: isPost });\n" +
+            "    }\n" +
+            "    if ([502, 503, 504].includes(response.status) && attempt + 1 < attempts && (!isPost || retryablePost)) {\n" +
+            "      await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));\n" +
+            "      continue;\n" +
+            "    }\n" +
+            "    let result;\n" +
+            "    try {\n" +
+            "      result = await response.json();\n" +
+            "    } catch {\n" +
+            "      if (attempt + 1 < attempts && (!isPost || retryablePost)) {\n" +
+            "        await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));\n" +
+            "        continue;\n" +
+            "      }\n" +
+            "      throw Object.assign(new Error(\"Phản hồi máy chủ không hợp lệ.\"), { uncertain: isPost });\n" +
+            "    }\n" +
+            "    if (!response.ok)\n" +
+            "      throw Object.assign(new Error(result.error || `HTTP ${'$'}{response.status}`), { uncertain: response.status >= 500 });\n" +
+            "    return result;\n" +
+            "  }\n" +
+            "  throw new Error(\"Không thể kết nối máy chủ.\");\n" +
+            "};"
+        if (patched.contains(tradeApiAnchor)) {
+            patched = patched.replace(tradeApiAnchor, tradeApiRepl)
+        }
+
+        val flushAnchor = "    if (!retry && !sourceBatchId) await storage.flush();"
+        val flushRepl =
+            "    if (!combatIndependent && typeof localEquipmentJobs !== \"undefined\" && localEquipmentJobs && localEquipmentJobs.size > 0) {\n" +
+            "      try { await Promise.allSettled(Array.from(localEquipmentJobs.values())); } catch (_) {}\n" +
+            "    }\n" +
+            "    if (!retry && !sourceBatchId) await storage.flush();"
+        if (patched.contains(flushAnchor)) {
+            patched = patched.replace(flushAnchor, flushRepl)
+        }
+
+        return patched
+    }
+}

@@ -1,0 +1,714 @@
+package com.volam.cloneandroid.inject
+
+import android.content.Context
+import com.volam.cloneandroid.BuildConfig
+import com.volam.cloneandroid.data.AutoConfig
+import com.volam.cloneandroid.data.TransferConfig
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+object JsScripts {
+    const val SCRIPT_VER = "vlmauto-dstk-100"
+
+    @Volatile
+    private var cachedTemplate: String? = null
+
+    @Volatile
+    private var overrideCheckedForVersion: Int = -1
+
+    fun invalidateTemplateCache() {
+        cachedTemplate = null
+    }
+
+    fun clearStaleOverrideIfApkUpgraded(context: Context) {
+        if (overrideCheckedForVersion == BuildConfig.VERSION_CODE) return
+        synchronized(this) {
+            if (overrideCheckedForVersion == BuildConfig.VERSION_CODE) return
+            val overrideDir = File(context.filesDir, "js-override")
+            val overrideFile = File(overrideDir, "autopilot-template.js")
+            val metaFile = File(overrideDir, "meta.json")
+            val curApkCode = BuildConfig.VERSION_CODE
+            val curVer = BuildConfig.VERSION_NAME
+            var prevApkCode = 0
+            if (metaFile.exists()) {
+                try {
+                    prevApkCode = JSONObject(metaFile.readText(Charsets.UTF_8)).optInt("apkVersionCode", 0)
+                } catch (_: Exception) {}
+            }
+            if (prevApkCode < curApkCode) {
+                if (overrideFile.exists()) {
+                    try { overrideFile.delete() } catch (_: Exception) {}
+                }
+                overrideDir.mkdirs()
+                val resetMeta = JSONObject().apply {
+                    put("apkVersionCode", curApkCode)
+                    put("releaseTag", "v$curVer")
+                    put("jsBuildId", curVer)
+                    put("commitSha", "")
+                }
+                try { metaFile.writeText(resetMeta.toString(2), Charsets.UTF_8) } catch (_: Exception) {}
+                cachedTemplate = null
+            }
+            overrideCheckedForVersion = curApkCode
+        }
+    }
+
+    fun getTemplate(context: Context): String {
+        clearStaleOverrideIfApkUpgraded(context)
+        val overrideFile = File(context.filesDir, "js-override/autopilot-template.js")
+        if (overrideFile.exists() && overrideFile.length() > 10_000L) {
+            return overrideFile.readText(Charsets.UTF_8)
+        }
+        val cur = cachedTemplate
+        if (cur != null) return cur
+        val loaded = context.assets.open("js/autopilot-template.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        cachedTemplate = loaded
+        return loaded
+    }
+
+    fun buildAutoPilotInjectScript(
+        context: Context,
+        tabIndex: Int = 0,
+        autoConfig: AutoConfig = AutoConfig(),
+        touchMs: Long = 0L,
+        immediate: Boolean = true,
+        deviceOpt: String = "mobile_tablet"
+    ): String {
+        val cfgJson = autoConfig.toJson().toString()
+        return getTemplate(context)
+            .replace("__TAB__", tabIndex.toString())
+            .replace("__CFG__", cfgJson)
+            .replace("__TOUCH__", touchMs.coerceAtLeast(0L).toString())
+            .replace("__IMMEDIATE__", if (immediate) "true" else "false")
+            .replace("__VER__", SCRIPT_VER)
+            .replace("__DEVICE_OPT__", deviceOpt)
+    }
+
+    fun buildPushAutoConfigScript(
+        autoConfig: AutoConfig,
+        touchMs: Long = 0L,
+        immediate: Boolean = false
+    ): String {
+        val cfgJson = autoConfig.toJson().toString()
+        val imm = if (immediate) "if(a.orbitTick)try{a.orbitTick();}catch(_eo){}" else ""
+        return "(function(){try{var a=window.__vlmAuto;if(a&&a.ver==='$SCRIPT_VER'){a.setCfg($cfgJson,${touchMs.coerceAtLeast(0L)},$immediate);${imm}if(a.tick)a.tick();return 'pushed';}return 'missing';}catch(e){return 'error:'+e.message;}})();"
+    }
+
+    fun buildPreloadScript(
+        tabIndex: Int = 0,
+        accountId: String = "",
+        fpsHeadlessMs: Int = 130,
+        disableCanvasRender: Boolean = true,
+        sessionSnapshot: JSONObject? = null,
+        deviceIdSeed: String = ""
+    ): String {
+        val snapJson = sessionSnapshot?.toString() ?: "null"
+        val clampedMs = fpsHeadlessMs.coerceIn(50, 500)
+        val accJson = JSONObject.quote(accountId)
+        val seedJson = JSONObject.quote(deviceIdSeed)
+
+        return """
+(function () {
+  'use strict';
+  if (window.__pcStealthInstalled) return;
+  window.__pcStealthInstalled = true;
+  window.__pcTabIndex = $tabIndex;
+  window.__pcAccountId = $accJson;
+  window.__deviceOptProfile = 'mobile_tablet';
+
+  try {
+    var initSnap = $snapJson;
+    if (initSnap && typeof initSnap === 'object') {
+      var keys = Object.keys(initSnap);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (typeof initSnap[k] === 'string') {
+          localStorage.setItem(k, initSnap[k]);
+        }
+      }
+      if (initSnap.__sessionStorage && typeof initSnap.__sessionStorage === 'object') {
+        var sKeys = Object.keys(initSnap.__sessionStorage);
+        for (var si = 0; si < sKeys.length; si++) {
+          var sk = sKeys[si];
+          if (typeof initSnap.__sessionStorage[sk] === 'string' && !sessionStorage.getItem(sk)) {
+            sessionStorage.setItem(sk, initSnap.__sessionStorage[sk]);
+          }
+        }
+      }
+      if (typeof initSnap.jxidle_slot === 'string' && /^[0-9]$/.test(initSnap.jxidle_slot) && !sessionStorage.getItem('jxidle_in')) {
+        sessionStorage.setItem('jxidle_in', initSnap.jxidle_slot);
+      }
+    }
+    var seed = $seedJson;
+    if (seed && !localStorage.getItem('jxDev')) {
+      localStorage.setItem('jxDev', seed);
+    }
+  } catch (eSnap) {}
+
+  window.__pcSnapshotStorage = function () {
+    var out = {};
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k) out[k] = localStorage.getItem(k);
+      }
+    } catch (eOut) {}
+    try {
+      var sessAuth = {};
+      for (var j = 0; j < sessionStorage.length; j++) {
+        var sk = sessionStorage.key(j);
+        if (sk && (/^(h5auth_)?jxidle_auth/.test(sk) || sk === 'jxidle_in')) {
+          var sv = sessionStorage.getItem(sk);
+          if (typeof sv === 'string') sessAuth[sk] = sv;
+        }
+      }
+      if (Object.keys(sessAuth).length > 0) out.__sessionStorage = sessAuth;
+    } catch (eSessOut) {}
+    return out;
+  };
+
+  function emitToHost(type, data) {
+    try {
+      var payload = JSON.stringify({
+        type: type,
+        tab: window.__pcTabIndex,
+        accountId: window.__pcAccountId,
+        at: Date.now(),
+        data: data
+      });
+      if (window.__androidHost && typeof window.__androidHost.emit === 'function') {
+        window.__androidHost.emit(payload);
+      }
+    } catch (eEmit) {}
+  }
+  window.__pcEmitHost = emitToHost;
+
+  window.AndroidBridge = {
+    onGameLog: function (tab, formatted) {
+      emitToHost('gameLog', String(formatted || ''));
+    },
+    onLiveTelemetry: function (tab, jsonStr) {
+      try {
+        emitToHost('telemetry', JSON.parse(String(jsonStr || '{}')));
+      } catch (eParse) {
+        emitToHost('telemetry', { raw: String(jsonStr || '') });
+      }
+    }
+  };
+
+  try {
+    window.__pcGameState = null;
+    window.__pcCharName = '';
+    window.__pcLastMoiId = 0;
+    var lastStateEmitAt = 0;
+    var lastMultiSessionEmitAt = 0;
+    var lastEmitGold = null;
+    var lastEmitKnb = null;
+    var pendingHoi = {};
+    var hoiSeq = 0;
+
+    window.__pcQueryGame = function (k, extra, timeoutMs) {
+      return new Promise(function (resolve) {
+        var hid = 'pc_hoi_' + (++hoiSeq) + '_' + Date.now();
+        var timer = setTimeout(function () {
+          delete pendingHoi[hid];
+          resolve(null);
+        }, Math.max(500, Number(timeoutMs) || 4000));
+        pendingHoi[hid] = function (res) {
+          clearTimeout(timer);
+          delete pendingHoi[hid];
+          resolve(res);
+        };
+        try {
+          var msgObj = Object.assign({ vlm: 'hoi', id: hid, k: String(k || '') }, extra && typeof extra === 'object' ? extra : {});
+          window.postMessage(msgObj, location.origin);
+        } catch (ePost) {
+          clearTimeout(timer);
+          delete pendingHoi[hid];
+          resolve(null);
+        }
+      });
+    };
+
+    window.addEventListener('message', function (e) {
+      try {
+        var d = e && e.data;
+        if (!d || typeof d !== 'object' || e.source !== window) return;
+        if (d.vlm === 'tra' && typeof d.id === 'string' && pendingHoi[d.id]) {
+          pendingHoi[d.id](d.r || null);
+          return;
+        }
+        if (d.vlm === 'st' && d.st && typeof d.st === 'object') {
+          window.__pcGameState = d.st;
+          var nm = String(d.st.ten || d.st.name || '').trim();
+          if (nm && nm.toLowerCase() !== 'võ lâm idle' && nm !== window.__pcCharName) {
+            window.__pcCharName = nm;
+            emitToHost('charName', nm);
+          }
+          var now = Date.now();
+          if (d.st.phien === 'da' && now - lastMultiSessionEmitAt >= 60000) {
+            lastMultiSessionEmitAt = now;
+            emitToHost('multiSession', { ten: nm || window.__pcCharName || '', phien: 'da' });
+          }
+          if (Array.isArray(d.st.moi)) {
+            for (var mi = 0; mi < d.st.moi.length; mi++) {
+              var m = d.st.moi[mi];
+              if (m && typeof m.id === 'number' && m.id > (window.__pcLastMoiId || 0)) {
+                window.__pcLastMoiId = m.id;
+                emitToHost('rareDrop', { id: m.id, k: m.k || '', n: m.n || '' });
+              }
+            }
+          }
+          var curKnb = typeof d.st.knb === 'number' ? d.st.knb : null;
+          var curGold = typeof d.st.luong === 'number' ? d.st.luong : null;
+          var changedCur = (curKnb !== lastEmitKnb || curGold !== lastEmitGold);
+          if ((changedCur && now - lastStateEmitAt >= 400) || (now - lastStateEmitAt >= 2000)) {
+            lastStateEmitAt = now;
+            lastEmitKnb = curKnb;
+            lastEmitGold = curGold;
+            emitToHost('gameState', {
+              ten: nm || window.__pcCharName || '',
+              knb: curKnb,
+              knbk: typeof d.st.knbk === 'number' ? d.st.knbk : null,
+              luong: curGold,
+              cap: typeof d.st.cap === 'number' ? d.st.cap : null,
+              phien: d.st.phien || ''
+            });
+          }
+        }
+      } catch (eSt) {}
+    });
+  } catch (eMsg) {}
+
+  try {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return false; } });
+    Object.defineProperty(document, 'webkitHidden', { configurable: true, get: function () { return false; } });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return 'visible'; } });
+    var origDocAdd = document.addEventListener.bind(document);
+    document.addEventListener = function (type, listener, options) {
+      if (type === 'visibilitychange' || type === 'webkitvisibilitychange') return;
+      return origDocAdd(type, listener, options);
+    };
+    var origWinAdd = window.addEventListener.bind(window);
+    window.addEventListener = function (type, listener, options) {
+      if (type === 'blur' || type === 'pagehide' || type === 'visibilitychange') return;
+      return origWinAdd(type, listener, options);
+    };
+  } catch (eVis) {}
+
+  window.__VLM_SKIP_DRAW__ = ${if (disableCanvasRender) "true" else "false"};
+  // Keep native rAF/Date.now intact for nf() check
+
+  if (${if (disableCanvasRender) "true" else "false"}) {
+    try {
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: function () { return 1; } });
+    } catch (eDpr) {}
+
+    try {
+      var origGetCtx = HTMLCanvasElement.prototype.getContext;
+      if (typeof CanvasRenderingContext2D !== 'undefined' && CanvasRenderingContext2D.prototype && !CanvasRenderingContext2D.prototype.__pcSkiaPatched) {
+        CanvasRenderingContext2D.prototype.__pcSkiaPatched = true;
+        var cp = CanvasRenderingContext2D.prototype;
+        var wrapSkiaSkip = function (origFn) {
+          if (typeof origFn !== 'function') return function () {};
+          return function () {
+            if (!window.__vlmOrbitSpyActive && this && this.canvas && (this.canvas.width > 240 || this.canvas.height > 240)) return;
+            return origFn.apply(this, arguments);
+          };
+        };
+        ['fill', 'stroke', 'fillRect', 'strokeRect', 'clearRect', 'fillText', 'strokeText', 'arc', 'ellipse', 'drawImage', 'putImageData'].forEach(function (fnName) {
+          if (typeof cp[fnName] === 'function') cp[fnName] = wrapSkiaSkip(cp[fnName]);
+        });
+      }
+      HTMLCanvasElement.prototype.getContext = function (kind) {
+        if (kind && String(kind).toLowerCase().indexOf('webgl') >= 0) {
+          return null;
+        }
+        var ctx = origGetCtx.apply(this, arguments);
+        if (ctx && kind === '2d' && !ctx.__pcLightPatched) {
+          ctx.__pcLightPatched = true;
+          try {
+            Object.defineProperty(ctx, 'shadowBlur', { configurable: true, get: function () { return 0; }, set: function () {} });
+            ctx.imageSmoothingEnabled = false;
+            var cv = ctx.canvas;
+            if (cv && (cv.width > 240 || cv.height > 240)) {
+              var noop = function () {};
+              ctx.createLinearGradient = function () { return { addColorStop: noop }; };
+              ctx.createRadialGradient = function () { return { addColorStop: noop }; };
+            }
+          } catch (eProp) {}
+        }
+        return ctx;
+      };
+    } catch (eCv) {}
+
+    try {
+      window.Audio = function () {
+        return {
+          play: function () { return Promise.resolve(); },
+          pause: function () {},
+          load: function () {},
+          addEventListener: function () {},
+          removeEventListener: function () {},
+          volume: 0,
+          muted: true
+        };
+      };
+      var fakeGain = { gain: { value: 0, setValueAtTime: function () {} }, connect: function () {} };
+      var fakeOsc = { connect: function () {}, start: function () {}, stop: function () {}, frequency: { value: 0 } };
+      var FakeAudioCtx = function () {
+        this.state = 'suspended';
+        this.destination = {};
+        this.createGain = function () { return fakeGain; };
+        this.createOscillator = function () { return fakeOsc; };
+        this.decodeAudioData = function () { return Promise.resolve(null); };
+        this.close = function () { return Promise.resolve(); };
+      };
+      window.AudioContext = FakeAudioCtx;
+      window.webkitAudioContext = FakeAudioCtx;
+    } catch (eAudio) {}
+
+    try {
+      var lowStyle = document.createElement('style');
+      lowStyle.id = '__vlmLowRamStyle';
+      lowStyle.textContent = '*,*::before,*::after{animation:none!important;transition:none!important;box-shadow:none!important;text-shadow:none!important;filter:none!important;backdrop-filter:none!important;}';
+      (document.head || document.documentElement).appendChild(lowStyle);
+    } catch (eCss) {}
+  }
+
+  window.__pcTrimDom = function () {
+    try {
+      var boxes = document.querySelectorAll('#log, .log, #chat, .chat, #logs, #u20lines, #chatLines, #logBox, #u20log');
+      for (var b = 0; b < boxes.length; b++) {
+        var box = boxes[b];
+        while (box.children && box.children.length > 55) {
+          box.removeChild(box.firstElementChild);
+        }
+      }
+    } catch (eDom) {}
+  };
+  try {
+    setInterval(function () { if (window.__pcTrimDom) window.__pcTrimDom(); }, 60000);
+  } catch (eInt) {}
+
+  try {
+    window.alert = function (msg) { emitToHost('alert', String(msg || '')); };
+  } catch (eDlg) {}
+})();
+        """.trimIndent()
+    }
+
+    fun buildLoginAndProbeScript(
+        username: String,
+        password: String,
+        charName: String = "",
+        preferredServer: String = "",
+        characterSlot: Int = 0
+    ): String {
+        val uJson = JSONObject.quote(username)
+        val pJson = JSONObject.quote(password)
+        val cJson = JSONObject.quote(charName)
+        val slotNum = characterSlot.coerceIn(0, 2)
+        return """
+(async function () {
+  function norm(s) {
+    return String(s || '').toLowerCase().normalize('NFC').replace(/\s+/g, ' ').trim();
+  }
+  function isVis(el) {
+    if (!el) return false;
+    try {
+      var cur = el;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        if (cur.hidden) return false;
+        if (cur.classList && cur.classList.contains('hidden')) return false;
+        if (cur.getAttribute && cur.getAttribute('aria-hidden') === 'true') return false;
+        var st = window.getComputedStyle ? getComputedStyle(cur) : null;
+        if (st && (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0)) return false;
+        cur = cur.parentElement;
+      }
+      if (typeof el.getClientRects === 'function') {
+        return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+      }
+      return true;
+    } catch (e) {
+      return !!(el.offsetWidth || el.offsetHeight);
+    }
+  }
+  function canClickCooled(key, ms) {
+    var map = (window.__pcLoginCool = window.__pcLoginCool || {});
+    var now = Date.now();
+    if (map[key] && now - map[key] < (ms || 2500)) return false;
+    map[key] = now;
+    return true;
+  }
+  function realClick(el) {
+    if (!el) return false;
+    try { if (el.scrollIntoView) el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
+    try { el.click(); return true; } catch (e2) {}
+    return false;
+  }
+  function setInputVal(el, val) {
+    if (!el) return;
+    try {
+      var proto = window.HTMLInputElement && window.HTMLInputElement.prototype;
+      var desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
+      if (desc && desc.set) desc.set.call(el, val);
+      else el.value = val;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (e) { el.value = val; }
+  }
+
+  var sessNotice = document.getElementById('sessionEndedNotice');
+  if (isVis(sessNotice)) {
+    return {
+      phase: 'KICK_RECOVERING',
+      action: 'Phiên đăng nhập đã kết thúc (#sessionEndedNotice)',
+      loginError: String(sessNotice.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 140)
+    };
+  }
+  var restartNotice = document.getElementById('serverRestartNotice');
+  if (isVis(restartNotice)) {
+    return { phase: 'RETRYING', action: 'Máy chủ đang khởi động lại (#serverRestartNotice)' };
+  }
+
+  var appLoading = document.getElementById('appLoading');
+  if (isVis(appLoading)) {
+    var lbl = document.querySelector('[data-loading-label]');
+    return {
+      phase: 'LOADING',
+      action: lbl ? String(lbl.textContent || '').trim() : 'Đang tải tài nguyên game...'
+    };
+  }
+
+  var tabLock = document.getElementById('tabLockBox');
+  if (isVis(tabLock)) {
+    var tabGo = document.getElementById('tabGo');
+    if (isVis(tabGo) && canClickCooled('tabGo', 2500)) realClick(tabGo);
+    return { phase: 'KICK_RECOVERING', action: 'Mở khóa tab cũ (#tabGo)' };
+  }
+
+  var gate = document.getElementById('accountGate');
+  if (isVis(gate)) {
+    var msgEl = gate.querySelector('.account-message') || document.querySelector('.account-message');
+    var msgTxt = msgEl ? String(msgEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
+    if (msgTxt && /sai|không đúng|tồn tại|khóa|429|quá nhanh|quá nhiều|invalid|error|thất bại/i.test(msgTxt)) {
+      return {
+        phase: /429|quá nhanh|quá nhiều/i.test(msgTxt) ? 'RETRYING' : 'LOGIN_ERROR',
+        action: 'Lỗi đăng nhập: ' + msgTxt.slice(0, 120),
+        loginError: msgTxt.slice(0, 140)
+      };
+    }
+    var uEl = document.getElementById('accountUsername');
+    var pEl = document.getElementById('accountPassword');
+    var formEl = document.getElementById('accountForm');
+    var btnEl = gate.querySelector('button.primary[type="submit"], button[type="submit"]');
+    if (uEl && pEl && canClickCooled('accountSubmit', 4000)) {
+      var uVal = $uJson;
+      var pVal = $pJson;
+      if (uVal && uEl.value !== uVal) setInputVal(uEl, uVal);
+      if (pVal && pEl.value !== pVal) setInputVal(pEl, pVal);
+      if (btnEl && !btnEl.disabled) realClick(btnEl);
+      else if (formEl) formEl.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      return { phase: 'LOGGING_IN', action: 'Đang đăng nhập (#accountGate)' };
+    }
+    return { phase: 'LOGGING_IN', action: 'Chờ phản hồi đăng nhập (#accountGate)' };
+  }
+
+  var csel = document.getElementById('csel');
+  if (isVis(csel)) {
+    var wantName = norm($cJson);
+    var wantSlot = $slotNum;
+    var slots = csel.querySelectorAll('.cs-slot');
+    var picked = null;
+    if (wantName && slots.length) {
+      for (var i = 0; i < slots.length; i++) {
+        if (norm(slots[i].textContent || '').indexOf(wantName) >= 0) { picked = slots[i]; break; }
+      }
+    }
+    if (!picked && slots.length) {
+      for (var j = 0; j < slots.length; j++) {
+        if (String(slots[j].dataset && slots[j].dataset.i) === String(wantSlot)) { picked = slots[j]; break; }
+      }
+      if (!picked) picked = slots[wantSlot] || slots[0];
+    }
+    if (picked && !picked.classList.contains('on') && canClickCooled('csSlot', 1500)) realClick(picked);
+    var csGo = document.getElementById('csGo');
+    if (isVis(csGo) && !csGo.disabled && canClickCooled('csGo', 3500)) {
+      realClick(csGo);
+      return { phase: 'CHAR_SELECT', action: 'Đang vào nhân vật (#csGo)' };
+    }
+    return { phase: 'CHAR_SELECT', action: 'Đang ở màn hình chọn nhân vật (#csel)' };
+  }
+
+  var live = null;
+  try {
+    if (window.__VLM_GAME_STATE__ && typeof window.__VLM_GAME_STATE__.getLive === 'function') {
+      live = window.__VLM_GAME_STATE__.getLive();
+    }
+  } catch (eLive) {}
+  var menuEl = document.getElementById('u20menu');
+  if (live || isVis(menuEl)) {
+    var detectedName = String((live && live.name) || window.__pcCharName || '').trim();
+    if (detectedName) window.__pcCharName = detectedName;
+    return {
+      phase: 'IN_GAME',
+      action: 'Đang trong game',
+      charName: detectedName,
+      gold: live && typeof live.gold === 'number' ? live.gold : null,
+      knb: live && typeof live.knb === 'number' ? live.knb : null,
+      mapName: live && live.mapName ? String(live.mapName) : '',
+      autoState: window.__vlmAuto && typeof window.__vlmAuto.getState === 'function' ? window.__vlmAuto.getState() : null
+    };
+  }
+  return { phase: 'LOADING', action: 'Đang chờ giao diện game khởi tạo...' };
+})();
+        """.trimIndent()
+    }
+
+    fun buildCleanLogoutScript(enableUyThac: Boolean = false): String {
+        return """
+(async function () {
+  try {
+    if (window.localGameAuth && typeof window.localGameAuth.logout === 'function') {
+      await window.localGameAuth.logout();
+      return { ok: true, method: 'localGameAuth.logout' };
+    }
+  } catch (e) {}
+  try {
+    var csOut = document.getElementById('csOut');
+    if (csOut) { csOut.click(); return { ok: true, method: 'csOut' }; }
+  } catch (e2) {}
+  try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (e3) {}
+  try { sessionStorage.removeItem('jxidle_in'); } catch (e4) {}
+  return { ok: true, method: 'fallback', enableUyThac: $enableUyThac };
+})();
+        """.trimIndent()
+    }
+
+    fun buildScanCharNameScript(): String {
+        return """
+(function () {
+  try {
+    if (window.__VLM_GAME_STATE__ && typeof window.__VLM_GAME_STATE__.getLive === 'function') {
+      var live = window.__VLM_GAME_STATE__.getLive();
+      if (live && live.name) {
+        window.__pcCharName = String(live.name).trim();
+        return { charName: window.__pcCharName };
+      }
+    }
+  } catch (e) {}
+  try {
+    var el = document.querySelector('#u20name, .u20name, #csel .cs-slot.on .cs-name');
+    if (el && el.textContent) return { charName: String(el.textContent).trim() };
+  } catch (e2) {}
+  return { charName: String(window.__pcCharName || '').trim() };
+})();
+        """.trimIndent()
+    }
+
+    fun buildCloneSendMailScript(
+        targetMainCharName: String,
+        keepKnb: Int = 0,
+        sendKnbThreshold: Int = 1000,
+        categories: List<String> = TransferConfig.DEFAULT_CATEGORIES,
+        note: String = "Auto Android DSTK"
+    ): String {
+        val target = JSONObject.quote(targetMainCharName.trim())
+        val cats = JSONArray(categories).toString()
+        val noteStr = JSONObject.quote(note.take(80))
+        val keepNum = keepKnb.coerceAtLeast(0)
+        val threshNum = sendKnbThreshold.coerceAtLeast(1)
+        return """
+(async function () {
+  var targetName = $target;
+  if (!targetName) return { ok: false, skipped: true, error: 'Chưa cấu hình tên nhân vật Main nhận thư' };
+  if (window.localGameStorage && window.localGameStorage.frozen) {
+    return { ok: false, skipped: true, error: 'Storage đang khóa (frozen)' };
+  }
+  var slot = Number(localStorage.getItem('jxidle_slot') || 0) || 0;
+  var cats = $cats;
+  var wantKnb = cats.indexOf('knb') >= 0;
+  var wantGold = cats.indexOf('gold') >= 0 || cats.indexOf('bac') >= 0;
+  var wantItems = cats.some(function (c) { return c !== 'knb' && c !== 'gold' && c !== 'bac'; });
+
+  async function apiJson(url, opts) {
+    var res = await fetch(url, Object.assign({ credentials: 'same-origin', cache: 'no-store' }, opts || {}));
+    var data = null;
+    try { data = await res.json(); } catch (_) {}
+    if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+    return data || {};
+  }
+
+  try {
+    var ch = await apiJson('/api/trading/character?slot=' + encodeURIComponent(slot));
+    var charObj = ch.character || ch;
+    var curKnb = Math.max(0, Number(charObj.knb) || 0);
+    var curGold = Math.max(0, Number(charObj.gold) || 0);
+    var sendKnb = (wantKnb && curKnb - $keepNum >= $threshNum) ? Math.floor(curKnb - $keepNum) : 0;
+    var sendGold = (wantGold && curGold >= 100000) ? Math.floor(curGold) : 0;
+    var itemUids = [];
+    if (wantItems && Array.isArray(charObj.inventory)) {
+      for (var i = 0; i < charObj.inventory.length; i++) {
+        var it = charObj.inventory[i];
+        if (!it || it.locked || it.bound || it.isBound) continue;
+        var nm = String(it.name || it.n || '').toLowerCase();
+        var key = String(it.k || it.key || '').toLowerCase();
+        if (key === 'hb' || key === 'dhb' || /hồng bao/i.test(nm)) continue;
+        if (typeof it.uid === 'number' || (typeof it.uid === 'string' && it.uid)) itemUids.push(it.uid);
+        if (itemUids.length >= 20) break;
+      }
+    }
+    if (sendKnb <= 0 && sendGold <= 0 && itemUids.length === 0) {
+      return { ok: true, skipped: true, knbAfter: curKnb, sentKnb: 0, sentItems: 0 };
+    }
+    await apiJson('/api/mail/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot: slot, toName: targetName, itemUids: itemUids, gold: sendGold, knb: sendKnb, note: $noteStr })
+    });
+    return { ok: true, skipped: false, knbAfter: Math.max(0, curKnb - sendKnb), sentKnb: sendKnb, sentGold: sendGold, sentItems: itemUids.length };
+  } catch (err) {
+    return { ok: false, skipped: false, error: String((err && err.message) || err) };
+  }
+})();
+        """.trimIndent()
+    }
+
+    fun buildMainClaimMailScript(): String {
+        return """
+(async function () {
+  var slot = Number(localStorage.getItem('jxidle_slot') || 0) || 0;
+  async function apiJson(url, opts) {
+    var res = await fetch(url, Object.assign({ credentials: 'same-origin', cache: 'no-store' }, opts || {}));
+    var data = null;
+    try { data = await res.json(); } catch (_) {}
+    if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+    return data || {};
+  }
+  try {
+    var box = await apiJson('/api/mail?slot=' + encodeURIComponent(slot));
+    var inbox = box.inbox || box;
+    var msgs = Array.isArray(inbox.messages) ? inbox.messages : (Array.isArray(box.messages) ? box.messages : []);
+    var claimed = 0;
+    for (var i = 0; i < msgs.length; i++) {
+      var m = msgs[i];
+      if (!m || m.claimed || m.claimedAt || m.status === 'claimed') continue;
+      try {
+        await apiJson('/api/mail/' + encodeURIComponent(m.id) + '/claim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slot: slot })
+        });
+        claimed++;
+      } catch (_) {}
+    }
+    return { ok: true, claimed: claimed };
+  } catch (err) {
+    return { ok: false, claimed: 0, error: String((err && err.message) || err) };
+  }
+})();
+        """.trimIndent()
+    }
+}
