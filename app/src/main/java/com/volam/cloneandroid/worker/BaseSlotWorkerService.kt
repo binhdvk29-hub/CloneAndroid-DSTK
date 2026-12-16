@@ -325,13 +325,9 @@ open class BaseSlotWorkerService : Service() {
         ws.useWideViewPort = true
         ws.loadWithOverviewMode = true
         ws.cacheMode = WebSettings.LOAD_DEFAULT
-        if (sess.blockAssets) {
-            ws.loadsImagesAutomatically = false
-            ws.blockNetworkImage = true
-        } else {
-            ws.loadsImagesAutomatically = true
-            ws.blockNetworkImage = false
-        }
+        // Keep image loading enabled so volamidle.vn loading.js can decode 1x1 TRANSPARENT_PNG from shouldInterceptRequest
+        ws.loadsImagesAutomatically = true
+        ws.blockNetworkImage = false
 
         val cm = sess.cookieManager()
         cm.setAcceptCookie(true)
