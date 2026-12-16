@@ -40,9 +40,9 @@ import org.json.JSONObject
 class InspectActivity : Activity() {
 
     companion object {
-        const val ACTION_INSPECT_CLOSED = "com.volam.cloneandroid.ACTION_INSPECT_CLOSED"
-        const val ACTION_INSPECT_BRIDGE = "com.volam.cloneandroid.ACTION_INSPECT_BRIDGE"
-        const val ACTION_INSPECT_PUSH_CFG = "com.volam.cloneandroid.ACTION_INSPECT_PUSH_CFG"
+        const val ACTION_INSPECT_CLOSED = "com.volam.cloneandroid.dstk.ACTION_INSPECT_CLOSED"
+        const val ACTION_INSPECT_BRIDGE = "com.volam.cloneandroid.dstk.ACTION_INSPECT_BRIDGE"
+        const val ACTION_INSPECT_PUSH_CFG = "com.volam.cloneandroid.dstk.ACTION_INSPECT_PUSH_CFG"
         const val EXTRA_ACCOUNT_ID = "accountId"
         const val EXTRA_USERNAME = "username"
         const val EXTRA_PASSWORD = "password"

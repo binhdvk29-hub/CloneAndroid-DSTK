@@ -729,7 +729,7 @@ data class ProxyGroup(
 }
 
 data class AppSettings(
-    val port: Int = 8787,
+    val port: Int = 8798,
     val gameUrl: String = DEFAULT_GAME_URL,
     val headless: Boolean = true,
     val blockHeavyAssets: Boolean = true,

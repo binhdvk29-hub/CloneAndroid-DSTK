@@ -67,9 +67,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 class CoordinatorService : Service() {
 
     companion object {
-        const val CHANNEL_ID = "clone_android_bg"
-        const val NOTIF_ID = 1001
-        const val ACTION_EXIT_UI = "com.volam.cloneandroid.ACTION_EXIT_UI"
+        const val CHANNEL_ID = "dstk_clone_bg"
+        const val NOTIF_ID = 2001
+        const val ACTION_EXIT_UI = "com.volam.cloneandroid.dstk.ACTION_EXIT_UI"
 
         @Volatile
         var instance: CoordinatorService? = null

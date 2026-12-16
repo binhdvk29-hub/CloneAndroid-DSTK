@@ -903,8 +903,8 @@ class ShiftSchedulerAndStoreTest {
 
     @Test
     fun inspectActivityBridgeConstantsAndLienDauKnbkPriorityExist() {
-        assertEquals("com.volam.cloneandroid.ACTION_INSPECT_BRIDGE", InspectActivity.ACTION_INSPECT_BRIDGE)
-        assertEquals("com.volam.cloneandroid.ACTION_INSPECT_PUSH_CFG", InspectActivity.ACTION_INSPECT_PUSH_CFG)
+        assertEquals("com.volam.cloneandroid.dstk.ACTION_INSPECT_BRIDGE", InspectActivity.ACTION_INSPECT_BRIDGE)
+        assertEquals("com.volam.cloneandroid.dstk.ACTION_INSPECT_PUSH_CFG", InspectActivity.ACTION_INSPECT_PUSH_CFG)
         assertEquals("autoConfigJson", InspectActivity.EXTRA_AUTO_CONFIG_JSON)
         assertEquals("tabIndex", InspectActivity.EXTRA_TAB_INDEX)
 

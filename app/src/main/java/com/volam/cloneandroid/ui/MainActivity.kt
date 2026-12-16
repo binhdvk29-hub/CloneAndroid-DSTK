@@ -217,7 +217,7 @@ class MainActivity : Activity() {
         setContentView(wv)
         webView = wv
 
-        val port = CoordinatorService.instance?.store?.getSettings()?.port ?: 8787
+        val port = CoordinatorService.instance?.store?.getSettings()?.port ?: 8798
         wv.postDelayed({ wv.loadUrl("http://127.0.0.1:$port") }, 300L)
     }
 

@@ -84,8 +84,8 @@ class GitHubUpdater(
             if (apkUrl.isEmpty() && jsUrl.isEmpty() && tag.isNotBlank()) {
                 val encTag = try { java.net.URLEncoder.encode(tag, "UTF-8").replace("+", "%20") } catch (_: Exception) { tag }
                 val cleanVer = tag.removePrefix("v").removePrefix("V")
-                apkUrl = "https://github.com/$repo/releases/download/$encTag/CloneAndroid-v$cleanVer.apk"
-                apkName = "CloneAndroid-v$cleanVer.apk"
+                apkUrl = "https://github.com/$repo/releases/download/$encTag/DSTKClone-v$cleanVer.apk"
+                apkName = "DSTKClone-v$cleanVer.apk"
             }
             return mapOf("apkUrl" to apkUrl, "apkName" to apkName, "jsUrl" to jsUrl, "jsName" to jsName)
         }
@@ -125,7 +125,7 @@ class GitHubUpdater(
             readTimeout = timeoutMs
             instanceFollowRedirects = followRedirects
             setRequestProperty("Accept", accept)
-            setRequestProperty("User-Agent", "CloneAndroid-Updater/${BuildConfig.VERSION_NAME}")
+            setRequestProperty("User-Agent", "DSTKClone-Updater/${BuildConfig.VERSION_NAME}")
         }
         return try {
             val code = conn.responseCode
@@ -146,7 +146,7 @@ class GitHubUpdater(
             readTimeout = timeoutMs
             instanceFollowRedirects = true
             setRequestProperty("Accept", "application/octet-stream")
-            setRequestProperty("User-Agent", "CloneAndroid-Updater/${BuildConfig.VERSION_NAME}")
+            setRequestProperty("User-Agent", "DSTKClone-Updater/${BuildConfig.VERSION_NAME}")
         }
         return try {
             val code = conn.responseCode
@@ -346,7 +346,7 @@ class GitHubUpdater(
 
         if (source == "apk") {
             val bytes = httpGetBytes(dlUrl, 120_000)
-            val apkFile = File(context.cacheDir, "CloneAndroid-update.apk")
+            val apkFile = File(context.cacheDir, "DSTKClone-update.apk")
             FileOutputStream(apkFile).use { it.write(bytes) }
             val uri: Uri = FileProvider.getUriForFile(
                 context,

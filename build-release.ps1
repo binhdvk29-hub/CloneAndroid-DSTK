@@ -55,7 +55,7 @@ New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 $SrcApk = Join-Path $Root "app\build\outputs\apk\debug\app-debug.apk"
 if (-not (Test-Path $SrcApk)) { throw "APK not found at $SrcApk" }
 
-$OutApk = Join-Path $DistDir "CloneAndroid-v$Version.apk"
+$OutApk = Join-Path $DistDir "DSTKClone-v$Version.apk"
 Copy-Item -Path $SrcApk -Destination $OutApk -Force
 
 Write-Host "[3/4] Packaging js-bundle.zip (hot JS update)..." -ForegroundColor Yellow
