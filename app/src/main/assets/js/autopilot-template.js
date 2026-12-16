@@ -2549,15 +2549,51 @@
       var now = Date.now();
       if (now - lastTelemetryAt < 2500) return;
       lastTelemetryAt = now;
-      var st = window.__VLM_PC_BRIDGE__ ? window.__VLM_PC_BRIDGE__.getStatus() : null;
-      if (st) {
+      var st = window.__VLM_PC_BRIDGE__ && typeof window.__VLM_PC_BRIDGE__.getStatus === 'function'
+        ? window.__VLM_PC_BRIDGE__.getStatus()
+        : null;
+      var live = window.__VLM_GAME_STATE__ && typeof window.__VLM_GAME_STATE__.getLive === 'function'
+        ? window.__VLM_GAME_STATE__.getLive()
+        : null;
+      if (st || live) {
+        var charName = String((st && st.heroName) || (live && live.name) || window.__pcCharName || '').trim();
+        var rawGold = live && typeof live.gold === 'number' ? live.gold : null;
+        var goldVan = rawGold !== null ? Math.floor(rawGold / 10000) : null;
+        var knbNum = live && typeof live.knb === 'number'
+          ? live.knb
+          : (st && typeof st.knb === 'number' ? st.knb : (st && st.knb != null && !isNaN(Number(String(st.knb).replace(/[^0-9.-]/g, ''))) ? Number(String(st.knb).replace(/[^0-9.-]/g, '')) : null));
+        var lvlNum = st && typeof st.level === 'number' ? st.level : (live && typeof live.lvl === 'number' ? live.lvl : null);
+        var dtQuest = (st && typeof st.dtToday === 'number' && typeof st.dtLimit === 'number')
+          ? (st.dtToday + '/' + st.dtLimit)
+          : '';
+        var knbSum = (live && typeof live.knbBoughtToday === 'number' && typeof live.knbDailyLimit === 'number')
+          ? (live.knbBoughtToday + '/' + live.knbDailyLimit)
+          : '';
+        var pbSum = live && typeof live.dgRunsLeft === 'number'
+          ? (live.dgRunsLeft <= 0 ? 'Xong' : ('Còn ' + live.dgRunsLeft))
+          : (st && typeof st.pbDone === 'boolean' ? (st.pbDone ? 'Xong' : 'Chưa') : '');
+        var stSum = live && typeof live.lb === 'number' ? ('LB:' + live.lb) : '';
+        var tFloor = (live && typeof live.towerFloor === 'number') ? live.towerFloor : (st && typeof st.towerFloor === 'number' ? st.towerFloor : 0);
+        var tMax = (live && typeof live.towerMax === 'number') ? live.towerMax : 0;
+
         window.__pcEmitHost('telemetry', {
-          actionStatus: st.action || state.lastActionText || '',
-          goldNow: typeof st.gold === 'number' ? st.gold : null,
-          knb: typeof st.knb === 'number' ? st.knb : null,
-          charName: st.name || '',
-          towerFloor: typeof st.towerFloor === 'number' ? st.towerFloor : 0,
-          towerMax: typeof st.towerMax === 'number' ? st.towerMax : 0
+          actionStatus: String((st && (st.lastActionText || st.action)) || ''),
+          goldNow: rawGold,
+          knb: knbNum,
+          charName: charName,
+          level: lvlNum,
+          daTauQuest: dtQuest,
+          knbSummary: knbSum,
+          pbSummary: pbSum,
+          stSummary: stSum,
+          towerFloor: tFloor,
+          towerMax: tMax
+        });
+        window.__pcEmitHost('gameState', {
+          ten: charName,
+          knb: knbNum,
+          luong: goldVan,
+          cap: lvlNum
         });
       }
     } catch (_) {}
@@ -2580,11 +2616,11 @@
     tick: function () {},
     orbitTick: function () {},
     resetDay: function () {
-      state.christmasNextCheckAt = 0;
-      state.rewardsNextAt = 0;
-      state.lastDailyGiftAt = 0;
-      state.lastDungeonCheckAt = 0;
-      state.lastWeeklyBossCheckAt = 0;
+      try {
+        if (window.__VLM_PC_BRIDGE__ && typeof window.__VLM_PC_BRIDGE__.updateConfig === 'function') {
+          window.__VLM_PC_BRIDGE__.updateConfig({ tabIndex: __TAB__ });
+        }
+      } catch (_) {}
     },
     getState: function () {
       return window.__VLM_PC_BRIDGE__ ? window.__VLM_PC_BRIDGE__.getStatus() : null;

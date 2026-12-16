@@ -478,8 +478,8 @@ open class BaseSlotWorkerService : Service() {
                 val loginErr = probe.optString("loginError", "")
                 val detChar = probe.optString("charName", "")
                 if (detChar.isNotEmpty()) sess.charName = detChar
-                val gold = probe.optLong("gold", 0L)
-                val knb = probe.optLong("knb", 0L)
+                val gold = if (!probe.isNull("gold")) probe.optLong("gold", -1L) else -1L
+                val knb = if (!probe.isNull("knb")) probe.optLong("knb", -1L) else -1L
                 val mapName = probe.optString("mapName", "")
                 val autoState = probe.opt("autoState")
 
@@ -963,6 +963,8 @@ open class BaseSlotWorkerService : Service() {
     }
 
     private fun clearBrowserDataSync(sess: AccountSession) {
+        // Avoid wiping shared default CookieManager/WebStorage if multi-profile failed and another session shares this process
+        if (sess.profile == null && sessions.size > 1) return
         try {
             val cm = sess.cookieManager()
             cm.removeAllCookies(null)

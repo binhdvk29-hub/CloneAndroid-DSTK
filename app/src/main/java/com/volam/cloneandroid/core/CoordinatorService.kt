@@ -88,6 +88,7 @@ class CoordinatorService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val slotLock = Any()
 
     lateinit var store: ConfigStore
         private set
@@ -493,25 +494,17 @@ class CoordinatorService : Service() {
             ?: throw IllegalStateException("Không phản hồi từ tiến trình :slot$slotIndex")
     }
 
-    private fun allocateSlotForAccount(proxyGroupId: String, useMultiProfile: Boolean): Int {
+    private fun allocateSlotForAccount(accountId: String, proxyGroupId: String, useMultiProfile: Boolean): Int = synchronized(slotLock) {
         val pid = proxyGroupId.ifBlank { "direct" }
-        if (useMultiProfile) {
-            // Reuse existing worker process matching the exact proxyGroupId (<= MAX_ACCOUNTS_PER_IP per group)
-            val existing = slotConns.values.firstOrNull { sc ->
-                sc.proxyGroupId == pid && sc.boundAccountIds.isNotEmpty() && sc.boundAccountIds.size < MAX_ACCOUNTS_PER_IP
-            }
-            if (existing != null) {
-                cancelIdleKill(existing)
-                return existing.slotIndex
-            }
-            // Prefer already-alive empty slot before spawning a new process
-            val warmEmpty = slotConns.values.firstOrNull { it.boundAccountIds.isEmpty() }
-            if (warmEmpty != null) {
-                cancelIdleKill(warmEmpty)
-                warmEmpty.proxyGroupId = pid
-                return warmEmpty.slotIndex
-            }
+        // 1. Prefer an already-alive empty process first
+        val warmEmpty = slotConns.values.firstOrNull { it.boundAccountIds.isEmpty() }
+        if (warmEmpty != null) {
+            cancelIdleKill(warmEmpty)
+            warmEmpty.proxyGroupId = pid
+            warmEmpty.boundAccountIds.add(accountId)
+            return@synchronized warmEmpty.slotIndex
         }
+        // 2. Otherwise allocate a fresh dedicated OS process (:slot1..:slot8) so accounts never collide
         val used = slotConns.values.mapNotNull { sc ->
             if (sc.boundAccountIds.isNotEmpty()) sc.slotIndex else null
         }.toSet()
@@ -520,7 +513,19 @@ class CoordinatorService : Service() {
                 val sc = slotConns.computeIfAbsent(i) { SlotConn(it) }
                 cancelIdleKill(sc)
                 sc.proxyGroupId = pid
-                return i
+                sc.boundAccountIds.add(accountId)
+                return@synchronized i
+            }
+        }
+        // 3. Only share a process via Multi-Profile if all 8 OS processes are already occupied
+        if (useMultiProfile) {
+            val existing = slotConns.values.firstOrNull { sc ->
+                sc.proxyGroupId == pid && sc.boundAccountIds.isNotEmpty() && sc.boundAccountIds.size < MAX_ACCOUNTS_PER_IP
+            }
+            if (existing != null) {
+                cancelIdleKill(existing)
+                existing.boundAccountIds.add(accountId)
+                return@synchronized existing.slotIndex
             }
         }
         throw IllegalStateException("Tất cả $MAX_WORKER_SLOTS slot WebView đều đang bận.")
@@ -570,9 +575,9 @@ class CoordinatorService : Service() {
                 }
                 val ch = b.getString(SlotProtocol.KEY_CHAR_NAME, "")
                 if (ch.isNotEmpty()) onCharNameDetected(accId, ch)
-                val gold = b.getLong(SlotProtocol.KEY_GOLD, 0L)
-                if (gold > 0L) rt.gold = gold
-                val knb = b.getLong(SlotProtocol.KEY_KNB, 0L)
+                val gold = b.getLong(SlotProtocol.KEY_GOLD, -1L)
+                if (gold >= 0L) rt.gold = kotlin.math.floor(gold / 10000.0).toLong()
+                val knb = b.getLong(SlotProtocol.KEY_KNB, -1L)
                 if (knb >= 0L) rt.knb = knb
                 val map = b.getString(SlotProtocol.KEY_MAP_NAME, "")
                 if (map.isNotEmpty()) rt.mapName = map
@@ -719,9 +724,15 @@ class CoordinatorService : Service() {
                 rt.telemetry = d
                 val act = d.optString("actionStatus", "")
                 if (act.isNotEmpty()) rt.actionStatus = act
+                val telChar = d.optString("charName", "").trim()
+                if (telChar.isNotEmpty()) onCharNameDetected(accountId, telChar)
                 if (d.has("goldNow") && !d.isNull("goldNow")) {
                     val gNow = d.optLong("goldNow", -1L)
                     if (gNow >= 0L) rt.gold = kotlin.math.round(gNow / 10000.0).toLong()
+                }
+                if (d.has("knb") && !d.isNull("knb")) {
+                    val kNow = d.optLong("knb", -1L)
+                    if (kNow >= 0L) rt.knb = kNow
                 }
                 if (d.optInt("dhbDone", 0) >= 1 && rt.dhbDoneSeenAt == 0L) {
                     rt.dhbDoneSeenAt = System.currentTimeMillis()
@@ -1186,10 +1197,10 @@ class CoordinatorService : Service() {
                         cancelIdleKill(existingConn)
                         rt.slotIndex
                     } else {
-                        allocateSlotForAccount(proxyGrpId, useMultiProfile)
+                        allocateSlotForAccount(accountId, proxyGrpId, useMultiProfile)
                     }
                 } else {
-                    allocateSlotForAccount(proxyGrpId, useMultiProfile)
+                    allocateSlotForAccount(accountId, proxyGrpId, useMultiProfile)
                 }
             } catch (err: Exception) {
                 rt.status = "ERROR"
