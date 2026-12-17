@@ -7,6 +7,7 @@ import com.volam.cloneandroid.data.TransferConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 
 object JsScripts {
     const val SCRIPT_VER = "vlmauto-dstk-100"
@@ -95,6 +96,16 @@ object JsScripts {
         return "(function(){try{var a=window.__vlmAuto;if(a&&a.ver==='$SCRIPT_VER'){a.setCfg($cfgJson,${touchMs.coerceAtLeast(0L)},$immediate);${imm}if(a.tick)a.tick();return 'pushed';}return 'missing';}catch(e){return 'error:'+e.message;}})();"
     }
 
+    private fun derivePerAccountDeviceId(seed: String, accountId: String): String {
+        val cleanSeed = if (Regex("^[a-zA-Z0-9-]{8,64}$").matches(seed)) seed else ""
+        val cleanAcc = accountId.trim()
+        if (cleanAcc.isEmpty()) return cleanSeed
+        val input = "${cleanSeed.ifEmpty { "dstk" }}:$cleanAcc"
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        val h = digest.joinToString("") { "%02x".format(it) }
+        return "${h.substring(0, 8)}-${h.substring(8, 12)}-4${h.substring(13, 16)}-a${h.substring(17, 20)}-${h.substring(20, 32)}"
+    }
+
     fun buildPreloadScript(
         tabIndex: Int = 0,
         accountId: String = "",
@@ -106,7 +117,9 @@ object JsScripts {
         val snapJson = sessionSnapshot?.toString() ?: "null"
         val clampedMs = fpsHeadlessMs.coerceIn(50, 500)
         val accJson = JSONObject.quote(accountId)
-        val seedJson = JSONObject.quote(deviceIdSeed)
+        val sharedSeed = if (Regex("^[a-zA-Z0-9-]{8,64}$").matches(deviceIdSeed)) deviceIdSeed else ""
+        val sharedSeedJson = JSONObject.quote(sharedSeed)
+        val seedJson = JSONObject.quote(derivePerAccountDeviceId(sharedSeed, accountId))
 
         return """
 (function () {
@@ -117,13 +130,17 @@ object JsScripts {
   window.__pcAccountId = $accJson;
   window.__deviceOptProfile = 'mobile_tablet';
 
+  function isStaleSaveKey(k) {
+    return /^jxidle(?:${'$'}|_[23](?:_bak)?${'$'}|_bak${'$'}|_slot${'$'}|_stash)/.test(String(k || ''));
+  }
+
   try {
     var initSnap = $snapJson;
     if (initSnap && typeof initSnap === 'object') {
       var keys = Object.keys(initSnap);
       for (var i = 0; i < keys.length; i++) {
         var k = keys[i];
-        if (typeof initSnap[k] === 'string') {
+        if (!isStaleSaveKey(k) && typeof initSnap[k] === 'string') {
           localStorage.setItem(k, initSnap[k]);
         }
       }
@@ -136,13 +153,16 @@ object JsScripts {
           }
         }
       }
-      if (typeof initSnap.jxidle_slot === 'string' && /^[0-9]$/.test(initSnap.jxidle_slot) && !sessionStorage.getItem('jxidle_in')) {
-        sessionStorage.setItem('jxidle_in', initSnap.jxidle_slot);
-      }
     }
+    var sharedSeed = $sharedSeedJson;
     var seed = $seedJson;
-    if (seed && !localStorage.getItem('jxDev')) {
-      localStorage.setItem('jxDev', seed);
+    if (seed && typeof location !== 'undefined' && /^https?:/i.test(location.protocol)) {
+      var curDev = localStorage.getItem('jxDev');
+      if (!curDev || (sharedSeed && curDev === sharedSeed && seed !== sharedSeed)) {
+        localStorage.setItem('jxDev', seed);
+        curDev = seed;
+      }
+      document.cookie = 'jxdev=' + curDev + '; path=/; max-age=31536000; SameSite=Lax; Secure';
     }
   } catch (eSnap) {}
 
@@ -151,7 +171,7 @@ object JsScripts {
     try {
       for (var i = 0; i < localStorage.length; i++) {
         var k = localStorage.key(i);
-        if (k) out[k] = localStorage.getItem(k);
+        if (k && !isStaleSaveKey(k)) out[k] = localStorage.getItem(k);
       }
     } catch (eOut) {}
     try {
@@ -333,6 +353,17 @@ object JsScripts {
       setTimeout(flushRaf, effectiveInterval);
     }
 
+    var nativeToStringMap = new WeakMap();
+    var origFnToString = Function.prototype.toString;
+    var maskedFnToString = function () {
+      if (nativeToStringMap.has(this)) return nativeToStringMap.get(this);
+      return origFnToString.apply(this, arguments);
+    };
+    try {
+      nativeToStringMap.set(maskedFnToString, 'function toString() { [native code] }');
+      Function.prototype.toString = maskedFnToString;
+    } catch (eFts) {}
+
     var stealthRaf = function (cb) {
       if (typeof cb !== 'function') return 0;
       var id = rafId++;
@@ -340,7 +371,10 @@ object JsScripts {
       scheduleTick();
       return id;
     };
-    try { stealthRaf.toString = function () { return 'function requestAnimationFrame() { [native code] }'; }; } catch (eTs1) {}
+    try {
+      nativeToStringMap.set(stealthRaf, 'function requestAnimationFrame() { [native code] }');
+      stealthRaf.toString = function () { return 'function requestAnimationFrame() { [native code] }'; };
+    } catch (eTs1) {}
     window.requestAnimationFrame = stealthRaf;
 
     var stealthCancelRaf = function (id) {
@@ -349,7 +383,27 @@ object JsScripts {
         try { origCancelRaf(id); } catch (eC) {}
       }
     };
-    try { stealthCancelRaf.toString = function () { return 'function cancelAnimationFrame() { [native code] }'; }; } catch (eTs2) {}
+    try {
+      nativeToStringMap.set(stealthCancelRaf, 'function cancelAnimationFrame() { [native code] }');
+      stealthCancelRaf.toString = function () { return 'function cancelAnimationFrame() { [native code] }'; };
+    } catch (eTs2) {}
+
+    try {
+      ['RTCPeerConnection', 'webkitRTCPeerConnection'].forEach(function (rtcName) {
+        var OrigRtc = window[rtcName];
+        if (typeof OrigRtc !== 'function') return;
+        var WrappedRtc = function (cfg, mediaConstraints) {
+          var safeCfg = (cfg && typeof cfg === 'object') ? Object.assign({}, cfg) : {};
+          safeCfg.iceServers = [];
+          safeCfg.iceTransportPolicy = 'relay';
+          return new OrigRtc(safeCfg, mediaConstraints);
+        };
+        WrappedRtc.prototype = OrigRtc.prototype;
+        try { Object.setPrototypeOf(WrappedRtc, OrigRtc); } catch (eProto) {}
+        nativeToStringMap.set(WrappedRtc, 'function ' + rtcName + '() { [native code] }');
+        window[rtcName] = WrappedRtc;
+      });
+    } catch (eRtc) {}
     window.cancelAnimationFrame = stealthCancelRaf;
     window.__pcOrigRaf = origRaf;
   } catch (eRaf) {}

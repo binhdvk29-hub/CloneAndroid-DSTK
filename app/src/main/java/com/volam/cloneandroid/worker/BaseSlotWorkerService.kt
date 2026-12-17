@@ -947,6 +947,7 @@ open class BaseSlotWorkerService : Service() {
     private fun destroyWebView(sess: AccountSession) {
         sess.webView?.let { wv ->
             try {
+                wv.evaluateJavascript("try{window.localGameStorage&&window.localGameStorage.flush&&window.localGameStorage.flush();}catch(e){}", null)
                 wv.stopLoading()
                 wv.loadUrl("about:blank")
                 wv.clearHistory()
