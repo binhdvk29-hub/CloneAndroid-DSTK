@@ -438,6 +438,10 @@ function renderTableAndSummary() {
         rt.status === 'ERROR' || rt.error ? 'err' : ''
       ].filter(Boolean).join(' ');
       const displayName = acc.charName || acc.username;
+      const lvNum = Number(rt.telemetry?.level || rt.level || rt.cap || 0);
+      const lvBadge = lvNum > 0
+        ? ` <span class="tag-lv" style="background:#eef4ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:3px;padding:0 4px;font-size:10px;font-weight:600;margin-left:2px;">Lv.${lvNum}</span>`
+        : '';
       const subUser = acc.charName ? ` <span style="color:#666">(${esc(acc.username)})</span>` : '';
       const sectMetaVn = formatVnSectBadge(acc, rt);
       const sectShort = sectMetaVn.badge;
@@ -453,7 +457,7 @@ function renderTableAndSummary() {
       return `<tr class="${rowCls}" data-acc-id="${esc(acc.id)}">
         <td class="c"><input type="checkbox" data-act="toggle-enabled" data-id="${esc(acc.id)}" ${acc.enabled ? 'checked' : ''} title="Bật/tắt chạy tự động" /></td>
         <td><span class="drag-grip" title="Kéo thả để sắp xếp thứ tự">⋮⋮</span>${savedIdx + 1}</td>
-        <td class="col-name" title="${esc(acc.username)}${sectFullTitle ? ` · ${esc(sectFullTitle)}` : ''}${transferTarget}">${acc.role === 'MAIN' ? '<span class="tag-main">MAIN</span>' : ''}<span class="dot ${st.dot}"></span><span class="acc-char-link" title="Chạm đúp vào tên nhân vật để mở xem game thực tế">${esc(displayName)}</span>${sectBadge}${subUser}</td>
+        <td class="col-name" title="${esc(acc.username)}${sectFullTitle ? ` · ${esc(sectFullTitle)}` : ''}${transferTarget}">${acc.role === 'MAIN' ? '<span class="tag-main">MAIN</span>' : ''}<span class="dot ${st.dot}"></span><span class="acc-char-link" title="Chạm đúp vào tên nhân vật để mở xem game thực tế">${esc(displayName)}</span>${lvBadge}${sectBadge}${subUser}</td>
         <td title="${esc(ipName)}">${esc(ipName)}${slotTag}${keepPin}</td>
         <td class="${rt.error ? 'st-r' : st.cls}" title="${esc(rt.error || st.label)}">${rt.error ? `lỗi: ${esc(rt.error)}` : esc(st.label)}</td>
         <td class="n">${fmtNum(rt.knb)}</td>
@@ -544,7 +548,6 @@ function captureActiveTabIntoDraft() {
       ck('aSellJunk', 'autoSellTown'); ac.autoSellJunk = ac.autoSellTown;
       ck('aEnsureCombat', 'ensureAutoCombat');
       ck('aAntiLag', 'antiLagCorner');
-      ck('aFarmAutoLv', 'farmAutoByLevel');
       ck('aEvXmasCheckin', 'evChristmasCheckIn');
       ck('aEvXmasEscort', 'evChristmasEscort');
       ck('aEvXmasBoss', 'evChristmasBoss');
@@ -570,12 +573,18 @@ function captureActiveTabIntoDraft() {
         ac.thap = ac.afterDailyMode === 'tower';
       }
       const fmEl = document.getElementById('aFarmMap');
-      if (fmEl && fmEl.value.includes(':')) {
-        const [z, a] = fmEl.value.split(':').map((n) => Math.max(0, Number(n) || 0));
-        ac.farmZone = z;
-        ac.farmAlt = a;
-        const foundMap = DSTK_FARM_MAPS.find((m) => m.zone === z && m.alt === a);
-        if (foundMap) ac.farmMap = foundMap.name;
+      if (fmEl) {
+        if (fmEl.value === '__AUTO__') {
+          ac.farmAutoByLevel = true;
+          ac.farmMap = '__AUTO__';
+        } else if (fmEl.value.includes(':')) {
+          ac.farmAutoByLevel = false;
+          const [z, a] = fmEl.value.split(':').map((n) => Math.max(0, Number(n) || 0));
+          ac.farmZone = z;
+          ac.farmAlt = a;
+          const foundMap = DSTK_FARM_MAPS.find((m) => m.zone === z && m.alt === a);
+          if (foundMap) ac.farmMap = foundMap.name;
+        }
       }
     } else if (activeTab === 'mail') {
       const el = (id) => document.getElementById(id);
@@ -724,11 +733,15 @@ function renderAutoTab(body, acc) {
   const afterMode = ac.afterDailyMode === 'tower' || ac.thap ? 'TOWER' : 'FARM';
   const curZone = Number(ac.farmZone ?? 0) || 0;
   const curAlt = Number(ac.farmAlt ?? 0) || 0;
-  const mapOptsHtml = DSTK_FARM_MAPS.map((m) => {
-    const val = `${m.zone}:${m.alt}`;
-    const sel = (m.zone === curZone && m.alt === curAlt) ? 'selected' : '';
-    return `<option value="${val}" ${sel}>${esc(m.name)}</option>`;
-  }).join('');
+  const isAutoLv = ac.farmAutoByLevel !== false || ac.farmMap === '__AUTO__';
+  const mapOptsHtml = [
+    `<option value="__AUTO__" ${isAutoLv ? 'selected' : ''}>⚡ Tự đổi theo cấp (trong game)</option>`,
+    ...DSTK_FARM_MAPS.map((m) => {
+      const val = `${m.zone}:${m.alt}`;
+      const sel = (!isAutoLv && m.zone === curZone && m.alt === curAlt) ? 'selected' : '';
+      return `<option value="${val}" ${sel}>${esc(m.name)}</option>`;
+    })
+  ].join('');
 
   body.innerHTML = `
     <div class="grid-2">
@@ -789,7 +802,6 @@ function renderAutoTab(body, acc) {
               <option value="TOWER" ${afterMode === 'TOWER' ? 'selected' : ''}>🗼 Leo Tháp</option>
             </select>
           </div>
-          <label class="ck"><input type="checkbox" id="aFarmAutoLv" ${ac.farmAutoByLevel !== false ? 'checked' : ''} /> Tự chọn Map luyện công theo cấp</label>
           <div class="form-row"><span class="lbl">Map Luyện công (39):</span>
             <select id="aFarmMap" style="flex:1">${mapOptsHtml}</select>
           </div>

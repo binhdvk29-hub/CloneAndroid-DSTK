@@ -712,6 +712,7 @@ window.__VLM_GAME_STATE__ = {
     const tpCdNow = (typeof l !== "undefined" && l && typeof l.tpCd === "number") ? l.tpCd : 0;
     return {
       mode: o.mode || "farm",
+      autoMap: o.autoMap !== false,
       zone: curZone,
       alt: curAlt,
       town: Boolean(typeof l !== "undefined" && l && l.town),
@@ -844,6 +845,23 @@ window.__VLM_GAME_ACTIONS__ = {
         return { ok: true, zone: zStart, alt: aWant };
       }
       return { ok: false, reason: "zone_locked_or_unavailable" };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  setAutoMap: function (enabled) {
+    if (typeof o === "undefined" || !o || !o.fac) return { ok: false, reason: "no_char" };
+    try {
+      const want = Boolean(enabled);
+      if (o.autoMap !== want) {
+        o.autoMap = want;
+        if (want && !(typeof localEquipmentSourceActive === "function" && localEquipmentSourceActive()) && typeof Xe === "function") {
+          Xe();
+        }
+        if (typeof ${'$'} === "function" && (!window.localGameStorage || !window.localGameStorage.frozen)) ${'$'}();
+        if (typeof V === "function") V();
+      }
+      return { ok: true, autoMap: o.autoMap !== false };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }

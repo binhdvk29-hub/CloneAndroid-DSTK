@@ -1986,58 +1986,45 @@
           setAction('Đang đánh quanh điểm');
           return;
         }
-        const isAutoLevel = Boolean(ap.farmAutoByLevel);
+        const isAutoLevel = Boolean(ap.farmAutoByLevel) || ap.farmMap === '__AUTO__';
         const curLvl = Math.max(1, Number(live?.lvl) || Number(save?.lvl) || 1);
-        const resolvedMap = isAutoLevel
-          ? (window.VLM_GAME_DATA?.resolveTrainingMapForLevel?.(curLvl) || {
-              zone: Math.min(19, Math.max(0, Math.floor(curLvl / 10))),
-              alt: 0,
-              name: ''
-            })
-          : null;
-        const wantZone = isAutoLevel ? resolvedMap.zone : (Number(ap.farmZone) || 0);
-        const wantAlt = isAutoLevel ? 0 : (Number(ap.farmAlt) || 0);
-        const mapLabel = isAutoLevel
-          ? `Theo cấp Lv.${curLvl}: ${resolvedMap?.name || `Map ${wantZone}:0`}`
-          : `Map ${wantZone}:${wantAlt}`;
-        const matchesAutoFallback = Boolean(
-          isAutoLevel &&
-          state.autoLevelFallback &&
-          state.autoLevelFallback.idealZone === wantZone &&
-          Date.now() - (state.autoLevelFallback.at || 0) < 90000 &&
-          live &&
-          live.zone === state.autoLevelFallback.actualZone &&
-          (Number(live.alt) || 0) === 0
-        );
+        if (isAutoLevel) {
+          const actions = window.__VLM_GAME_ACTIONS__;
+          if (live && live.autoMap === false && now - state.lastMapCheckAt > 6000) {
+            state.lastMapCheckAt = now;
+            if (actions && typeof actions.setAutoMap === 'function') {
+              actions.setAutoMap(true);
+            } else {
+              const autoChk = document.getElementById('u20za') || document.getElementById('tMap') || document.getElementById('cAutoMap');
+              if (autoChk && !autoChk.checked) safeClick(autoChk);
+            }
+          }
+          setAction(`Đang Luyện công (Tự đổi theo cấp · Lv.${curLvl}${live?.mapName ? ': ' + live.mapName : ''})`);
+          return;
+        }
+        const wantZone = Number(ap.farmZone) || 0;
+        const wantAlt = Number(ap.farmAlt) || 0;
+        const mapLabel = `Map ${wantZone}:${wantAlt}`;
         const alreadyOnMap =
           live &&
           live.zone !== null &&
           !live.town &&
           !live.inDg &&
           !live.inTower &&
-          ((live.zone === wantZone && (Number(live.alt) || 0) === wantAlt) || matchesAutoFallback);
-        const checkIntervalMs = isAutoLevel ? 15 * 1000 : 60 * 1000;
+          live.zone === wantZone &&
+          (Number(live.alt) || 0) === wantAlt;
         if (alreadyOnMap) {
           state.lastMapCheckAt = now;
-          if (isAutoLevel && live.zone === wantZone && (Number(live.alt) || 0) === 0) {
-            state.autoLevelFallback = null;
-          }
           setAction(`Đang Luyện công (${mapLabel})`);
-        } else if (now - state.lastMapCheckAt > checkIntervalMs) {
+        } else if (now - state.lastMapCheckAt > 60 * 1000) {
           state.lastMapCheckAt = now;
           const actions = window.__VLM_GAME_ACTIONS__;
           let switched = false;
           if (actions && typeof actions.selectZone === 'function') {
-            const res = actions.selectZone(wantZone, wantAlt, isAutoLevel);
+            const res = actions.selectZone(wantZone, wantAlt, false);
             if (res && res.ok) {
               switched = true;
-              if (isAutoLevel && res.zone !== wantZone) {
-                state.autoLevelFallback = { idealZone: wantZone, actualZone: res.zone, at: now };
-                setAction(`Luyện công (${res.name || `Map ${res.zone}:0`} — thay cho ${resolvedMap?.name || `Map ${wantZone}:0`})`);
-              } else {
-                state.autoLevelFallback = null;
-                setAction(`Đang Luyện công (${mapLabel})`);
-              }
+              setAction(`Đang Luyện công (${mapLabel})`);
             }
           }
           if (!switched && !overlayBusy) {
