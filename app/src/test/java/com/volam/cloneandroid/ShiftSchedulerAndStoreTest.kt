@@ -143,37 +143,27 @@ class ShiftSchedulerAndStoreTest {
 
     @Test
     fun bossHkWindow_coversAllFourVnSlots() {
-        assertEquals(4, BOSS_HK_SLOTS_MIN.size)
+        assertEquals(2, BOSS_HK_SLOTS_MIN.size)
         assertEquals("2026-12-5_720", normalizeSlotId("2026-12-05_720"))
-        assertEquals("2026-1-10_930", normalizeSlotId("2026-01-10_930"))
+        assertEquals("2026-1-10_1200", normalizeSlotId("2026-01-10_1200"))
 
-        val prep = getBossHkWindow(vnTimeMs(11, 58), prepMinutes = 3, durationMinutes = 20)
+        val prep = getBossHkWindow(vnTimeMs(11, 58), prepMinutes = 3, durationMinutes = 30)
         assertTrue(prep.active)
         assertEquals("PREP", prep.phase)
         assertEquals("2026-12-10_720", prep.slotId)
         assertEquals("12:00", prep.label)
 
-        val live1530 = getBossHkWindow(vnTimeMs(15, 55), prepMinutes = 3)
-        assertTrue(live1530.active)
-        assertEquals("FIGHT", live1530.phase)
-        assertEquals("2026-12-10_930", live1530.slotId)
-        assertEquals("15:30", live1530.label)
-        assertEquals(5, live1530.minutesRemaining)
-
-        val live1930 = getBossHkWindow(vnTimeMs(19, 45), prepMinutes = 3)
-        assertTrue(live1930.active)
-        assertEquals("2026-12-10_1170", live1930.slotId)
-        assertEquals("19:30", live1930.label)
-
-        val live2200 = getBossHkWindow(vnTimeMs(22, 29), prepMinutes = 3)
-        assertTrue(live2200.active)
-        assertEquals("2026-12-10_1320", live2200.slotId)
-        assertEquals("22:00", live2200.label)
+        val live2000 = getBossHkWindow(vnTimeMs(20, 25), prepMinutes = 3)
+        assertTrue(live2000.active)
+        assertEquals("FIGHT", live2000.phase)
+        assertEquals("2026-12-10_1200", live2000.slotId)
+        assertEquals("20:00", live2000.label)
+        assertEquals(5, live2000.minutesRemaining)
 
         val idle = getBossHkWindow(vnTimeMs(12, 30), prepMinutes = 3)
         assertFalse(idle.active)
         assertEquals("IDLE", idle.phase)
-        assertEquals("15:30", idle.nextLabel)
+        assertEquals("20:00", idle.nextLabel)
     }
 
     @Test
@@ -760,10 +750,11 @@ class ShiftSchedulerAndStoreTest {
         val evalReady3 = computeTowerSpeedEvaluation(listOf(slow1, mid1, fast1, keepSlow, nearTop), vnDate, after24h)
         assertTrue(evalReady3.evalReady)
         assertEquals("FAST", evalReady3.byAccountId["fast1"]?.tier)
-        assertEquals("MEDIUM", evalReady3.byAccountId["mid1"]?.tier)
+        assertEquals("FAST", evalReady3.byAccountId["mid1"]?.tier)
         assertEquals("MEDIUM", evalReady3.byAccountId["slow1"]?.tier)
         assertEquals("SLOW", evalReady3.byAccountId["nearTop"]?.tier)
-        assertEquals("PINNED", evalReady3.byAccountId["keepSlow"]?.tier)
+        assertEquals("SLOW", evalReady3.byAccountId["keepSlow"]?.tier)
+        assertTrue(evalReady3.byAccountId["keepSlow"]?.label?.startsWith("📌 ") == true)
         val settings3 = store.getSettings().copy(maxAccountsPerIp = 4, maxConcurrentTabs = 3)
         val rts = mapOf(
             "slow1" to WorkerRuntimeState(accountId = "slow1", status = "RUNNING", towerSampleReady = true, towerLiveFpm = 4.0, towerLatestFloor = 250, towerMeasureStartAt = after24h - 240_000L),
@@ -1061,7 +1052,11 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(uiJs.contains("['android', 'Cài đặt Android']"))
         assertTrue(uiJs.contains("id=\"setSmartScale8to16\""))
         assertTrue(uiJs.contains("id=\"aEnsureCombat\""))
-        assertTrue(uiJs.contains("id=\"aSellJunk\""))
+        assertFalse(uiJs.contains("id=\"aSellJunk\""))
+        assertTrue(uiJs.contains("aGoldBellItem"))
+        assertTrue(uiJs.contains("aEvXmasContribute"))
+        assertTrue(uiJs.contains("id=\"setHumanMode\""))
+        assertTrue(uiHtml.contains("id=\"btnClearWebData\""))
         assertTrue(uiJs.contains("id=\"aMainSkill\""))
         assertTrue(uiJs.contains("KNB dồn 1 ngày"))
     }
@@ -1128,8 +1123,9 @@ class ShiftSchedulerAndStoreTest {
         val bossPin = AccountRecord(id = "bp", username = "bp", password = "1", role = "CLONE", keepRunningAfterDaily = true, dailyProgress = DailyProgress(bossAvgSec = 600))
         val bossEval = com.volam.cloneandroid.core.computeBossSpeedEvaluation(listOf(bossSlow, bossFast, bossPin))
         assertEquals("FAST", bossEval.byAccountId["bf"]?.tier)
-        assertEquals("SLOW", bossEval.byAccountId["bs"]?.tier)
-        assertEquals("PINNED", bossEval.byAccountId["bp"]?.tier)
+        assertEquals("MEDIUM", bossEval.byAccountId["bs"]?.tier)
+        assertEquals("SLOW", bossEval.byAccountId["bp"]?.tier)
+        assertTrue(bossEval.byAccountId["bp"]?.label?.startsWith("📌 ") == true)
 
         val groups = listOf(ProxyGroup(id = "direct", name = "IP Gốc"))
         val bossPlan = selectBossHkWavePlan(listOf(bossSlow, bossFast, bossPin), emptyList(), emptySet(), groups, reloaded.getSettings(), com.volam.cloneandroid.core.BossHkWindow(true, "FIGHT", 720, "${vnDate}_720"), vnDate)

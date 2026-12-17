@@ -11,7 +11,7 @@ import org.json.JSONObject
 import java.util.Calendar
 import java.util.TimeZone
 
-val BOSS_HK_SLOTS_MIN = intArrayOf(12 * 60, 15 * 60 + 30, 19 * 60 + 30, 22 * 60)
+val BOSS_HK_SLOTS_MIN = intArrayOf(12 * 60, 20 * 60)
 const val BOSS_HK_DURATION_MIN = 30
 const val TOWER_SAMPLE_MS = 3 * 60_000L
 const val TOWER_EVAL_MIN_AGE_MS = 24 * 60 * 60 * 1000L
@@ -139,7 +139,6 @@ fun computeBossSpeedEvaluation(accounts: List<AccountRecord>): BossSpeedEvaluati
     val enabled = accounts.filter { it.enabled }
     val ranked = mutableListOf<Pair<AccountRecord, Int>>()
     for (acc in enabled) {
-        if (acc.keepRunningAfterDaily) continue
         val avg = acc.dailyProgress.bossAvgSec.coerceAtLeast(0)
         if (avg > 0) ranked.add(acc to avg)
     }
@@ -149,17 +148,6 @@ fun computeBossSpeedEvaluation(accounts: List<AccountRecord>): BossSpeedEvaluati
     val fastCut = if (totalRanked <= 2) 1 else maxOf(1, kotlin.math.round(totalRanked / 3.0).toInt())
     val slowCut = if (totalRanked <= 1) 0 else if (totalRanked == 2) 1 else maxOf(1, kotlin.math.round(totalRanked / 3.0).toInt())
 
-    for (acc in enabled) {
-        if (acc.keepRunningAfterDaily) {
-            byId[acc.id] = BossSpeedEvalEntry(
-                avgSec = acc.dailyProgress.bossAvgSec.coerceAtLeast(0),
-                rank = 0,
-                totalRanked = totalRanked,
-                tier = "PINNED",
-                label = "📌 Ghim (Không phân tốp)"
-            )
-        }
-    }
     for (i in ranked.indices) {
         val (acc, avgSec) = ranked[i]
         val rank = i + 1
@@ -172,12 +160,13 @@ fun computeBossSpeedEvaluation(accounts: List<AccountRecord>): BossSpeedEvaluati
         } else {
             tier = "MEDIUM"; prefix = "⚡ TB"
         }
+        val pinMark = if (acc.keepRunningAfterDaily) "📌 " else ""
         byId[acc.id] = BossSpeedEvalEntry(
             avgSec = avgSec,
             rank = rank,
             totalRanked = totalRanked,
             tier = tier,
-            label = "$prefix #$rank (~${avgSec}s)"
+            label = "$pinMark$prefix #$rank (~${avgSec}s)"
         )
     }
     return BossSpeedEvaluation(evalReady = totalRanked > 0, measuredCount = totalRanked, byAccountId = byId)
@@ -199,7 +188,6 @@ fun computeTowerSpeedEvaluation(
         if (firstAt > 0L && (earliestMeasureAt == 0L || firstAt < earliestMeasureAt)) {
             earliestMeasureAt = firstAt
         }
-        if (acc.keepRunningAfterDaily) continue
         if (fpm > 0.0) {
             ranked.add(acc to fpm)
         }
@@ -211,18 +199,6 @@ fun computeTowerSpeedEvaluation(
     val byId = LinkedHashMap<String, TowerSpeedEvalEntry>()
     val fastCut = if (totalRanked <= 2) 1 else maxOf(1, kotlin.math.round(totalRanked / 3.0).toInt())
     val slowCut = if (totalRanked <= 1) 0 else if (totalRanked == 2) 1 else maxOf(1, kotlin.math.round(totalRanked / 3.0).toInt())
-
-    for (acc in towerAccounts) {
-        if (acc.keepRunningAfterDaily) {
-            byId[acc.id] = TowerSpeedEvalEntry(
-                fpm = acc.dailyProgress.towerSpeedFpm.coerceAtLeast(0.0),
-                rank = 0,
-                totalRanked = totalRanked,
-                tier = "PINNED",
-                label = "📌 Ghim (Không phân tốp)"
-            )
-        }
-    }
 
     for (i in ranked.indices) {
         val (acc, fpm) = ranked[i]
@@ -236,7 +212,8 @@ fun computeTowerSpeedEvaluation(
         } else {
             tier = "MEDIUM"; prefix = "⚡ TB"
         }
-        byId[acc.id] = TowerSpeedEvalEntry(fpm = fpm, rank = rank, totalRanked = totalRanked, tier = tier, label = "$prefix #$rank (${fpm}t/p)")
+        val pinMark = if (acc.keepRunningAfterDaily) "📌 " else ""
+        byId[acc.id] = TowerSpeedEvalEntry(fpm = fpm, rank = rank, totalRanked = totalRanked, tier = tier, label = "$pinMark$prefix #$rank (${fpm}t/p)")
     }
 
     return TowerSpeedEvaluation(

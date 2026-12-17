@@ -710,9 +710,23 @@ window.__VLM_GAME_STATE__ = {
     const inWbNow = Boolean(typeof l !== "undefined" && l && l.dg && l.dg.kind === "wb");
     const inBattleNow = Boolean(typeof l !== "undefined" && l && l.battlefield);
     const tpCdNow = (typeof l !== "undefined" && l && typeof l.tpCd === "number") ? l.tpCd : 0;
+    const tokensCount = safe(function () {
+      const p = typeof Q === "function" ? Q() : null;
+      return Number(p && p.stat && p.stat.tokens) || 0;
+    }, 0);
+    const eventDailyUsed = safe(function () {
+      const p = typeof Q === "function" ? Q() : null;
+      if (typeof localEventDailyItems === "function" && p) return localEventDailyItems(p);
+      const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+      return (p && p.eventDaily && p.eventDaily.day === day && Array.isArray(p.eventDaily.items))
+        ? p.eventDaily.items.slice()
+        : [];
+    }, []);
     return {
       mode: o.mode || "farm",
       autoMap: o.autoMap !== false,
+      tokens: tokensCount,
+      eventDailyUsed: eventDailyUsed,
       zone: curZone,
       alt: curAlt,
       town: Boolean(typeof l !== "undefined" && l && l.town),
@@ -1132,17 +1146,23 @@ window.__VLM_WORLD_BOSS__ = {
       const data = await localTradeApi((native ? "/api/world-boss/native/status?" : "/api/world-boss/status?") +
         new URLSearchParams({ slot: m0, characterId: o.characterId }));
       const boss = data && data.boss;
+      const sched = data && data.schedule;
       const live = Boolean(boss && boss.phase === "active" && data.serverNow < boss.endsAt);
       const inArena = Boolean(
         document.querySelector(".world-boss-native-hud") ||
         (typeof l !== "undefined" && l && l.worldBoss && l.worldBoss.eventId)
       );
+      const refTimes = live ? boss : (sched || boss || {});
       return {
         ok: true,
         enabled: Boolean(data && data.enabled),
         native: native,
         live: live,
+        continuous: Boolean(data && data.continuous),
         phase: boss ? boss.phase : "none",
+        serverNow: Number(data && data.serverNow) || Date.now(),
+        startsAt: Number(refTimes && refTimes.startsAt) || 0,
+        endsAt: Number(refTimes && refTimes.endsAt) || 0,
         participating: Boolean(data && data.me && data.me.participating),
         inArena: inArena
       };
@@ -1258,6 +1278,48 @@ window.__VLM_EXTRAS__ = {
     try {
       const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "achievement" });
       return { ok: Boolean(r && r.ok !== false) };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  }
+};
+
+window.__VLM_REWARDS__ = {
+  exchangeEventToken: async function (index) {
+    try {
+      const idx = Number(index);
+      if (!Number.isInteger(idx) || idx < 0) return { ok: false, reason: "bad_index" };
+      if (typeof localRewardBusy !== "undefined" && localRewardBusy) return { ok: false, reason: "busy" };
+      if (typeof localRewardPending === "function" && localRewardPending()) return { ok: false, reason: "pending" };
+      if (window.localGameStorage && window.localGameStorage.frozen) return { ok: false, reason: "frozen" };
+      if (typeof localRewardAction === "function") {
+        await localRewardAction("/api/reward-wallet/event", { index: idx });
+        return { ok: true };
+      }
+      return { ok: false, reason: "no_fn" };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  contributeChristmasTree: async function (amount, seasonId) {
+    try {
+      const amt = Math.floor(Number(amount) || 0);
+      if (!Number.isSafeInteger(amt) || amt < 1) return { ok: false, reason: "bad_amount" };
+      const ctx = window.__VLM_CHRISTMAS__ && window.__VLM_CHRISTMAS__.getContext ? window.__VLM_CHRISTMAS__.getContext() : null;
+      if (!ctx || !ctx.ok) return { ok: false, reason: "not_ready" };
+      if (ctx.panelOpen || ctx.rewardBusy) return { ok: false, reason: "busy" };
+      if (typeof localRewardAction === "function") {
+        await localRewardAction("/api/events/christmas/action", {
+          action: "contribute",
+          amount: amt,
+          slot: ctx.slot,
+          accountId: ctx.accountId,
+          generation: ctx.generation,
+          seasonId: seasonId || "christmas-2026"
+        });
+        return { ok: true };
+      }
+      return { ok: false, reason: "no_fn" };
     } catch (err) {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }

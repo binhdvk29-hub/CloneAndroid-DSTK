@@ -270,6 +270,11 @@
         evChristmasBoss: false,
         evChristmasTree: false,
         evChristmasTreeHonor: false,
+        evChristmasShopItems: [],
+        evChristmasContribute: false,
+        evChristmasContributeTarget: 0,
+        doiNguyenLieu: [],
+        humanMode: false,
         evSeasonalExchange: false,
         autoRewards: false,
         doAssassinBoat: true,
@@ -293,7 +298,11 @@
     lastLdtAt: 0,
     lastKnbAt: 0,
     worldBossNextAt: 0,
+    worldBossNoticeCheckAt: 0,
+    adHocWorldBoss: null,
     worldBossPrevMode: null,
+    lastRewardRetryClickAt: 0,
+    lastTokenExchangeAt: 0,
     rewardsBusy: false,
     rewardsNextAt: 0,
     questExtraKey: '',
@@ -1725,32 +1734,95 @@
         if (eqVisible || sqlErr || (now - state.storageLockSince) >= 15000) {
           setAction(live.storageFrozen ? 'Chờ mở khóa lưu dữ liệu...' : 'Chờ máy chủ xác nhận giao dịch...');
         }
+        // Tự bấm ngay nút "Xác nhận giao dịch Phần thưởng" / "Thử xác nhận lại" nếu đang hiện
+        if (now - state.lastRewardRetryClickAt >= 4000) {
+          const retryBtn =
+            document.getElementById('christmasRewardRetry') ||
+            document.getElementById('christmasRetry') ||
+            document.getElementById('localRewardRetry') ||
+            Array.from(document.querySelectorAll('.christmas-warning button, #mBody button')).find((b) =>
+              isVisible(b) && !b.disabled && /xác nhận giao dịch phần thưởng|thử xác nhận lại/i.test((b.textContent || '').trim())
+            );
+          if (retryBtn && isVisible(retryBtn) && !retryBtn.disabled) {
+            state.lastRewardRetryClickAt = now;
+            safeClick(retryBtn);
+            setAction('Tự xác nhận giao dịch Phần thưởng');
+          }
+        }
         return;
       }
       state.storageLockSince = 0;
 
-      // 0a. Boss Hoàng Kim Thế Giới (12:00 & 20:00 GMT+7)
+      // 00. Quét nút cảnh báo nền đỏ nhạt "Xác nhận giao dịch Phần thưởng" ngay cả khi không khóa storage
+      if (now - state.lastRewardRetryClickAt >= 4000) {
+        const rewardRetryBtn =
+          document.getElementById('christmasRewardRetry') ||
+          document.getElementById('christmasRetry') ||
+          document.getElementById('localRewardRetry') ||
+          Array.from(document.querySelectorAll('.christmas-warning button, #mBody button')).find((b) =>
+            isVisible(b) && !b.disabled && /xác nhận giao dịch phần thưởng|thử xác nhận lại/i.test((b.textContent || '').trim())
+          );
+        if (rewardRetryBtn && isVisible(rewardRetryBtn) && !rewardRetryBtn.disabled) {
+          state.lastRewardRetryClickAt = now;
+          safeClick(rewardRetryBtn);
+          setAction('Tự xác nhận giao dịch Phần thưởng');
+          return;
+        }
+      }
+
+      // 0a. Boss Hoàng Kim Thế Giới (12:00 & 20:00 GMT+7 + tự bắt ô đếm ngược #worldBossNotice do Admin mở đột xuất)
       const wbBridge = window.__VLM_WORLD_BOSS__;
       const vnNow = new Date(now + 7 * 3600000);
       const vnMins = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
+      const wbNoticeEl = document.getElementById('worldBossNotice');
+      const hasWbNotice = Boolean(wbNoticeEl && isVisible(wbNoticeEl) && String(wbNoticeEl.textContent || '').trim().length > 0);
+      if (state.adHocWorldBoss && state.adHocWorldBoss.endsAt && now > state.adHocWorldBoss.endsAt + 120000) {
+        state.adHocWorldBoss = null;
+        window.__VLM_ADHOC_BOSS__ = null;
+      }
+      const inAdHocWin = Boolean(
+        state.adHocWorldBoss &&
+        state.adHocWorldBoss.startsAt > 0 &&
+        now >= state.adHocWorldBoss.startsAt - 3 * 60000 &&
+        now <= (state.adHocWorldBoss.endsAt || (state.adHocWorldBoss.startsAt + 35 * 60000)) + 2 * 60000
+      );
       const inWbHkWin = (vnMins >= 11 * 60 + 58 && vnMins <= 12 * 60 + 35) ||
-                        (vnMins >= 19 * 60 + 58 && vnMins <= 20 * 60 + 35);
+                        (vnMins >= 19 * 60 + 58 && vnMins <= 20 * 60 + 35) ||
+                        inAdHocWin || hasWbNotice;
       if (ap.doWorldBossHk !== false && wbBridge && typeof wbBridge.getStatus === 'function') {
-        if (inWbHkWin && now >= state.worldBossNextAt) {
-          state.worldBossNextAt = now + 45000;
+        const shouldPollWb = (inWbHkWin && now >= state.worldBossNextAt) ||
+                             (hasWbNotice && now >= state.worldBossNoticeCheckAt);
+        if (shouldPollWb) {
+          const jitter = ap.humanMode ? Math.floor((Math.random() - 0.5) * 12000) : 0;
+          state.worldBossNextAt = now + Math.max(15000, 35000 + jitter);
+          state.worldBossNoticeCheckAt = now + 20000;
           const wbSt = await wbBridge.getStatus().catch(() => null);
-          if (wbSt && wbSt.ok && wbSt.enabled && wbSt.live) {
-            if (!state.worldBossPrevMode && currentMode && currentMode !== 'dg') {
-              state.worldBossPrevMode = currentMode;
+          if (wbSt && wbSt.ok && wbSt.enabled) {
+            if (wbSt.startsAt > 0) {
+              const offset = Date.now() - (wbSt.serverNow || Date.now());
+              const localStartsAt = wbSt.startsAt + offset;
+              const localEndsAt = (wbSt.endsAt || (wbSt.startsAt + 30 * 60000)) + offset;
+              if (hasWbNotice || wbSt.live || (localStartsAt > now && localStartsAt - now <= 20 * 60000)) {
+                state.adHocWorldBoss = { startsAt: localStartsAt, endsAt: localEndsAt, live: Boolean(wbSt.live) };
+                window.__VLM_ADHOC_BOSS__ = state.adHocWorldBoss;
+                if (!wbSt.live && localStartsAt > now) {
+                  state.worldBossNextAt = Math.min(state.worldBossNextAt, Math.max(now + 4000, localStartsAt - 2000));
+                }
+              }
             }
-            if (!wbSt.participating && !wbSt.inArena && !overlayBusy && typeof wbBridge.openAndJoin === 'function') {
-              await withStealth(() => wbBridge.openAndJoin());
+            if (wbSt.live) {
+              if (!state.worldBossPrevMode && currentMode && currentMode !== 'dg') {
+                state.worldBossPrevMode = currentMode;
+              }
+              if (!wbSt.participating && !wbSt.inArena && !overlayBusy && typeof wbBridge.openAndJoin === 'function') {
+                await withStealth(() => wbBridge.openAndJoin());
+              }
+              setAction('Đang săn Boss Hoàng Kim Thế Giới');
+              return;
             }
-            setAction('Đang săn Boss Hoàng Kim Thế Giới');
-            return;
-          }
-          if (wbSt && wbSt.ok && !wbSt.live && wbSt.inArena && typeof wbBridge.closeArenaIfEnded === 'function') {
-            wbBridge.closeArenaIfEnded();
+            if (!wbSt.live && wbSt.inArena && typeof wbBridge.closeArenaIfEnded === 'function') {
+              wbBridge.closeArenaIfEnded();
+            }
           }
         }
         if (!inWbHkWin && state.worldBossPrevMode && !live.dead && !overlayBusy) {
@@ -1759,6 +1831,37 @@
           if (typeof wbBridge.closeArenaIfEnded === 'function') wbBridge.closeArenaIfEnded();
           if (prevM && currentMode !== prevM && ['farm', 'tower'].includes(prevM)) {
             await withStealth(() => switchMode(prevM));
+          }
+        }
+      }
+
+      // 0b. Tự đổi Chuông Vàng (o.stat.tokens) theo các ô đã tích chọn (mỗi món 1 lần/ngày)
+      if (Array.isArray(ap.doiNguyenLieu) && ap.doiNguyenLieu.length > 0 && now - state.lastTokenExchangeAt >= 15000 && !overlayBusy) {
+        const curTokens = Number(live.tokens) || 0;
+        const usedIdx = Array.isArray(live.eventDailyUsed) ? live.eventDailyUsed : [];
+        const GOLD_BELL_MAP = [
+          { idx: 0, cost: 10, keys: ['qht', 'que hoa tuu'] },
+          { idx: 1, cost: 35, keys: ['ldt', 'lenh bai da tau'] },
+          { idx: 2, cost: 50, keys: ['hb', 'hong bao', 'tieu hong bao'] },
+          { idx: 3, cost: 80, keys: ['rngua', 'ruong ngua'] },
+          { idx: 4, cost: 150, keys: ['ttsp', 'tien thao lo dac biet'] },
+          { idx: 5, cost: 300, keys: ['dhb', 'dai hong bao'] },
+          { idx: 6, cost: 400, keys: ['vlmt', 'vo lam mat tich'] },
+          { idx: 7, cost: 400, keys: ['ttk', 'tay tuy kinh'] }
+        ];
+        const foldKey = (s) => String(s || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/\s+/g, ' ');
+        const wanted = ap.doiNguyenLieu.map(foldKey);
+        const match = GOLD_BELL_MAP.find((item) =>
+          !usedIdx.includes(item.idx) &&
+          curTokens >= item.cost &&
+          wanted.some((w) => item.keys.includes(w))
+        );
+        if (match && window.__VLM_REWARDS__ && typeof window.__VLM_REWARDS__.exchangeEventToken === 'function') {
+          state.lastTokenExchangeAt = now;
+          const exRes = await window.__VLM_REWARDS__.exchangeEventToken(match.idx).catch(() => null);
+          if (exRes && exRes.ok) {
+            setAction('Đổi Chuông Vàng (' + match.cost + ' Chuông)');
+            return;
           }
         }
       }
@@ -2201,9 +2304,59 @@
       const enabled = s.phase === 'active';
       const canRedeem = (enabled || s.phase === 'redeem') && (!s.redeemUntil || sNow < s.redeemUntil);
 
+      window.__VLM_CHRISTMAS_CACHE__ = {
+        bells: Number(s.wallet && s.wallet.bells) || 0,
+        shop: Array.isArray(s.shop) ? s.shop.map((it) => ({
+          key: String(it.key || ''),
+          name: String(it.name || it.key || ''),
+          cost: Number(it.cost) || 0,
+          used: Number(it.used) || 0,
+          limit: Number(it.limit) || 0
+        })) : [],
+        treeContributed: Number(s.tree && s.tree.contributed) || 0,
+        treeMinimum: Number(s.tree && s.tree.minimum) || 0,
+        seasonId: s.seasonId || 'christmas-2026'
+      };
+
       if (s.phase === 'closed' || s.phase === 'draft' || s.phase === 'paused') {
         state.christmasNextCheckAt = Date.now() + 30 * 60 * 1000;
         return;
+      }
+
+      // 0. Đổi quà Tiệm Giáng Sinh (Chuông Bạc) theo danh sách đã chọn
+      if (canRedeem && Array.isArray(ap.evChristmasShopItems) && ap.evChristmasShopItems.length > 0 && Array.isArray(s.shop)) {
+        const wantedShop = new Set(ap.evChristmasShopItems.map((x) => String(x || '').trim()));
+        const shopItem = s.shop.find((it) =>
+          it && wantedShop.has(String(it.key || '')) &&
+          (Number(it.used) || 0) < (Number(it.limit) || 0) &&
+          (Number(s.wallet && s.wallet.bells) || 0) >= (Number(it.cost) || 0)
+        );
+        if (shopItem) {
+          const act = await bridge.runAction({ action: 'exchange', reward: shopItem.key }, s.seasonId, false);
+          if (act && act.ok) {
+            setAction(`EV Noel: Đổi ${shopItem.name} (${shopItem.cost} Chuông Bạc)`);
+            state.christmasNextCheckAt = Date.now() + 3000;
+            return;
+          }
+        }
+      }
+
+      // 0b. Góp Chuông Bạc vào Cây Thông (nếu người dùng bật)
+      if (enabled && ap.evChristmasContribute && s.tree && (Number(s.wallet && s.wallet.bells) || 0) > 0) {
+        const bellsNow = Number(s.wallet.bells) || 0;
+        const contributedNow = Number(s.tree.contributed) || 0;
+        const target = Math.max(0, Math.min(770, Math.floor(Number(ap.evChristmasContributeTarget) || 0)));
+        const remainToCap = Math.max(0, 770 - contributedNow);
+        const wantAmt = target > 0 ? Math.max(0, target - contributedNow) : bellsNow;
+        const amt = Math.min(bellsNow, remainToCap, wantAmt);
+        if (amt >= 1 && window.__VLM_REWARDS__ && typeof window.__VLM_REWARDS__.contributeChristmasTree === 'function') {
+          const cRes = await window.__VLM_REWARDS__.contributeChristmasTree(amt, s.seasonId).catch(() => null);
+          if (cRes && cRes.ok) {
+            setAction(`EV Noel: Góp ${amt} Chuông Bạc vào Cây Thông`);
+            state.christmasNextCheckAt = Date.now() + 5000;
+            return;
+          }
+        }
       }
 
       // 1. Điểm danh (+ tự nhận mốc 3 / 5 / 7 ngày)
@@ -2544,8 +2697,13 @@
     else if (typeof c.ldtMua === 'boolean') out.autoBuyLdt = c.ldtMua;
     if (typeof c.autoBuyKnbQty === 'number') out.autoBuyKnbQty = c.autoBuyKnbQty;
     else if (typeof c.knbMua === 'number') out.autoBuyKnbQty = c.knbMua;
-    if (typeof c.autoSellTown === 'boolean') out.autoSellTown = c.autoSellTown;
-    else if (typeof c.autoSellJunk === 'boolean') out.autoSellTown = c.autoSellJunk;
+    out.autoSellTown = false;
+    out.autoSellJunk = false;
+    if (Array.isArray(c.doiNguyenLieu)) out.doiNguyenLieu = c.doiNguyenLieu.slice();
+    if (Array.isArray(c.evChristmasShopItems)) out.evChristmasShopItems = c.evChristmasShopItems.slice();
+    if (typeof c.evChristmasContribute === 'boolean') out.evChristmasContribute = c.evChristmasContribute;
+    if (typeof c.evChristmasContributeTarget === 'number') out.evChristmasContributeTarget = c.evChristmasContributeTarget;
+    if (typeof c.humanMode === 'boolean') out.humanMode = c.humanMode;
     if (typeof c.autoRewards === 'boolean') out.autoRewards = c.autoRewards;
     else if (typeof c.dungDaiHongBao === 'boolean') out.autoRewards = c.dungDaiHongBao;
     if (typeof c.afterDailyMode === 'string' && (c.afterDailyMode === 'farm' || c.afterDailyMode === 'tower')) {
@@ -2592,6 +2750,7 @@
         var tFloor = (live && typeof live.towerFloor === 'number') ? live.towerFloor : (st && typeof st.towerFloor === 'number' ? st.towerFloor : 0);
         var tMax = (live && typeof live.towerMax === 'number') ? live.towerMax : 0;
 
+        var xmasCache = window.__VLM_CHRISTMAS_CACHE__ || null;
         window.__pcEmitHost('telemetry', {
           actionStatus: String((st && (st.lastActionText || st.action)) || ''),
           goldNow: rawGold,
@@ -2603,7 +2762,14 @@
           pbSummary: pbSum,
           stSummary: stSum,
           towerFloor: tFloor,
-          towerMax: tMax
+          towerMax: tMax,
+          tokens: live && typeof live.tokens === 'number' ? live.tokens : null,
+          inWorldBossArena: Boolean(live && live.inWorldBossArena),
+          adHocWorldBoss: window.__VLM_ADHOC_BOSS__ || null,
+          silverBells: xmasCache ? xmasCache.bells : null,
+          christmasShop: xmasCache ? xmasCache.shop : null,
+          treeContributed: xmasCache ? xmasCache.treeContributed : null,
+          treeMinimum: xmasCache ? xmasCache.treeMinimum : null
         });
         window.__pcEmitHost('gameState', {
           ten: charName,

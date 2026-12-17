@@ -250,6 +250,11 @@ class LocalDashboardServer(
             sendJson(out, 200, coordinator.freeRamAll())
             return
         }
+        if (method == "POST" && p == "/api/system/clear-web-data") {
+            val res = coordinator.freeRamAll()
+            sendJson(out, 200, JSONObject().put("ok", true).put("tabsCleared", res.optInt("tabsCleaned", 0)).put("itemsRemoved", 0))
+            return
+        }
         if (method == "POST" && p == "/api/system/reset-transfer-stats") {
             val n = coordinator.resetTransferStats()
             sendJson(out, 200, JSONObject().put("ok", true).put("resetCount", n))

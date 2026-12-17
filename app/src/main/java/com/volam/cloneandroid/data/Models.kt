@@ -74,12 +74,15 @@ data class AutoConfig(
     val autoRewards: Boolean = true,
     val farmAutoByLevel: Boolean = true,
     val towerKiteMode: String = "auto",
-    val autoSellTown: Boolean = true,
+    val autoSellTown: Boolean = false,
     val evChristmasCheckIn: Boolean = true,
     val evChristmasEscort: Boolean = true,
     val evChristmasBoss: Boolean = true,
     val evChristmasTree: Boolean = true,
     val evChristmasTreeHonor: Boolean = true,
+    val evChristmasShopItems: List<String> = emptyList(),
+    val evChristmasContribute: Boolean = false,
+    val evChristmasContributeTarget: Int = 0,
     val evSeasonalExchange: Boolean = false,
     val afterDailyMode: String = "farm",
     val farmZone: Int = 0,
@@ -169,6 +172,9 @@ data class AutoConfig(
         put("evChristmasBoss", evChristmasBoss)
         put("evChristmasTree", evChristmasTree)
         put("evChristmasTreeHonor", evChristmasTreeHonor)
+        put("evChristmasShopItems", JSONArray(evChristmasShopItems))
+        put("evChristmasContribute", evChristmasContribute)
+        put("evChristmasContributeTarget", evChristmasContributeTarget)
         put("evSeasonalExchange", evSeasonalExchange)
         put("afterDailyMode", afterDailyMode)
         put("farmZone", farmZone)
@@ -273,12 +279,18 @@ data class AutoConfig(
             autoRewards = if (patch.has("autoRewards")) patch.optBoolean("autoRewards", autoRewards) else autoRewards,
             farmAutoByLevel = if (patch.has("farmAutoByLevel")) patch.optBoolean("farmAutoByLevel", farmAutoByLevel) else farmAutoByLevel,
             towerKiteMode = if (patch.has("towerKiteMode")) patch.optString("towerKiteMode", towerKiteMode) else towerKiteMode,
-            autoSellTown = if (patch.has("autoSellTown")) patch.optBoolean("autoSellTown", autoSellTown) else autoSellTown,
+            autoSellTown = false,
             evChristmasCheckIn = if (patch.has("evChristmasCheckIn")) patch.optBoolean("evChristmasCheckIn", evChristmasCheckIn) else evChristmasCheckIn,
             evChristmasEscort = if (patch.has("evChristmasEscort")) patch.optBoolean("evChristmasEscort", evChristmasEscort) else evChristmasEscort,
             evChristmasBoss = if (patch.has("evChristmasBoss")) patch.optBoolean("evChristmasBoss", evChristmasBoss) else evChristmasBoss,
             evChristmasTree = if (patch.has("evChristmasTree")) patch.optBoolean("evChristmasTree", evChristmasTree) else evChristmasTree,
             evChristmasTreeHonor = if (patch.has("evChristmasTreeHonor")) patch.optBoolean("evChristmasTreeHonor", evChristmasTreeHonor) else evChristmasTreeHonor,
+            evChristmasShopItems = if (patch.has("evChristmasShopItems")) {
+                val arr = patch.optJSONArray("evChristmasShopItems")
+                if (arr != null) (0 until arr.length()).mapNotNull { arr.optString(it, "").trim().ifEmpty { null } }.distinct() else evChristmasShopItems
+            } else evChristmasShopItems,
+            evChristmasContribute = if (patch.has("evChristmasContribute")) patch.optBoolean("evChristmasContribute", evChristmasContribute) else evChristmasContribute,
+            evChristmasContributeTarget = (if (patch.has("evChristmasContributeTarget")) patch.optInt("evChristmasContributeTarget", evChristmasContributeTarget) else evChristmasContributeTarget).coerceIn(0, 770),
             evSeasonalExchange = if (patch.has("evSeasonalExchange")) patch.optBoolean("evSeasonalExchange", evSeasonalExchange) else evSeasonalExchange,
             afterDailyMode = if (patch.has("afterDailyMode")) patch.optString("afterDailyMode", afterDailyMode) else afterDailyMode,
             farmZone = if (patch.has("farmZone")) patch.optInt("farmZone", farmZone).coerceAtLeast(0) else farmZone,
@@ -735,6 +747,7 @@ data class AppSettings(
     val blockHeavyAssets: Boolean = true,
     val disableCanvasRender: Boolean = true,
     val lowRamMode: Boolean = true,
+    val humanMode: Boolean = false,
     val maxConcurrentTabs: Int = 4, // Optimal default for 6-8GB RAM phones (up to 8/IP)
     val fpsHeadlessMs: Int = 150,
     val staggerLoginMs: Int = 5000,
@@ -763,6 +776,7 @@ data class AppSettings(
         put("blockHeavyAssets", blockHeavyAssets)
         put("disableCanvasRender", disableCanvasRender)
         put("lowRamMode", lowRamMode)
+        put("humanMode", humanMode)
         put("maxConcurrentTabs", maxConcurrentTabs)
         put("fpsHeadlessMs", fpsHeadlessMs)
         put("staggerLoginMs", staggerLoginMs)
@@ -795,6 +809,7 @@ data class AppSettings(
             blockHeavyAssets = if (patch.has("blockHeavyAssets")) patch.optBoolean("blockHeavyAssets", blockHeavyAssets) else blockHeavyAssets,
             disableCanvasRender = if (patch.has("disableCanvasRender")) patch.optBoolean("disableCanvasRender", disableCanvasRender) else disableCanvasRender,
             lowRamMode = if (patch.has("lowRamMode")) patch.optBoolean("lowRamMode", lowRamMode) else lowRamMode,
+            humanMode = if (patch.has("humanMode")) patch.optBoolean("humanMode", humanMode) else humanMode,
             maxConcurrentTabs = (if (patch.has("maxConcurrentTabs")) patch.optInt("maxConcurrentTabs", maxConcurrentTabs) else maxConcurrentTabs).coerceIn(0, 24),
             fpsHeadlessMs = (if (patch.has("fpsHeadlessMs")) patch.optInt("fpsHeadlessMs", fpsHeadlessMs) else fpsHeadlessMs).coerceIn(50, 500),
             staggerLoginMs = (if (patch.has("staggerLoginMs")) patch.optInt("staggerLoginMs", staggerLoginMs) else staggerLoginMs).coerceIn(1000, 30000),
