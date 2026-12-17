@@ -1715,9 +1715,17 @@
       }
 
       if (live && (live.rewardBusy || live.pendingTx || live.storageFrozen)) {
-        setAction(live.storageFrozen ? 'Chờ mở khóa lưu dữ liệu...' : 'Chờ máy chủ xác nhận giao dịch...');
+        if (!state.storageLockSince) state.storageLockSince = now;
+        const eqEl = document.getElementById('equipmentRecoveryNotice');
+        const eqVisible = Boolean(eqEl && !eqEl.hidden && eqEl.offsetParent !== null);
+        const sqlSt = document.getElementById('sqliteStatus');
+        const sqlErr = Boolean(sqlSt && !sqlSt.hidden && /khóa|lỗi|chưa|ngắt|mất kết nối/i.test(sqlSt.textContent || ''));
+        if (eqVisible || sqlErr || (now - state.storageLockSince) >= 15000) {
+          setAction(live.storageFrozen ? 'Chờ mở khóa lưu dữ liệu...' : 'Chờ máy chủ xác nhận giao dịch...');
+        }
         return;
       }
+      state.storageLockSince = 0;
 
       // 0a. Boss Hoàng Kim Thế Giới (12:00 & 20:00 GMT+7)
       const wbBridge = window.__VLM_WORLD_BOSS__;
