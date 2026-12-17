@@ -131,7 +131,7 @@ object JsScripts {
   window.__deviceOptProfile = 'mobile_tablet';
 
   function isStaleSaveKey(k) {
-    return /^jxidle(?:${'$'}|_[23](?:_bak)?${'$'}|_bak${'$'}|_slot${'$'}|_stash)/.test(String(k || ''));
+    return /^jxidle(?:${'$'}|_[23](?:_bak)?${'$'}|_bak${'$'}|_slot${'$'}|_stash)|^vltk_reward_pending:|^volam-active-session:/.test(String(k || ''));
   }
 
   try {
@@ -317,6 +317,7 @@ object JsScripts {
     };
   } catch (eVis) {}
 
+  window.__PC_FORCE_SKIP_DRAW__ = ${if (disableCanvasRender) "true" else "false"};
   window.__VLM_SKIP_DRAW__ = ${if (disableCanvasRender) "true" else "false"};
   try {
     var origPerfNow = performance.now.bind(performance);

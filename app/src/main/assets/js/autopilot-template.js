@@ -341,73 +341,75 @@
   };
 
   // ==================== FPS LIMITER (VSYNC LOCKED 30/60 FPS & SIÊU NHẸ) ====================
-  const nativeRAF = window.requestAnimationFrame.bind(window);
-  const nativeCancelRAF = window.cancelAnimationFrame.bind(window);
-  let lastDeliveredRafTs = -Infinity;
-  let virtualRafId = -1;
-  const pendingRafMap = new Map(); // virtualId (< 0) -> { type: 'timer'|'raf', handle }
+  if (!window.__pcStealthInstalled) {
+    const nativeRAF = window.requestAnimationFrame.bind(window);
+    const nativeCancelRAF = window.cancelAnimationFrame.bind(window);
+    let lastDeliveredRafTs = -Infinity;
+    let virtualRafId = -1;
+    const pendingRafMap = new Map(); // virtualId (< 0) -> { type: 'timer'|'raf', handle }
 
-  function getEffectiveFpsLimit() {
-    if (state.antiLagRunning) return 30;
-    if (state.inWeeklyBoss) return 30;
-    if (state.config.ultraLight) return 1.5;
-    if (state.config.isHiddenTab) return 12;
-    return Number(state.config.fpsLimit) || 60;
-  }
-
-  window.requestAnimationFrame = function (cb) {
-    const limit = getEffectiveFpsLimit();
-    if (limit >= 58) {
-      return nativeRAF(cb);
+    function getEffectiveFpsLimit() {
+      if (state.antiLagRunning) return 30;
+      if (state.inWeeklyBoss) return 30;
+      if (state.config.ultraLight) return 1.5;
+      if (state.config.isHiddenTab) return 12;
+      return Number(state.config.fpsLimit) || 60;
     }
 
-    const minInterval = 1000 / limit;
-    const vid = virtualRafId--;
+    window.requestAnimationFrame = function (cb) {
+      const limit = getEffectiveFpsLimit();
+      if (limit >= 58) {
+        return nativeRAF(cb);
+      }
 
-    // Chế độ Siêu nhẹ (~1.5 FPS): dùng setTimeout để giảm tối đa số lần đánh thức JS
-    if (limit <= 5) {
-      const elapsed = performance.now() - (lastDeliveredRafTs > 0 ? lastDeliveredRafTs : 0);
-      const waitMs = Math.max(16, minInterval - elapsed);
-      const timer = setTimeout(() => {
+      const minInterval = 1000 / limit;
+      const vid = virtualRafId--;
+
+      // Chế độ Siêu nhẹ (~1.5 FPS): dùng setTimeout để giảm tối đa số lần đánh thức JS
+      if (limit <= 5) {
+        const elapsed = performance.now() - (lastDeliveredRafTs > 0 ? lastDeliveredRafTs : 0);
+        const waitMs = Math.max(16, minInterval - elapsed);
+        const timer = setTimeout(() => {
+          if (!pendingRafMap.has(vid)) return;
+          const nativeId = nativeRAF((ts) => {
+            pendingRafMap.delete(vid);
+            lastDeliveredRafTs = ts;
+            cb(ts);
+          });
+          pendingRafMap.set(vid, { type: 'raf', handle: nativeId });
+        }, waitMs);
+        pendingRafMap.set(vid, { type: 'timer', handle: timer });
+        return vid;
+      }
+
+      // 30 FPS / 12 FPS tab ẩn: chia nhịp trực tiếp trên nativeRAF theo vsync (không dùng setTimeout gây giật nhịp)
+      const pump = (ts) => {
         if (!pendingRafMap.has(vid)) return;
-        const nativeId = nativeRAF((ts) => {
+        if (ts - lastDeliveredRafTs >= minInterval - 2.0) {
           pendingRafMap.delete(vid);
           lastDeliveredRafTs = ts;
           cb(ts);
-        });
-        pendingRafMap.set(vid, { type: 'raf', handle: nativeId });
-      }, waitMs);
-      pendingRafMap.set(vid, { type: 'timer', handle: timer });
+        } else {
+          const nextId = nativeRAF(pump);
+          pendingRafMap.set(vid, { type: 'raf', handle: nextId });
+        }
+      };
+      const firstId = nativeRAF(pump);
+      pendingRafMap.set(vid, { type: 'raf', handle: firstId });
       return vid;
-    }
-
-    // 30 FPS / 12 FPS tab ẩn: chia nhịp trực tiếp trên nativeRAF theo vsync (không dùng setTimeout gây giật nhịp)
-    const pump = (ts) => {
-      if (!pendingRafMap.has(vid)) return;
-      if (ts - lastDeliveredRafTs >= minInterval - 2.0) {
-        pendingRafMap.delete(vid);
-        lastDeliveredRafTs = ts;
-        cb(ts);
-      } else {
-        const nextId = nativeRAF(pump);
-        pendingRafMap.set(vid, { type: 'raf', handle: nextId });
-      }
     };
-    const firstId = nativeRAF(pump);
-    pendingRafMap.set(vid, { type: 'raf', handle: firstId });
-    return vid;
-  };
 
-  window.cancelAnimationFrame = function (id) {
-    const entry = pendingRafMap.get(id);
-    if (entry) {
-      pendingRafMap.delete(id);
-      if (entry.type === 'timer') clearTimeout(entry.handle);
-      else nativeCancelRAF(entry.handle);
-      return;
-    }
-    nativeCancelRAF(id);
-  };
+    window.cancelAnimationFrame = function (id) {
+      const entry = pendingRafMap.get(id);
+      if (entry) {
+        pendingRafMap.delete(id);
+        if (entry.type === 'timer') clearTimeout(entry.handle);
+        else nativeCancelRAF(entry.handle);
+        return;
+      }
+      nativeCancelRAF(id);
+    };
+  }
 
   // ==================== BASE LAYOUT FIX (HIỂN THỊ ĐỦ TAB TRONG MANAGER) ====================
   function ensureBaseLayoutFix() {
@@ -1762,6 +1764,17 @@
       }
 
       // 0. Tự bán đồ không khớp lọc nếu hành trang >= 45 món (chỉ ngoài bãi/thành thị, tránh xung đột khi trong Tháp/PB/Sát thủ)
+      const openAskBox = document.getElementById('askBox');
+      if (ap.autoSellTown && openAskBox && isVisible(openAskBox) && /bán\s+\d+\s+món\s+đồ\s+thừa/i.test(openAskBox.textContent || '')) {
+        const askBtns = Array.from(openAskBox.querySelectorAll('button'));
+        const okBtn = askBtns.find((b) => /^bán$|^đồng ý$|^xác nhận$/i.test((b.textContent || '').trim()))
+          || askBtns.find((b) => !/hủy|cancel|đóng/i.test((b.textContent || '').trim()));
+        if (okBtn) {
+          safeClick(okBtn);
+          state.lastSellAt = Date.now();
+          await sleep(300);
+        }
+      }
       if (ap.autoSellTown && Array.isArray(save.inv) && save.inv.length >= 45 &&
           !isInCombatInstance(live) && !isGameTxBusy() && now - state.lastSellAt > 120000) {
         const sellBtn = document.getElementById('bSellTown');
@@ -1770,7 +1783,15 @@
             safeClick(sellBtn);
             state.lastSellAt = Date.now();
             setAction('Bán đồ không khớp lọc');
-            await sleep(450);
+            await sleep(350);
+            const ab = document.getElementById('askBox');
+            if (ab && isVisible(ab)) {
+              const btns = Array.from(ab.querySelectorAll('button'));
+              const okBtn = btns.find((b) => /^bán$|^đồng ý$|^xác nhận$/i.test((b.textContent || '').trim()))
+                || btns.find((b) => !/hủy|cancel|đóng/i.test((b.textContent || '').trim()));
+              if (okBtn) safeClick(okBtn);
+              await sleep(250);
+            }
           });
         }
       }
@@ -2468,7 +2489,7 @@
       ensureBaseLayoutFix();
       applyViewMode(effectiveMode);
       syncFullscreenMode(Boolean(state.config.ultraLight), prevUltra);
-      window.__VLM_SKIP_DRAW__ = Boolean(state.config.ultraLight || state.config.isHiddenTab);
+      window.__VLM_SKIP_DRAW__ = Boolean(window.__PC_FORCE_SKIP_DRAW__ || state.config.ultraLight || state.config.isHiddenTab);
       window.__VLM_DPR_CAP__ = Number(state.config.dprCap) || 1;
       if (prevDprCap !== window.__VLM_DPR_CAP__) {
         try { window.dispatchEvent(new Event('resize')); } catch (_) {}
