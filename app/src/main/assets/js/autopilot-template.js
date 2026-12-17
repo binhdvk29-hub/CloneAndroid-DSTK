@@ -2751,6 +2751,9 @@
         var tMax = (live && typeof live.towerMax === 'number') ? live.towerMax : 0;
 
         var xmasCache = window.__VLM_CHRISTMAS_CACHE__ || null;
+        var chatDelta = (window.__VLM_INTEL__ && typeof window.__VLM_INTEL__.readChatDelta === 'function')
+          ? window.__VLM_INTEL__.readChatDelta()
+          : null;
         window.__pcEmitHost('telemetry', {
           actionStatus: String((st && (st.lastActionText || st.action)) || ''),
           goldNow: rawGold,
@@ -2769,7 +2772,9 @@
           silverBells: xmasCache ? xmasCache.bells : null,
           christmasShop: xmasCache ? xmasCache.shop : null,
           treeContributed: xmasCache ? xmasCache.treeContributed : null,
-          treeMinimum: xmasCache ? xmasCache.treeMinimum : null
+          treeMinimum: xmasCache ? xmasCache.treeMinimum : null,
+          chatOnline: chatDelta ? chatDelta.online : null,
+          chatBatch: (chatDelta && Array.isArray(chatDelta.messages) && chatDelta.messages.length > 0) ? chatDelta.messages : null
         });
         window.__pcEmitHost('gameState', {
           ten: charName,

@@ -95,6 +95,7 @@ const TABS_ROW1 = [
 ];
 const TABS_ROW2 = [
   ['summary', 'Thông tin tổng'],
+  ['stats', '📈 Thống kê'],
   ['logs', 'Nhật ký'],
   ['android', 'Cài đặt Android']
 ];
@@ -1183,6 +1184,116 @@ function renderLogs() {
   if (nearBottom) box.scrollTop = box.scrollHeight;
 }
 
+const androidIntelStore = { seenIds: new Set(), drops: [], alerts: [], market: [], tips: [], online: 0 };
+function ingestAndroidChatIntel(accounts) {
+  const RE_DROP = /(?:nhặt được|rơi ra|nhận được|mở ra|rơi|đập được|ghép được).*(?:hoàng kim|hkmp|mảnh|đồ phổ|nhẫn|kỹ năng|bạch kim|thiên tứ)/i;
+  const RE_ALERT = /(?:mất đồ|lỗi đồ|lỗi lưu|khôi phục|rollback|409|kẹt lưu|bảo trì|tỉ lệ rơi|tỷ lệ rơi|giảm tỉ lệ|tăng tỉ lệ|nerf|buff|fix bug|lỗi game|lỗi mảnh|mảnh hkmp|admin|gm\b|quét clone|khóa giao dịch)/i;
+  const RE_MKT = /(?:^|\s)(?:mua|cần mua|thu mua|bán|cần bán|thanh lý|đổi|giao lưu|ib giá)\b/i;
+  const RE_TIP = /(?:mẹo|kinh nghiệm|hướng dẫn|cày knb|kiếm knb|kiếm bạc|farm map|map ngon|phái mạnh|leo tháp|đánh boss|nên đổi)/i;
+  for (const acc of (accounts || [])) {
+    const tel = acc?.runtime?.telemetry;
+    if (!tel) continue;
+    if (typeof tel.chatOnline === 'number' && tel.chatOnline > 0) androidIntelStore.online = tel.chatOnline;
+    if (!Array.isArray(tel.chatBatch)) continue;
+    for (const m of tel.chatBatch) {
+      const key = m.id ? `id:${m.id}` : `t:${String(m.text || '').slice(0, 60)}`;
+      if (androidIntelStore.seenIds.has(key)) continue;
+      androidIntelStore.seenIds.add(key);
+      const text = String(m.text || '').trim();
+      if (!text) continue;
+      const item = { at: Number(m.at) || Date.now(), sender: m.sender || (m.sys ? 'Hệ thống' : 'Người chơi'), text: text.slice(0, 240) };
+      if (RE_DROP.test(text)) { androidIntelStore.drops.unshift(item); if (androidIntelStore.drops.length > 80) androidIntelStore.drops.length = 80; }
+      if (RE_ALERT.test(text)) { androidIntelStore.alerts.unshift(item); if (androidIntelStore.alerts.length > 60) androidIntelStore.alerts.length = 60; }
+      if (!m.sys && RE_MKT.test(text)) { androidIntelStore.market.unshift(item); if (androidIntelStore.market.length > 60) androidIntelStore.market.length = 60; }
+      if (!m.sys && RE_TIP.test(text) && text.length >= 16) { androidIntelStore.tips.unshift(item); if (androidIntelStore.tips.length > 50) androidIntelStore.tips.length = 50; }
+    }
+  }
+}
+
+function renderStatsTab(body) {
+  const scrollTop = body.scrollTop;
+  const accounts = state.accounts || [];
+  ingestAndroidChatIntel(accounts);
+
+  const bySect = new Map();
+  const byMap = new Map();
+  const bottlenecks = [];
+  for (const a of accounts) {
+    if (!a.enabled) continue;
+    const rt = a.runtime || {};
+    const am = a.auditMetrics || {};
+    const sect = a.sectShort || rt.sectShort || 'Chưa rõ';
+    const mapName = rt.mapName || a.autoConfig?.farmMap || 'Chưa rõ';
+    const lvl = Number(rt.telemetry?.level || rt.lvl || 0);
+    const kph = Number(am.knbPerHour || 0);
+    const kt = Number(am.knbSentToday || 0);
+    const runMin = Number(am.runMinutesToday || 0);
+    const goldVan = Number(rt.gold || 0);
+    const addB = (mp, k) => {
+      if (!mp.has(k)) mp.set(k, { name: k, count: 0, lvlSum: 0, lvlC: 0, kphSum: 0, kt: 0, goldSum: 0 });
+      const b = mp.get(k);
+      b.count++; if (lvl > 0) { b.lvlSum += lvl; b.lvlC++; }
+      b.kphSum += kph; b.kt += kt; b.goldSum += goldVan;
+    };
+    addB(bySect, sect);
+    addB(byMap, mapName);
+    if (runMin >= 30 && kph === 0 && a.role !== 'MAIN') {
+      bottlenecks.push({ name: a.charName || a.username, sect, lvl, reason: rt.error ? `Lỗi: ${rt.error}` : `Treo ${runMin}p chưa dồn KNB` });
+    }
+  }
+  const fin = (mp) => Array.from(mp.values()).map((b) => ({
+    name: b.name, count: b.count,
+    avgLvl: b.lvlC > 0 ? Math.round(b.lvlSum / b.lvlC) : 0,
+    avgKph: b.count > 0 ? Math.round(b.kphSum / b.count) : 0,
+    kt: b.kt, avgGold: b.count > 0 ? Math.round(b.goldSum / b.count) : 0
+  })).sort((x, y) => (y.avgKph - x.avgKph) || (y.kt - x.kt));
+  const sectRows = fin(bySect);
+  const mapRows = fin(byMap);
+
+  const renderRows = (rows) => rows.length > 0
+    ? rows.map((r) => `<tr><td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;"><b>${esc(r.name)}</b></td><td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${r.count}</td><td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${r.avgLvl ? `Lv.${r.avgLvl}` : '—'}</td><td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;font-weight:600;">${fmtNum(r.avgKph)}</td><td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${fmtNum(r.kt)}</td><td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${fmtNum(r.avgGold)}v</td></tr>`).join('')
+    : '<tr><td colspan="6" class="note" style="padding:6px;text-align:center;">Chưa đủ dữ liệu treo.</td></tr>';
+  const renderFeed = (items, emptyMsg) => items.length > 0
+    ? items.slice(0, 20).map((it) => `<div style="font-size:11px;line-height:1.45;border-bottom:1px dashed #eee;padding:2px 0;"><span class="note" style="margin:0 4px 0 0;">[${esc(formatShortVnHm(it.at))}]</span><b>${esc(it.sender)}</b>: ${esc(it.text)}</div>`).join('')
+    : `<div class="note">${emptyMsg}</div>`;
+
+  body.innerHTML = `
+    <fieldset><legend>🎯 Tóm tắt nhanh &amp; Trinh sát Server</legend>
+      <div class="grid-3" style="font-size:11.5px;">
+        <div>Server Online: <b>${androidIntelStore.online || '—'} người</b></div>
+        <div>Cảnh báo lỗi/GM: <b style="color:${androidIntelStore.alerts.length >= 3 ? '#b91c1c' : '#15803d'};">${androidIntelStore.alerts.length}</b></div>
+        <div>Tin rơi đồ hiếm: <b>${androidIntelStore.drops.length}</b></div>
+      </div>
+    </fieldset>
+    <div class="grid-2">
+      <fieldset><legend>📊 B3 — Hiệu suất theo Môn Phái</legend>
+        <div style="max-height:155px;overflow:auto;"><table style="width:100%;border-collapse:collapse;font-size:11px;">
+          <thead><tr style="background:#f3f5f8;"><th style="padding:3px 6px;text-align:left;">Phái</th><th style="padding:3px 6px;text-align:right;">Acc</th><th style="padding:3px 6px;text-align:right;">Lv TB</th><th style="padding:3px 6px;text-align:right;">KNB/g</th><th style="padding:3px 6px;text-align:right;">KNB ngày</th><th style="padding:3px 6px;text-align:right;">Bạc TB</th></tr></thead>
+          <tbody>${renderRows(sectRows)}</tbody>
+        </table></div>
+      </fieldset>
+      <fieldset><legend>🗺️ B3 — Hiệu suất theo Map</legend>
+        <div style="max-height:155px;overflow:auto;"><table style="width:100%;border-collapse:collapse;font-size:11px;">
+          <thead><tr style="background:#f3f5f8;"><th style="padding:3px 6px;text-align:left;">Bản đồ</th><th style="padding:3px 6px;text-align:right;">Acc</th><th style="padding:3px 6px;text-align:right;">Lv TB</th><th style="padding:3px 6px;text-align:right;">KNB/g</th><th style="padding:3px 6px;text-align:right;">KNB ngày</th><th style="padding:3px 6px;text-align:right;">Bạc TB</th></tr></thead>
+          <tbody>${renderRows(mapRows)}</tbody>
+        </table></div>
+      </fieldset>
+    </div>
+    ${bottlenecks.length > 0 ? `<fieldset><legend>⚠️ Acc tụt hiệu suất (${bottlenecks.length})</legend>${bottlenecks.map((bn) => `<div style="font-size:11px;"><b>${esc(bn.name)}</b> (${esc(bn.sect)}): ${esc(bn.reason)}</div>`).join('')}</fieldset>` : ''}
+    <fieldset><legend>🕵️ B4 — Trinh sát Kênh Thế Giới &amp; Hệ Thống</legend>
+      <div class="grid-2">
+        <div><div style="font-weight:600;margin-bottom:3px;">⚠️ Cảnh báo lỗi đồ / tỉ lệ / GM (${androidIntelStore.alerts.length})</div><div style="max-height:130px;overflow:auto;border:1px solid #f1d4d4;background:#fffafa;padding:4px 6px;">${renderFeed(androidIntelStore.alerts, 'Chưa có cảnh báo.')}</div></div>
+        <div><div style="font-weight:600;margin-bottom:3px;">🎁 Tin rơi HKMP / Mảnh / Đồ Phổ (${androidIntelStore.drops.length})</div><div style="max-height:130px;overflow:auto;border:1px solid #dce6f2;background:#f8fbff;padding:4px 6px;">${renderFeed(androidIntelStore.drops, 'Chưa có tin rơi đồ hiếm.')}</div></div>
+      </div>
+      <div class="grid-2" style="margin-top:6px;">
+        <div><div style="font-weight:600;margin-bottom:3px;">💰 Nhu cầu Mua / Bán (${androidIntelStore.market.length})</div><div style="max-height:120px;overflow:auto;border:1px solid #e5e7eb;background:#fafafa;padding:4px 6px;">${renderFeed(androidIntelStore.market, 'Chưa có tin mua/bán.')}</div></div>
+        <div><div style="font-weight:600;margin-bottom:3px;">💡 Mẹo &amp; Thảo luận (${androidIntelStore.tips.length})</div><div style="max-height:120px;overflow:auto;border:1px solid #e5e7eb;background:#fafafa;padding:4px 6px;">${renderFeed(androidIntelStore.tips, 'Chưa có thảo luận mẹo chơi.')}</div></div>
+      </div>
+    </fieldset>
+  `;
+  body.scrollTop = scrollTop;
+}
+
 function renderLogsTab(body) {
   body.innerHTML = `
     <fieldset><legend>Nhật ký Hoạt động &amp; Dồn tài nguyên trực tiếp</legend>
@@ -1251,6 +1362,8 @@ function renderActiveTab(forceFormRefresh = false) {
     renderLogsTab(body);
   } else if (activeTab === 'summary') {
     renderSummaryTab(body);
+  } else if (activeTab === 'stats') {
+    renderStatsTab(body);
   } else {
     if (!forceFormRefresh && body.dataset.renderedTab === activeTab && body.dataset.renderedAcc === (acc?.id || '')) {
       if (activeTab === 'acc') {
