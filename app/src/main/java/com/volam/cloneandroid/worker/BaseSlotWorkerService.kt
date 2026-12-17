@@ -79,6 +79,7 @@ open class BaseSlotWorkerService : Service() {
         var lastReloadAt: Long = 0L
         var lastSnapshotAt: Long = 0L
         var loadingSince: Long = 0L
+        var lastLoadingAction: String = ""
         var retryingSince: Long = 0L
         var evalFailStreak: Int = 0
         var lastTelemetryAt: Long = 0L
@@ -249,6 +250,7 @@ open class BaseSlotWorkerService : Service() {
         sess.lastReloadAt = System.currentTimeMillis()
         sess.lastSnapshotAt = System.currentTimeMillis()
         sess.loadingSince = System.currentTimeMillis()
+        sess.lastLoadingAction = ""
         sess.retryingSince = 0L
         sess.evalFailStreak = 0
         sess.lastTelemetryAt = 0L
@@ -484,6 +486,7 @@ open class BaseSlotWorkerService : Service() {
                     sess.currentStatus = "RUNNING"
                     sess.currentPhase = "IN_GAME"
                     sess.loadingSince = 0L
+                    sess.lastLoadingAction = ""
                     sess.retryingSince = 0L
                     if (sess.lastTelemetryAt == 0L) sess.lastTelemetryAt = now
 
@@ -534,16 +537,20 @@ open class BaseSlotWorkerService : Service() {
                     sess.currentPhase = phase.ifBlank { sess.currentPhase }
                     if (phase == "LOADING") {
                         sess.retryingSince = 0L
-                        if (sess.loadingSince == 0L) sess.loadingSince = now
-                        if (now - sess.loadingSince >= 30_000L && now - sess.lastStuckReloadAt >= 30_000L) {
+                        if (sess.loadingSince == 0L || (action.isNotBlank() && action != sess.lastLoadingAction)) {
+                            sess.loadingSince = now
+                            if (action.isNotBlank()) sess.lastLoadingAction = action
+                        }
+                        if (now - sess.loadingSince >= 75_000L && now - sess.lastStuckReloadAt >= 60_000L) {
                             sess.lastStuckReloadAt = now
                             sess.loadingSince = now
                             sess.autoInstalled = false
-                            sendBridgeLog(sess, "🔄 [${sess.username}] Tab kẹt LOADING > 30s -> tự tải lại cửa sổ acc")
+                            sendBridgeLog(sess, "🔄 [${sess.username}] Tab kẹt LOADING > 75s -> tự tải lại cửa sổ acc")
                             wv.reload()
                         }
                     } else if (phase == "RETRYING") {
                         sess.loadingSince = 0L
+                        sess.lastLoadingAction = ""
                         if (sess.retryingSince == 0L) sess.retryingSince = now
                         if (now - sess.retryingSince >= 20_000L && now - sess.lastStuckReloadAt >= 30_000L) {
                             sess.lastStuckReloadAt = now
@@ -554,6 +561,7 @@ open class BaseSlotWorkerService : Service() {
                         }
                     } else {
                         sess.loadingSince = 0L
+                        sess.lastLoadingAction = ""
                         sess.retryingSince = 0L
                     }
                 }
