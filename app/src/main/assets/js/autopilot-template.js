@@ -2721,7 +2721,7 @@
     try {
       if (typeof window.__pcEmitHost !== 'function') return;
       var now = Date.now();
-      if (now - lastTelemetryAt < 2500) return;
+      if (now - lastTelemetryAt < 4500) return;
       lastTelemetryAt = now;
       var st = window.__VLM_PC_BRIDGE__ && typeof window.__VLM_PC_BRIDGE__.getStatus === 'function'
         ? window.__VLM_PC_BRIDGE__.getStatus()
@@ -2751,9 +2751,6 @@
         var tMax = (live && typeof live.towerMax === 'number') ? live.towerMax : 0;
 
         var xmasCache = window.__VLM_CHRISTMAS_CACHE__ || null;
-        var chatDelta = (window.__VLM_INTEL__ && typeof window.__VLM_INTEL__.readChatDelta === 'function')
-          ? window.__VLM_INTEL__.readChatDelta()
-          : null;
         window.__pcEmitHost('telemetry', {
           actionStatus: String((st && (st.lastActionText || st.action)) || ''),
           goldNow: rawGold,
@@ -2772,9 +2769,7 @@
           silverBells: xmasCache ? xmasCache.bells : null,
           christmasShop: xmasCache ? xmasCache.shop : null,
           treeContributed: xmasCache ? xmasCache.treeContributed : null,
-          treeMinimum: xmasCache ? xmasCache.treeMinimum : null,
-          chatOnline: chatDelta ? chatDelta.online : null,
-          chatBatch: (chatDelta && Array.isArray(chatDelta.messages) && chatDelta.messages.length > 0) ? chatDelta.messages : null
+          treeMinimum: xmasCache ? xmasCache.treeMinimum : null
         });
         window.__pcEmitHost('gameState', {
           ten: charName,
@@ -2784,7 +2779,7 @@
         });
       }
     } catch (_) {}
-  }, 2500);
+  }, 4500);
 
   window.__vlmAuto = {
     ver: '__VER__',

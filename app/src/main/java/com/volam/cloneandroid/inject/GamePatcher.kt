@@ -1284,41 +1284,6 @@ window.__VLM_EXTRAS__ = {
   }
 };
 
-window.__VLM_INTEL__ = {
-  readChatDelta: function () {
-    try {
-      if (typeof H === "undefined" || !H || !Array.isArray(H.msgs)) {
-        return { online: 0, messages: [] };
-      }
-      const lastId = Number(window.__vlmLastIntelChatId || 0);
-      const msgs = [];
-      let maxId = lastId;
-      const list = H.msgs.slice(-80);
-      for (let i = 0; i < list.length; i++) {
-        const it = list[i];
-        if (!it) continue;
-        const id = Number(it.id) || 0;
-        if (id > 0 && id <= lastId) continue;
-        if (id > maxId) maxId = id;
-        const text = String(it.text || it.msg || it.m || it.message || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-        if (!text) continue;
-        msgs.push({
-          id: id,
-          sender: String(it.name || it.sender || it.u || it.author || "").trim(),
-          channel: String(it.ch || it.channel || (it.sys ? "sys" : "world")).trim(),
-          sys: Boolean(it.sys || it.system || it.ch === "sys"),
-          text: text.slice(0, 260),
-          at: Number(it.at || it.ts || (it.created_at ? Date.parse(it.created_at) : 0)) || Date.now()
-        });
-      }
-      if (maxId > lastId) window.__vlmLastIntelChatId = maxId;
-      return { online: Number(H.online) || 0, messages: msgs };
-    } catch (_) {
-      return { online: 0, messages: [] };
-    }
-  }
-};
-
 window.__VLM_REWARDS__ = {
   exchangeEventToken: async function (index) {
     try {
