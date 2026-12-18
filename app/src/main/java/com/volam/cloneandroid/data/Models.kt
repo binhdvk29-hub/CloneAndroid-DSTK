@@ -73,6 +73,7 @@ data class AutoConfig(
     val autoBuyKnbQty: Int = 0,
     val autoRewards: Boolean = true,
     val farmAutoByLevel: Boolean = true,
+    val farmSmartMap: Boolean = false,
     val towerKiteMode: String = "auto",
     val autoSellTown: Boolean = false,
     val evChristmasCheckIn: Boolean = true,
@@ -165,6 +166,7 @@ data class AutoConfig(
         put("autoBuyKnbQty", autoBuyKnbQty)
         put("autoRewards", autoRewards)
         put("farmAutoByLevel", farmAutoByLevel)
+        put("farmSmartMap", farmSmartMap)
         put("towerKiteMode", towerKiteMode)
         put("autoSellTown", autoSellTown)
         put("evChristmasCheckIn", evChristmasCheckIn)
@@ -216,6 +218,20 @@ data class AutoConfig(
             hasTgd && (nextTgd != theGiaoDich || forcePushTgd) -> true
             else -> theGiaoDichPendingPush
         }
+        val rawFarmMap = if (patch.has("farmMap")) patch.optString("farmMap", farmMap) else farmMap
+        val nextFarmSmartMap = when {
+            patch.has("farmSmartMap") -> patch.optBoolean("farmSmartMap", farmSmartMap) || rawFarmMap == "__SMART__"
+            patch.has("farmMap") -> rawFarmMap == "__SMART__"
+            else -> farmSmartMap || rawFarmMap == "__SMART__"
+        }
+        val nextFarmAutoByLevel = if (nextFarmSmartMap) {
+            false
+        } else if (patch.has("farmAutoByLevel")) {
+            patch.optBoolean("farmAutoByLevel", farmAutoByLevel)
+        } else {
+            farmAutoByLevel
+        }
+        val nextFarmMap = if (nextFarmSmartMap) "__SMART__" else rawFarmMap
         return copy(
             on = if (patch.has("on")) patch.optBoolean("on", on) else on,
             theGiaoDich = nextTgd,
@@ -238,7 +254,7 @@ data class AutoConfig(
             wb = if (patch.has("wb")) patch.optBoolean("wb", wb) else wb,
             afterDailyEnabled = if (patch.has("afterDailyEnabled")) patch.optBoolean("afterDailyEnabled", afterDailyEnabled) else afterDailyEnabled,
             afterDailyFarm = if (patch.has("afterDailyFarm")) patch.optBoolean("afterDailyFarm", afterDailyFarm) else afterDailyFarm,
-            farmMap = if (patch.has("farmMap")) patch.optString("farmMap", farmMap) else farmMap,
+            farmMap = nextFarmMap,
             thap = if (patch.has("thap")) patch.optBoolean("thap", thap) else thap,
             thapAfterMode = normalizeTowerMode(if (patch.has("thapAfterMode")) patch.optString("thapAfterMode", thapAfterMode) else thapAfterMode),
             thapNeDon = if (patch.has("thapNeDon")) patch.optBoolean("thapNeDon", thapNeDon) else thapNeDon,
@@ -277,7 +293,8 @@ data class AutoConfig(
             buyQtyLdt = if (patch.has("buyQtyLdt")) patch.optInt("buyQtyLdt", buyQtyLdt).coerceIn(1, 100) else buyQtyLdt,
             autoBuyKnbQty = if (patch.has("autoBuyKnbQty")) patch.optInt("autoBuyKnbQty", autoBuyKnbQty).coerceIn(0, 1000) else autoBuyKnbQty,
             autoRewards = if (patch.has("autoRewards")) patch.optBoolean("autoRewards", autoRewards) else autoRewards,
-            farmAutoByLevel = if (patch.has("farmAutoByLevel")) patch.optBoolean("farmAutoByLevel", farmAutoByLevel) else farmAutoByLevel,
+            farmAutoByLevel = nextFarmAutoByLevel,
+            farmSmartMap = nextFarmSmartMap,
             towerKiteMode = if (patch.has("towerKiteMode")) patch.optString("towerKiteMode", towerKiteMode) else towerKiteMode,
             autoSellTown = false,
             evChristmasCheckIn = if (patch.has("evChristmasCheckIn")) patch.optBoolean("evChristmasCheckIn", evChristmasCheckIn) else evChristmasCheckIn,

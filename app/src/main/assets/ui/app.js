@@ -591,10 +591,16 @@ function captureActiveTabIntoDraft() {
       }
       const fmEl = document.getElementById('aFarmMap');
       if (fmEl) {
-        if (fmEl.value === '__AUTO__') {
+        if (fmEl.value === '__SMART__') {
+          ac.farmSmartMap = true;
+          ac.farmAutoByLevel = false;
+          ac.farmMap = '__SMART__';
+        } else if (fmEl.value === '__AUTO__') {
+          ac.farmSmartMap = false;
           ac.farmAutoByLevel = true;
           ac.farmMap = '__AUTO__';
         } else if (fmEl.value.includes(':')) {
+          ac.farmSmartMap = false;
           ac.farmAutoByLevel = false;
           const [z, a] = fmEl.value.split(':').map((n) => Math.max(0, Number(n) || 0));
           ac.farmZone = z;
@@ -751,12 +757,14 @@ function renderAutoTab(body, acc) {
   const afterMode = ac.afterDailyMode === 'tower' || ac.thap ? 'TOWER' : 'FARM';
   const curZone = Number(ac.farmZone ?? 0) || 0;
   const curAlt = Number(ac.farmAlt ?? 0) || 0;
-  const isAutoLv = ac.farmAutoByLevel !== false || ac.farmMap === '__AUTO__';
+  const isSmartMap = Boolean(ac.farmSmartMap) || ac.farmMap === '__SMART__';
+  const isAutoLv = !isSmartMap && (ac.farmAutoByLevel !== false || ac.farmMap === '__AUTO__');
   const mapOptsHtml = [
+    `<option value="__SMART__" ${isSmartMap ? 'selected' : ''}>🧠 Chọn map thông minh (nhảy sớm từ Lv.x7)</option>`,
     `<option value="__AUTO__" ${isAutoLv ? 'selected' : ''}>⚡ Tự đổi theo cấp (trong game)</option>`,
     ...DSTK_FARM_MAPS.map((m) => {
       const val = `${m.zone}:${m.alt}`;
-      const sel = (!isAutoLv && m.zone === curZone && m.alt === curAlt) ? 'selected' : '';
+      const sel = (!isSmartMap && !isAutoLv && m.zone === curZone && m.alt === curAlt) ? 'selected' : '';
       return `<option value="${val}" ${sel}>${esc(m.name)}</option>`;
     })
   ].join('');

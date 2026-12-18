@@ -153,6 +153,7 @@
       doWeeklyBoss: true,     // Boss tuần (wb)
       afterDailyMode: 'farm', // 'farm' | 'tower'
       farmAutoByLevel: false, // Tự động chọn map luyện công chính theo cấp độ (cứ 10 cấp tăng 1 map 0..19)
+      farmSmartMap: false,    // Chọn map thông minh: nhảy sớm lên map kế từ Lv.x7 (vẫn đủ EXP) + tự lùi nếu chết
       farmZone: 0,
       farmAlt: 0,
       mainSkillName: '',      // Chọn skill 90/150 để nhận diện MELEE / RANGED
@@ -246,6 +247,7 @@
         doWeeklyBoss: true,
         afterDailyMode: 'farm',
         farmAutoByLevel: false,
+        farmSmartMap: false,
         farmZone: 0,
         farmAlt: 0,
         mainSkillName: '',
@@ -342,6 +344,10 @@
     wbFailCount: 0,
     inWeeklyBoss: false,
     autoLevelFallback: null,
+    smartMapDeaths: [],
+    smartMapFallbackUntil: 0,
+    smartMapFallbackLvl: 0,
+    smartMapLastDead: false,
     lastMapCheckAt: 0,
     lastModeSwitchAt: 0,
     lastSellAt: 0,
@@ -2089,8 +2095,68 @@
           setAction('Đang đánh quanh điểm');
           return;
         }
-        const isAutoLevel = Boolean(ap.farmAutoByLevel) || ap.farmMap === '__AUTO__';
+        const isSmartMap = Boolean(ap.farmSmartMap) || ap.farmMap === '__SMART__';
+        const isAutoLevel = !isSmartMap && (Boolean(ap.farmAutoByLevel) || ap.farmMap === '__AUTO__');
         const curLvl = Math.max(1, Number(live?.lvl) || Number(save?.lvl) || 1);
+        const baseZone = Math.min(19, Math.floor(curLvl / 10));
+        const isDeadNow = Boolean(live?.dead);
+        if (isSmartMap) {
+          const curZone = Number(live?.zone);
+          if (isDeadNow && !state.smartMapLastDead && Number.isFinite(curZone) && curZone > baseZone) {
+            state.smartMapDeaths = (state.smartMapDeaths || []).filter((ts) => now - ts < 180_000);
+            state.smartMapDeaths.push(now);
+            if (state.smartMapDeaths.length >= 2) {
+              state.smartMapFallbackUntil = now + 600_000;
+              state.smartMapFallbackLvl = curLvl;
+              state.smartMapDeaths = [];
+            }
+          }
+          state.smartMapLastDead = isDeadNow;
+          if (state.smartMapFallbackUntil > 0 && curLvl > state.smartMapFallbackLvl) {
+            state.smartMapFallbackUntil = 0;
+            state.smartMapFallbackLvl = 0;
+          }
+          const smartZone = computeSmartFarmZone(curLvl);
+          const inFallback = now < (state.smartMapFallbackUntil || 0) && curLvl <= (state.smartMapFallbackLvl || 0);
+          const wantZone = inFallback ? baseZone : smartZone;
+          const alreadyOnSmartMap =
+            live &&
+            live.zone !== null &&
+            !live.town &&
+            !live.inDg &&
+            !live.inTower &&
+            live.zone === wantZone &&
+            (Number(live.alt) || 0) === 0;
+          if (!alreadyOnSmartMap && now - state.lastMapCheckAt > 6000) {
+            state.lastMapCheckAt = now;
+            const actions = window.__VLM_GAME_ACTIONS__;
+            let switched = false;
+            try {
+              if (actions && typeof actions.selectZone === 'function') {
+                const res = actions.selectZone(wantZone, 0, false);
+                if (res && res.ok) switched = true;
+              }
+            } catch (_) {}
+            if (!switched && !overlayBusy) {
+              try {
+                await withStealth(() => selectFarmMap(wantZone, 0));
+                switched = true;
+              } catch (_) {}
+            }
+            if (!switched && wantZone > baseZone) {
+              state.smartMapFallbackUntil = now + 600_000;
+              state.smartMapFallbackLvl = curLvl;
+            }
+          }
+          const mapSuffix = live?.mapName ? ': ' + live.mapName : '';
+          setAction(
+            inFallback
+              ? `Đang Luyện công (Map thông minh · Lv.${curLvl} · tạm lùi an toàn${mapSuffix})`
+              : `Đang Luyện công (Map thông minh · Lv.${curLvl}${mapSuffix})`
+          );
+          return;
+        }
+        state.smartMapLastDead = isDeadNow;
         if (isAutoLevel) {
           const actions = window.__VLM_GAME_ACTIONS__;
           if (live && live.autoMap === false && now - state.lastMapCheckAt > 6000) {
@@ -2639,11 +2705,15 @@
       window.__VLM_COMBAT_RANGE__ = resolveCombatRange();
       if (state.config.autopilot.enabled ||
           prevAp.farmAutoByLevel !== nextAp.farmAutoByLevel ||
+          prevAp.farmSmartMap !== nextAp.farmSmartMap ||
           prevAp.farmZone !== nextAp.farmZone ||
           prevAp.farmAlt !== nextAp.farmAlt) {
         // Reset mốc map để áp dụng map mới ngay khi người dùng đổi cấu hình
         state.lastMapCheckAt = 0;
         state.autoLevelFallback = null;
+        state.smartMapDeaths = [];
+        state.smartMapFallbackUntil = 0;
+        state.smartMapFallbackLvl = 0;
       }
     },
     getStatus() {
@@ -2664,10 +2734,21 @@
 })();
 
 
+  function computeSmartFarmZone(lvl) {
+    const n = Math.max(1, Number(lvl) || 1);
+    return Math.min(19, Math.floor((n + 3) / 10));
+  }
+
   // ==================== __vlmAuto ADAPTER & TELEMETRY (Clone P-A DSTK) ====================
   function mapAutoConfig(raw) {
     var c = raw && typeof raw === 'object' ? raw : {};
     var out = Object.assign({}, c);
+    if (typeof c.farmSmartMap === 'boolean') out.farmSmartMap = c.farmSmartMap;
+    if (c.farmMap === '__SMART__' || out.farmSmartMap === true) {
+      out.farmSmartMap = true;
+      out.farmAutoByLevel = false;
+      out.farmMap = '__SMART__';
+    }
     if (typeof c.enabled === 'boolean') out.enabled = c.enabled;
     else if (typeof c.on === 'boolean') out.enabled = c.on;
     if (typeof c.doDailyGifts === 'boolean') out.doDailyGifts = c.doDailyGifts;
