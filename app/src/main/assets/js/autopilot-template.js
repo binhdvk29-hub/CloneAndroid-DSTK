@@ -2325,7 +2325,16 @@
 
   async function checkChristmasEvent() {
     const ap = state.config.autopilot;
-    if (!(ap.evChristmasCheckIn || ap.evChristmasEscort || ap.evChristmasBoss || ap.evChristmasTree)) return;
+    const hasChristmasWork = Boolean(
+      ap.evChristmasCheckIn ||
+      ap.evChristmasEscort ||
+      ap.evChristmasBoss ||
+      ap.evChristmasTree ||
+      ap.evChristmasTreeHonor ||
+      ap.evChristmasContribute ||
+      (Array.isArray(ap.evChristmasShopItems) && ap.evChristmasShopItems.length > 0)
+    );
+    if (!hasChristmasWork) return;
     if (state.inWeeklyBoss || readLiveGameState(null)?.inWb) return;
     if (state.christmasBusy || state.txBusy || Date.now() < state.txCooldownUntil || state.exitingGame || !isInGame() || isGameTxBusy()) return;
 
@@ -2415,8 +2424,8 @@
         const remainToCap = Math.max(0, 770 - contributedNow);
         const wantAmt = target > 0 ? Math.max(0, target - contributedNow) : bellsNow;
         const amt = Math.min(bellsNow, remainToCap, wantAmt);
-        if (amt >= 1 && window.__VLM_REWARDS__ && typeof window.__VLM_REWARDS__.contributeChristmasTree === 'function') {
-          const cRes = await window.__VLM_REWARDS__.contributeChristmasTree(amt, s.seasonId).catch(() => null);
+        if (amt >= 1) {
+          const cRes = await bridge.runAction({ action: 'contribute', amount: amt }, s.seasonId, false).catch(() => null);
           if (cRes && cRes.ok) {
             setAction(`EV Noel: Góp ${amt} Chuông Bạc vào Cây Thông`);
             state.christmasNextCheckAt = Date.now() + 5000;

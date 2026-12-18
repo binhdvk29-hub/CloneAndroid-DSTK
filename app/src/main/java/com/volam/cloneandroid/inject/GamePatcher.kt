@@ -1289,11 +1289,12 @@ window.__VLM_REWARDS__ = {
     try {
       const idx = Number(index);
       if (!Number.isInteger(idx) || idx < 0) return { ok: false, reason: "bad_index" };
+      if (typeof m0 !== "number") return { ok: false, reason: "no_slot" };
       if (typeof localRewardBusy !== "undefined" && localRewardBusy) return { ok: false, reason: "busy" };
       if (typeof localRewardPending === "function" && localRewardPending()) return { ok: false, reason: "pending" };
       if (window.localGameStorage && window.localGameStorage.frozen) return { ok: false, reason: "frozen" };
       if (typeof localRewardAction === "function") {
-        await localRewardAction("/api/reward-wallet/event", { index: idx });
+        await localRewardAction("/api/reward-wallet/event", { slot: m0, item: idx });
         return { ok: true };
       }
       return { ok: false, reason: "no_fn" };
@@ -1305,21 +1306,9 @@ window.__VLM_REWARDS__ = {
     try {
       const amt = Math.floor(Number(amount) || 0);
       if (!Number.isSafeInteger(amt) || amt < 1) return { ok: false, reason: "bad_amount" };
-      const ctx = window.__VLM_CHRISTMAS__ && window.__VLM_CHRISTMAS__.getContext ? window.__VLM_CHRISTMAS__.getContext() : null;
-      if (!ctx || !ctx.ok) return { ok: false, reason: "not_ready" };
-      if (ctx.panelOpen || ctx.rewardBusy) return { ok: false, reason: "busy" };
-      if (typeof localRewardAction === "function") {
-        await localRewardAction("/api/events/christmas/action", {
-          action: "contribute",
-          amount: amt,
-          slot: ctx.slot,
-          accountId: ctx.accountId,
-          generation: ctx.generation,
-          seasonId: seasonId || "christmas-2026"
-        });
-        return { ok: true };
-      }
-      return { ok: false, reason: "no_fn" };
+      const bridge = window.__VLM_CHRISTMAS__;
+      if (!bridge || typeof bridge.runAction !== "function") return { ok: false, reason: "no_bridge" };
+      return await bridge.runAction({ action: "contribute", amount: amt }, seasonId || "christmas-2026", false);
     } catch (err) {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }
