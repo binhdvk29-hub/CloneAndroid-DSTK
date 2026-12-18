@@ -557,7 +557,7 @@ class ConfigStore(private val dataDir: File) {
             changed = true
         }
         if (floorToday != null && floorToday >= 0) {
-            val nextFloor = floorToday.coerceAtMost(1000)
+            val nextFloor = floorToday
             if (cur.towerFloorToday != nextFloor) {
                 cur = cur.copy(towerFloorToday = nextFloor)
                 changed = true
@@ -589,6 +589,8 @@ class ConfigStore(private val dataDir: File) {
         speedDate: String = "",
         floorToday: Int? = null,
         absFloor: Int? = null,
+        startFloorToday: Int? = null,
+        floorDate: String = "",
         nowMs: Long = System.currentTimeMillis()
     ): Boolean = synchronized(lock) {
         val idx = accounts.indexOfFirst { it.id == accId }
@@ -622,11 +624,19 @@ class ConfigStore(private val dataDir: File) {
             }
         }
         if (floorToday != null && floorToday >= 0) {
-            val nextFloor = floorToday.coerceAtMost(1000)
+            val nextFloor = floorToday
             if (nextFloor != cur.towerFloorToday) {
                 cur = cur.copy(towerFloorToday = nextFloor)
                 changed = true
             }
+        }
+        if (floorDate.isNotEmpty() && cur.towerFloorDate != floorDate) {
+            cur = cur.copy(towerFloorDate = floorDate)
+            changed = true
+        }
+        if (startFloorToday != null && startFloorToday >= 0 && cur.towerStartFloorToday != startFloorToday) {
+            cur = cur.copy(towerStartFloorToday = startFloorToday)
+            changed = true
         }
         if (absFloor != null && absFloor > 0) {
             if (absFloor != cur.towerAbsFloor) {
@@ -840,6 +850,8 @@ class ConfigStore(private val dataDir: File) {
                     farmDoneDate = "",
                     towerDoneDate = "",
                     towerFloorToday = 0,
+                    towerFloorDate = d,
+                    towerStartFloorToday = if (acc.dailyProgress.towerAbsFloor > 0) acc.dailyProgress.towerAbsFloor else -1,
                     bossHkSlotsDone = emptyList(),
                     bossHkKillsDate = d,
                     bossHkKillsToday = 0,
@@ -871,6 +883,7 @@ class ConfigStore(private val dataDir: File) {
                     towerSpeedDate = prev.towerSpeedDate,
                     towerFirstMeasureAt = prev.towerFirstMeasureAt.coerceAtLeast(0L),
                     towerSpeedSamples = prev.towerSpeedSamples.coerceAtLeast(0),
+                    towerStartFloorToday = if (prev.towerAbsFloor > 0) prev.towerAbsFloor else -1,
                     towerAbsFloor = prev.towerAbsFloor.coerceAtLeast(0),
                     lastUyThacAt = prev.lastUyThacAt.coerceAtLeast(0L),
                     bossAvgSec = prev.bossAvgSec.coerceAtLeast(0),

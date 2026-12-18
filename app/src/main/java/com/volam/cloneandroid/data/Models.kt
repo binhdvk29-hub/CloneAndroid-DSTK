@@ -536,6 +536,8 @@ data class DailyProgress(
     val towerFirstMeasureAt: Long = 0L,
     val towerSpeedSamples: Int = 0,
     val towerFloorToday: Int = 0,
+    val towerFloorDate: String = "",
+    val towerStartFloorToday: Int = -1,
     val towerAbsFloor: Int = 0,
     val lastUyThacAt: Long = 0L,
     val bossAvgSec: Int = 0,
@@ -560,6 +562,8 @@ data class DailyProgress(
         put("towerFirstMeasureAt", towerFirstMeasureAt)
         put("towerSpeedSamples", towerSpeedSamples)
         put("towerFloorToday", towerFloorToday)
+        put("towerFloorDate", towerFloorDate)
+        put("towerStartFloorToday", towerStartFloorToday)
         put("towerAbsFloor", towerAbsFloor)
         put("lastUyThacAt", lastUyThacAt)
         put("bossAvgSec", bossAvgSec)
@@ -602,7 +606,9 @@ data class DailyProgress(
                 towerSpeedDate = obj.optString("towerSpeedDate", ""),
                 towerFirstMeasureAt = obj.optLong("towerFirstMeasureAt", 0L).coerceAtLeast(0L),
                 towerSpeedSamples = obj.optInt("towerSpeedSamples", 0).coerceAtLeast(0),
-                towerFloorToday = obj.optInt("towerFloorToday", 0).coerceIn(0, 1000),
+                towerFloorToday = obj.optInt("towerFloorToday", 0).coerceAtLeast(0),
+                towerFloorDate = obj.optString("towerFloorDate", ""),
+                towerStartFloorToday = if (obj.has("towerStartFloorToday") && !obj.isNull("towerStartFloorToday")) obj.optInt("towerStartFloorToday", -1) else -1,
                 towerAbsFloor = obj.optInt("towerAbsFloor", 0).coerceAtLeast(0),
                 lastUyThacAt = obj.optLong("lastUyThacAt", 0L).coerceAtLeast(0L),
                 bossAvgSec = obj.optInt("bossAvgSec", 0).coerceAtLeast(0),
@@ -890,6 +896,9 @@ data class WorkerRuntimeState(
     var towerMeasureStartFloor: Int = -1,
     var towerLatestFloor: Int = -1,
     var towerAbsFloor: Int = 0,
+    var towerStartFloorToday: Int = -1,
+    var towerLastInTowerFloor: Int = 0,
+    var towerClearedToday: Int = 0,
     var towerTrackDate: String = "",
     var towerLiveFpm: Double = -1.0,
     var towerSampleReady: Boolean = false,

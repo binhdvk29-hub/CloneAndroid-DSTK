@@ -818,13 +818,46 @@ class CoordinatorService : Service() {
     private fun updateTowerSpeedTracker(accountId: String, rt: WorkerRuntimeState, tel: JSONObject) {
         val vnDate = getVnClock().vnDate
         val now = System.currentTimeMillis()
+        val rawBest = if (tel.has("towerBest") && !tel.isNull("towerBest")) tel.optInt("towerBest", 0).coerceAtLeast(0) else 0
+        val rawCur = if (tel.has("towerCurFloor") && !tel.isNull("towerCurFloor")) tel.optInt("towerCurFloor", 0).coerceAtLeast(0) else 0
+        val rawLegacyFloor = if (tel.has("towerFloor") && !tel.isNull("towerFloor")) tel.optInt("towerFloor", 0).coerceAtLeast(0) else 0
+        val rawAbs = maxOf(rawBest, rawCur, rawLegacyFloor)
+
+        val acc = store.getAccount(accountId)
         if (rt.towerTrackDate.isNotEmpty() && rt.towerTrackDate != vnDate) {
-            rt.towerLatestFloor = -1
+            val nextStart = if (rawAbs > 0) rawAbs else (if (rt.towerAbsFloor > 0) rt.towerAbsFloor else (acc?.dailyProgress?.towerAbsFloor ?: 0))
+            rt.towerLatestFloor = 0
+            rt.towerStartFloorToday = if (nextStart > 0) nextStart else -1
+            rt.towerLastInTowerFloor = 0
+            rt.towerClearedToday = 0
             rt.towerMeasureStartAt = 0L
             rt.towerMeasureStartFloor = -1
             rt.towerLiveFpm = -1.0
             rt.towerSampleReady = false
-            rt.lastTowerMetricPersistAt = 0L
+            rt.lastTowerMetricPersistAt = now
+            store.updateAccountTowerMetrics(
+                accId = accountId,
+                floorToday = 0,
+                absFloor = if (rawAbs > 0) rawAbs else null,
+                startFloorToday = if (rt.towerStartFloorToday >= 0) rt.towerStartFloorToday else null,
+                floorDate = vnDate,
+                nowMs = now
+            )
+        } else if (rt.towerTrackDate.isEmpty() && acc != null) {
+            if (acc.dailyProgress.towerFloorDate == vnDate) {
+                if (acc.dailyProgress.towerStartFloorToday >= 0) {
+                    rt.towerStartFloorToday = acc.dailyProgress.towerStartFloorToday
+                }
+                if (acc.dailyProgress.towerFloorToday > 0) {
+                    rt.towerClearedToday = acc.dailyProgress.towerFloorToday
+                    rt.towerLatestFloor = acc.dailyProgress.towerFloorToday
+                }
+            } else {
+                val baseline = if (rawAbs > 0) rawAbs else acc.dailyProgress.towerAbsFloor
+                rt.towerStartFloorToday = if (baseline > 0) baseline else -1
+                rt.towerClearedToday = 0
+                rt.towerLatestFloor = 0
+            }
         }
         rt.towerTrackDate = vnDate
 
@@ -835,14 +868,24 @@ class CoordinatorService : Service() {
         val rawToday = if (tel.has("towerToday") && !tel.isNull("towerToday") && tel.optInt("towerToday", -1) >= 0) {
             tel.optInt("towerToday", -1).coerceAtMost(towerMax)
         } else -1
-        val rawAbs = if (tel.has("towerFloor") && !tel.isNull("towerFloor") && tel.optInt("towerFloor", -1) > 0) {
-            tel.optInt("towerFloor", 0)
-        } else -1
         if (rawAbs > 0) {
             rt.towerAbsFloor = rawAbs
+            if (rt.towerStartFloorToday < 0) {
+                rt.towerStartFloorToday = rawAbs
+            }
         }
 
-        val acc = store.getAccount(accountId)
+        val inTowerNow = tel.optBoolean("inTower", false)
+        if (inTowerNow && rawCur > 0) {
+            if (rt.towerLastInTowerFloor > 0 && rawCur > rt.towerLastInTowerFloor) {
+                val step = (rawCur - rt.towerLastInTowerFloor).coerceAtMost(20)
+                rt.towerClearedToday = rt.towerClearedToday + step
+            }
+            rt.towerLastInTowerFloor = rawCur
+        } else if (!inTowerNow) {
+            rt.towerLastInTowerFloor = 0
+        }
+
         if (serverConfirmed && rawToday in 0 until towerMax) {
             if (acc != null && (acc.dailyProgress.towerDoneDate == vnDate || acc.dailyProgress.towerFloorToday >= towerMax)) {
                 store.clearAccountTowerDone(
@@ -854,50 +897,59 @@ class CoordinatorService : Service() {
             }
         }
 
-        val isTrulyDone = if (serverConfirmed) {
-            rawToday >= towerMax
-        } else {
-            tel.optBoolean("towerDone", false) || (rawToday >= 0 && rawToday >= towerMax)
-        }
-
-        if (isTrulyDone) {
+        if (serverConfirmed && rawToday >= towerMax) {
             rt.towerLatestFloor = towerMax
             store.updateAccountTowerMetrics(
                 accId = accountId,
                 floorToday = towerMax,
                 absFloor = if (rawAbs > 0) rawAbs else null,
+                startFloorToday = if (rt.towerStartFloorToday >= 0) rt.towerStartFloorToday else null,
+                floorDate = vnDate,
                 nowMs = now
             )
             store.markAccountTowerDone(accountId, vnDate)
             return
         }
 
-        if (rawToday >= 0) {
-            rt.towerLatestFloor = rawToday
-            if (!tel.optBoolean("inTower", false) && acc != null && acc.dailyProgress.towerFloorToday != rawToday &&
-                (rt.lastTowerMetricPersistAt == 0L || (now - rt.lastTowerMetricPersistAt) >= 30_000L)
-            ) {
-                rt.lastTowerMetricPersistAt = now
-                store.updateAccountTowerMetrics(
-                    accId = accountId,
-                    floorToday = rawToday,
-                    absFloor = if (rawAbs > 0) rawAbs else null,
-                    nowMs = now
-                )
-            }
+        val deltaFromStart = if (rawAbs > 0 && rt.towerStartFloorToday >= 0) {
+            (rawAbs - rt.towerStartFloorToday).coerceAtLeast(0)
+        } else 0
+        val effectiveToday = if (serverConfirmed && rawToday >= 0) {
+            rawToday
+        } else {
+            maxOf(rt.towerClearedToday, deltaFromStart)
         }
 
-        if (!tel.optBoolean("inTower", false) || rawToday < 0) return
+        rt.towerLatestFloor = effectiveToday
+        val needPersistImmediate = acc == null ||
+            (rawAbs > 0 && acc.dailyProgress.towerAbsFloor != rawAbs) ||
+            (acc.dailyProgress.towerFloorDate != vnDate) ||
+            (acc.dailyProgress.towerFloorToday != effectiveToday)
+        if (needPersistImmediate && (!inTowerNow || rt.lastTowerMetricPersistAt == 0L || (now - rt.lastTowerMetricPersistAt) >= 10_000L || effectiveToday > (acc?.dailyProgress?.towerFloorToday ?: 0))) {
+            rt.lastTowerMetricPersistAt = now
+            store.updateAccountTowerMetrics(
+                accId = accountId,
+                floorToday = effectiveToday,
+                absFloor = if (rawAbs > 0) rawAbs else null,
+                startFloorToday = if (rt.towerStartFloorToday >= 0) rt.towerStartFloorToday else null,
+                floorDate = vnDate,
+                nowMs = now
+            )
+        }
 
-        if (rt.towerMeasureStartAt == 0L || rawToday < rt.towerMeasureStartFloor) {
+        if (!inTowerNow) return
+
+        if (rt.towerMeasureStartAt == 0L || effectiveToday < rt.towerMeasureStartFloor) {
             rt.towerMeasureStartAt = now
-            rt.towerMeasureStartFloor = rawToday
+            rt.towerMeasureStartFloor = effectiveToday
             rt.towerLiveFpm = -1.0
             rt.towerSampleReady = false
             store.updateAccountTowerMetrics(
                 accId = accountId,
-                floorToday = rawToday,
+                floorToday = effectiveToday,
                 absFloor = if (rawAbs > 0) rawAbs else null,
+                startFloorToday = if (rt.towerStartFloorToday >= 0) rt.towerStartFloorToday else null,
+                floorDate = vnDate,
                 nowMs = now
             )
             return
@@ -905,7 +957,7 @@ class CoordinatorService : Service() {
 
         val elapsedMs = now - rt.towerMeasureStartAt
         if (elapsedMs >= TOWER_SAMPLE_MS) {
-            val gained = (rawToday - rt.towerMeasureStartFloor.coerceAtLeast(0)).coerceAtLeast(0)
+            val gained = (effectiveToday - rt.towerMeasureStartFloor.coerceAtLeast(0)).coerceAtLeast(0)
             val fpm = (kotlin.math.round((gained.toDouble() / (elapsedMs.toDouble() / 60_000.0)) * 100.0) / 100.0).coerceAtMost(120.0)
             rt.towerLiveFpm = fpm
             rt.towerSampleReady = true
@@ -915,19 +967,13 @@ class CoordinatorService : Service() {
                     accId = accountId,
                     speedFpm = fpm,
                     speedDate = vnDate,
-                    floorToday = rawToday,
+                    floorToday = effectiveToday,
                     absFloor = if (rawAbs > 0) rawAbs else null,
+                    startFloorToday = if (rt.towerStartFloorToday >= 0) rt.towerStartFloorToday else null,
+                    floorDate = vnDate,
                     nowMs = now
                 )
             }
-        } else if (rt.lastTowerMetricPersistAt == 0L || (now - rt.lastTowerMetricPersistAt) >= 60_000L) {
-            rt.lastTowerMetricPersistAt = now
-            store.updateAccountTowerMetrics(
-                accId = accountId,
-                floorToday = rawToday,
-                absFloor = if (rawAbs > 0) rawAbs else null,
-                nowMs = now
-            )
         }
     }
 
@@ -2364,6 +2410,7 @@ class CoordinatorService : Service() {
                 put("towerLiveFpm", rt.towerLiveFpm)
                 put("towerLatestFloor", rt.towerLatestFloor)
                 put("towerAbsFloor", rt.towerAbsFloor)
+                put("towerStartFloorToday", rt.towerStartFloorToday)
                 put("towerSampleReady", rt.towerSampleReady)
                 put("heapMb", rt.heapMb)
                 put("startedAt", rt.startedAt ?: JSONObject.NULL)

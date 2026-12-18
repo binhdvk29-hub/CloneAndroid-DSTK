@@ -2837,7 +2837,9 @@
           ? (live.dgRunsLeft <= 0 ? 'Xong' : ('Còn ' + live.dgRunsLeft))
           : (st && typeof st.pbDone === 'boolean' ? (st.pbDone ? 'Xong' : 'Chưa') : '');
         var stSum = live && typeof live.lb === 'number' ? ('LB:' + live.lb) : '';
-        var tFloor = (live && typeof live.towerFloor === 'number') ? live.towerFloor : (st && typeof st.towerFloor === 'number' ? st.towerFloor : 0);
+        var tBest = (live && typeof live.towerBest === 'number') ? live.towerBest : 0;
+        var tCur = (live && typeof live.towerCurFloor === 'number') ? live.towerCurFloor : 0;
+        var tFloor = tCur > 0 ? tCur : Math.max(tBest, (live && typeof live.towerFloor === 'number') ? live.towerFloor : (st && typeof st.towerFloor === 'number' ? st.towerFloor : 0));
         var tMax = (live && typeof live.towerMax === 'number') ? live.towerMax : 0;
 
         var xmasCache = window.__VLM_CHRISTMAS_CACHE__ || null;
@@ -2851,6 +2853,9 @@
           knbSummary: knbSum,
           pbSummary: pbSum,
           stSummary: stSum,
+          inTower: Boolean(live && live.inTower),
+          towerBest: tBest,
+          towerCurFloor: tCur,
           towerFloor: tFloor,
           towerMax: tMax,
           tokens: live && typeof live.tokens === 'number' ? live.tokens : null,

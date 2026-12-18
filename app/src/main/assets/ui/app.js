@@ -375,9 +375,19 @@ function buildActivitySummary(acc) {
     tags.push(`<span class="badge-mini info" title="Đang bật màn hình đen + giảm lowFx">🌑</span>`);
   }
   const liveFpm = (typeof rt.towerLiveFpm === 'number' && rt.towerLiveFpm >= 0) ? rt.towerLiveFpm : Number(acc.dailyProgress?.towerSpeedFpm || 0);
-  const floorNum = (typeof rt.towerLatestFloor === 'number' && rt.towerLatestFloor >= 0) ? rt.towerLatestFloor : Number(acc.dailyProgress?.towerFloorToday || 0);
-  if (wantsTower || floorNum > 0) {
-    tags.push(`<span class="badge-mini info">Tháp ${floorNum}${liveFpm > 0 ? ` (${liveFpm}t/p)` : ''}</span>`);
+  const absFloor = Math.max(
+    Number(rt.towerAbsFloor || 0),
+    Number(acc.dailyProgress?.towerAbsFloor || 0),
+    Number(tel.towerBest || 0),
+    Number(tel.towerFloor || 0)
+  );
+  const todayFloor = (typeof rt.towerLatestFloor === 'number' && rt.towerLatestFloor >= 0)
+    ? rt.towerLatestFloor
+    : Number(acc.dailyProgress?.towerFloorToday || 0);
+  const startFloor = Number(acc.dailyProgress?.towerStartFloorToday ?? rt.towerStartFloorToday ?? -1);
+  const towerTip = `Tháp thật trong game: Tầng ${absFloor} · Leo được hôm nay: +${todayFloor} tầng${startFloor >= 0 ? ` (mốc đầu ngày: Tầng ${startFloor})` : ''}${liveFpm > 0 ? ` · Tốc độ: ${liveFpm} tầng/phút` : ''} (tự reset 00:00)`;
+  if (wantsTower || absFloor > 0 || todayFloor > 0) {
+    tags.push(`<span class="badge-mini info" title="${esc(towerTip)}">🗼 Tầng ${absFloor}${todayFloor > 0 ? ` (+${todayFloor})` : ''}${liveFpm > 0 ? ` · ${liveFpm}t/p` : ''}</span>`);
   }
 
   const parts = [];
@@ -392,9 +402,13 @@ function buildActivitySummary(acc) {
   if (tel.bossHoangKim) parts.push(`HK:${tel.bossHoangKim}`);
 
   const plainText = parts.join(' · ') || (rt.error ? `Lỗi: ${rt.error}` : '—');
+  const titleParts = [...parts];
+  if (absFloor > 0 || todayFloor > 0) {
+    titleParts.push(`Tháp: Tầng ${absFloor} (+${todayFloor} hôm nay)`);
+  }
   return {
     html: `${tags.join('')}${esc(plainText)}`,
-    title: parts.join(' | ') || plainText
+    title: titleParts.join(' | ') || plainText
   };
 }
 
@@ -742,7 +756,7 @@ function renderBasicTab(body, acc) {
         <div>Đổi KNB ngày: <b>${esc(tel.knbSummary || String(acBasic.autoBuyKnbQty ?? acBasic.knbMua ?? 0))}</b></div>
         <div>Sát Thủ &amp; Phong Lăng Độ: <b>${esc(tel.stSummary || (acBasic.doAssassinBoat !== false ? 'Bật' : 'Tắt'))}</b></div>
         <div>Boss Hoàng Kim: <b>${acBasic.doWorldBossHk !== false ? '12h &amp; 20h' : 'Tắt'}</b></div>
-        <div>Leo Tháp: <b>Tầng ${acc.dailyProgress?.towerFloorToday || 0}</b></div>
+        <div>Leo Tháp: <b>Tầng ${Math.max(Number(acc.runtime?.towerAbsFloor || 0), Number(acc.dailyProgress?.towerAbsFloor || 0))}</b> <span class="note">(Hôm nay: <b>+${(typeof acc.runtime?.towerLatestFloor === 'number' && acc.runtime.towerLatestFloor >= 0) ? acc.runtime.towerLatestFloor : (acc.dailyProgress?.towerFloorToday || 0)} tầng</b>)</span></div>
       </div>
     </fieldset>
   `;

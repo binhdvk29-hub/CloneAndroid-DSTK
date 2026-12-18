@@ -722,11 +722,23 @@ window.__VLM_GAME_STATE__ = {
         ? p.eventDaily.items.slice()
         : [];
     }, []);
+    const towerBest = safe(function () {
+      const p = typeof Q === "function" ? Q() : null;
+      return Math.max(0, Math.floor(Number(p && p.stat && p.stat.towerBest) || 0));
+    }, 0);
+    const towerCurFloor = safe(function () {
+      return (typeof l !== "undefined" && l && l.tower && Number.isFinite(Number(l.tower.floor)))
+        ? Math.max(0, Math.floor(Number(l.tower.floor)))
+        : 0;
+    }, 0);
     return {
       mode: o.mode || "farm",
       autoMap: o.autoMap !== false,
       tokens: tokensCount,
       eventDailyUsed: eventDailyUsed,
+      towerBest: towerBest,
+      towerCurFloor: towerCurFloor,
+      towerFloor: towerCurFloor > 0 ? towerCurFloor : towerBest,
       zone: curZone,
       alt: curAlt,
       town: Boolean(typeof l !== "undefined" && l && l.town),
