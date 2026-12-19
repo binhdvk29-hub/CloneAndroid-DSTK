@@ -149,6 +149,8 @@
       autoCloseIdleSec: 12,
       doDailyGifts: true,     // Điểm danh + Mốc cấp + Mở rương Phúc Duyên
       doQuestHelper: true,    // Dã Tẩu / Sát Thủ
+      daTauScheduleEnabled: false, // Hẹn giờ làm Dã Tẩu riêng (loại trừ với doQuestHelper)
+      daTauScheduleTime: '08:00',  // Giờ VN (HH:MM) bắt đầu làm Dã Tẩu
       doDungeon: true,        // Phó bản (dg)
       doWeeklyBoss: true,     // Boss tuần (wb)
       afterDailyMode: 'farm', // 'farm' | 'tower'
@@ -245,6 +247,8 @@
         autoCloseIdleSec: 12,
         doDailyGifts: true,
         doQuestHelper: true,
+        daTauScheduleEnabled: false,
+        daTauScheduleTime: '08:00',
         doDungeon: true,
         doWeeklyBoss: true,
         afterDailyMode: 'farm',
@@ -1943,7 +1947,8 @@
         }
       }
 
-      // 2. Dã Tẩu / Lệnh Bài Dã Tẩu / Kẹt >30p dùng LB Hoàn Thành / Sát Thủ
+      // 2. Dã Tẩu / Hẹn giờ Dã Tẩu / Lệnh Bài Dã Tẩu / Kẹt >30p dùng LB Hoàn Thành / Sát Thủ
+      const dtEnabledNow = isDaTauActiveNow(ap);
       const dtToday = live?.dtToday != null ? live.dtToday : Number(save?.dt?.today ?? dtLimit);
       const curTaskSig = String(live?.dtTaskSig || '');
       if (!curTaskSig) {
@@ -1954,7 +1959,7 @@
         state.dtTaskSince = now;
       } else if (
         ap.autoFinishStuckDt &&
-        ap.doQuestHelper &&
+        dtEnabledNow &&
         state.dtTaskSince > 0 &&
         (now - state.dtTaskSince) >= 30 * 60 * 1000 &&
         (live?.dtFinishUsed | 0) < 50 &&
@@ -1989,7 +1994,7 @@
       const buyQtyCfg = Number(ap.buyQtyLdt) || 0;
       const useLimit = useQtyCfg > 0 ? Math.min(ldtCapMax, Math.floor(useQtyCfg)) : ldtCapMax;
       const buyLimit = buyQtyCfg > 0 ? Math.min(ldtMaxBuy, Math.floor(buyQtyCfg)) : ldtMaxBuy;
-      if (ap.doQuestHelper && ap.autoBuyLdt && ldtMuaNow < buyLimit &&
+      if (dtEnabledNow && ap.autoBuyLdt && ldtMuaNow < buyLimit &&
           (now - (state.lastLdtBuyFailAt || 0) >= 5 * 60 * 1000) &&
           !isInCombatInstance(live) && !isGameTxBusy() && now - state.lastLdtAt > 20000 && !overlayBusy) {
         const actions = window.__VLM_GAME_ACTIONS__;
@@ -2008,7 +2013,7 @@
           }
         }
       }
-      if (ap.doQuestHelper && dtToday < 140 && dtToday >= dtLimit && ap.autoUseLdt !== false &&
+      if (dtEnabledNow && dtToday < 140 && dtToday >= dtLimit && ap.autoUseLdt !== false &&
           ldtUsedNow < useLimit && (live?.ldtCount | 0) > 0 &&
           !isInCombatInstance(live) && !isGameTxBusy() && now - state.lastLdtAt > 20000 && !overlayBusy) {
         const actions = window.__VLM_GAME_ACTIONS__;
@@ -2023,7 +2028,7 @@
           }
         }
       }
-      if (ap.doQuestHelper && dtToday < dtLimit) {
+      if (dtEnabledNow && dtToday < dtLimit) {
         if (currentMode !== 'quest') {
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
             state.lastModeSwitchAt = now;
@@ -2036,7 +2041,7 @@
       }
 
       // 2b. Sau Dã Tẩu: đi nốt Sát Thủ (≤ 20 lệnh bài/ngày) & thuyền Phong Lăng Độ (game tự xử lý trong chế độ Nhiệm vụ)
-      if (ap.doQuestHelper && ap.doAssassinBoat !== false && questExtrasPending(live, now)) {
+      if ((dtEnabledNow || ap.doQuestHelper || ap.daTauScheduleEnabled) && ap.doAssassinBoat !== false && questExtrasPending(live, now)) {
         if (currentMode !== 'quest') {
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
             state.lastModeSwitchAt = now;
@@ -2809,6 +2814,17 @@
 })();
 
 
+  function isDaTauActiveNow(ap) {
+    if (ap && ap.daTauScheduleEnabled) {
+      const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(ap.daTauScheduleTime || '08:00').trim());
+      const targetMin = m ? (Number(m[1]) * 60 + Number(m[2])) : 8 * 60;
+      const vnNow = new Date(Date.now() + 7 * 3600 * 1000);
+      const curMin = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
+      return curMin >= targetMin;
+    }
+    return Boolean(ap && ap.doQuestHelper);
+  }
+
   function computeSmartFarmZone(lvl) {
     const n = Math.max(1, Number(lvl) || 1);
     return Math.min(19, Math.floor((n + 3) / 10));
@@ -2831,6 +2847,11 @@
     if (typeof c.doQuestHelper === 'boolean') out.doQuestHelper = c.doQuestHelper;
     else if (typeof c.dt === 'boolean') out.doQuestHelper = c.dt;
     else if (typeof c.doDaTau === 'boolean') out.doQuestHelper = c.doDaTau;
+    if (typeof c.daTauScheduleEnabled === 'boolean') out.daTauScheduleEnabled = c.daTauScheduleEnabled;
+    if (typeof c.daTauScheduleTime === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(c.daTauScheduleTime.trim())) {
+      out.daTauScheduleTime = c.daTauScheduleTime.trim();
+    }
+    if (out.daTauScheduleEnabled) out.doQuestHelper = false;
     if (typeof c.doDungeon === 'boolean') out.doDungeon = c.doDungeon;
     else if (typeof c.pb === 'boolean') out.doDungeon = c.pb;
     if (typeof c.doWeeklyBoss === 'boolean') out.doWeeklyBoss = c.doWeeklyBoss;

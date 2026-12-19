@@ -63,6 +63,8 @@ data class AutoConfig(
     val characterSlot: Int = 0,
     val doDailyGifts: Boolean = true,
     val doQuestHelper: Boolean = true,
+    val daTauScheduleEnabled: Boolean = false,
+    val daTauScheduleTime: String = "08:00",
     val doDungeon: Boolean = true,
     val doWeeklyBoss: Boolean = false,
     val doWorldBossHk: Boolean = true,
@@ -158,6 +160,8 @@ data class AutoConfig(
         put("characterSlot", characterSlot)
         put("doDailyGifts", doDailyGifts)
         put("doQuestHelper", doQuestHelper)
+        put("daTauScheduleEnabled", daTauScheduleEnabled)
+        put("daTauScheduleTime", daTauScheduleTime)
         put("doDungeon", doDungeon)
         put("doWeeklyBoss", doWeeklyBoss)
         put("doWorldBossHk", doWorldBossHk)
@@ -236,11 +240,16 @@ data class AutoConfig(
             farmAutoByLevel
         }
         val nextFarmMap = if (nextFarmSmartMap) "__SMART__" else rawFarmMap
+        val rawDtSchedEn = if (patch.has("daTauScheduleEnabled")) patch.optBoolean("daTauScheduleEnabled", daTauScheduleEnabled) else daTauScheduleEnabled
+        val rawDtSchedTime = (if (patch.has("daTauScheduleTime")) patch.optString("daTauScheduleTime", daTauScheduleTime) else daTauScheduleTime).trim()
+        val nextDtSchedTime = if (Regex("^([01]\\d|2[0-3]):([0-5]\\d)$").matches(rawDtSchedTime)) rawDtSchedTime else "08:00"
+        val nextDoQuestHelper = if (rawDtSchedEn) false else (if (patch.has("doQuestHelper")) patch.optBoolean("doQuestHelper", doQuestHelper) else doQuestHelper)
+        val nextDt = if (rawDtSchedEn) false else (if (patch.has("dt")) patch.optBoolean("dt", dt) else dt)
         return copy(
             on = if (patch.has("on")) patch.optBoolean("on", on) else on,
             theGiaoDich = nextTgd,
             theGiaoDichPendingPush = nextTgdPending,
-            dt = if (patch.has("dt")) patch.optBoolean("dt", dt) else dt,
+            dt = nextDt,
             ldtMua = if (patch.has("ldtMua")) patch.optBoolean("ldtMua", ldtMua) else ldtMua,
             k2k = if (patch.has("k2k")) patch.optInt("k2k", k2k) else k2k,
             pd = if (patch.has("pd")) patch.optBoolean("pd", pd) else pd,
@@ -287,7 +296,9 @@ data class AutoConfig(
             preferredServer = if (patch.has("preferredServer")) patch.optString("preferredServer", preferredServer).trim() else preferredServer,
             characterSlot = if (patch.has("characterSlot")) patch.optInt("characterSlot", characterSlot).coerceIn(0, 2) else characterSlot,
             doDailyGifts = if (patch.has("doDailyGifts")) patch.optBoolean("doDailyGifts", doDailyGifts) else doDailyGifts,
-            doQuestHelper = if (patch.has("doQuestHelper")) patch.optBoolean("doQuestHelper", doQuestHelper) else doQuestHelper,
+            doQuestHelper = nextDoQuestHelper,
+            daTauScheduleEnabled = rawDtSchedEn,
+            daTauScheduleTime = nextDtSchedTime,
             doDungeon = if (patch.has("doDungeon")) patch.optBoolean("doDungeon", doDungeon) else doDungeon,
             doWeeklyBoss = if (patch.has("doWeeklyBoss")) patch.optBoolean("doWeeklyBoss", doWeeklyBoss) else doWeeklyBoss,
             doWorldBossHk = if (patch.has("doWorldBossHk")) patch.optBoolean("doWorldBossHk", doWorldBossHk) else doWorldBossHk,

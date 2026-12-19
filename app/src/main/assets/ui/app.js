@@ -553,6 +553,16 @@ function captureActiveTabIntoDraft() {
       ac.enabled = Boolean(ac.on);
       ck('aQua', 'doDailyGifts'); ac.qua = ac.doDailyGifts;
       ck('aDt', 'doQuestHelper'); ac.dt = ac.doQuestHelper;
+      ck('aDtSched', 'daTauScheduleEnabled');
+      const dtSchedTimeEl = document.getElementById('aDtSchedTime');
+      if (dtSchedTimeEl) {
+        const tv = String(dtSchedTimeEl.value || '08:00').trim();
+        ac.daTauScheduleTime = /^([01]\d|2[0-3]):([0-5]\d)$/.test(tv) ? tv : '08:00';
+      }
+      if (ac.daTauScheduleEnabled) {
+        ac.doQuestHelper = false;
+        ac.dt = false;
+      }
       ck('aUseLdt', 'autoUseLdt');
       ck('aLdtMua', 'autoBuyLdt'); ac.ldtMua = ac.autoBuyLdt;
       ck('aFinishStuckDt', 'autoFinishStuckDt');
@@ -791,10 +801,15 @@ function renderAutoTab(body, acc) {
       <fieldset><legend>Hoạt động ngày (volamidle.vn) · ${esc(acc.charName || acc.username)}</legend>
         <label class="ck"><input type="checkbox" id="aOn" ${ac.on !== false ? 'checked' : ''} /> Bật AutoPilot cho tài khoản này</label>
         <label class="ck"><input type="checkbox" id="aQua" ${ac.doDailyGifts !== false ? 'checked' : ''} /> Điểm danh, Mốc cấp &amp; Rương Phúc Duyên</label>
-        <label class="ck"><input type="checkbox" id="aDt" ${ac.doQuestHelper !== false ? 'checked' : ''} /> Dã Tẩu</label>
+        <label class="ck"><input type="checkbox" id="aDt" ${(!ac.daTauScheduleEnabled && ac.doQuestHelper !== false) ? 'checked' : ''} /> Dã Tẩu</label>
+        <div class="form-row">
+          <label class="ck" style="margin:0"><input type="checkbox" id="aDtSched" ${ac.daTauScheduleEnabled ? 'checked' : ''} /> ⏰ Hẹn giờ làm Dã Tẩu:</label>
+          <input type="time" id="aDtSchedTime" value="${esc(ac.daTauScheduleTime || '08:00')}" style="width:92px" />
+          <span class="note" style="margin:0">(giờ VN)</span>
+        </div>
         <label class="ck" style="margin-left:14px;"><input type="checkbox" id="aFinishStuckDt" ${ac.autoFinishStuckDt ? 'checked' : ''} /> ⏱️ Kẹt Dã Tẩu &gt;30p tự mua &amp; dùng LB Hoàn Thành</label>
         <div class="form-row">
-          <label class="ck" style="margin:0"><input type="checkbox" id="aUseLdt" ${ac.autoUseLdt !== false ? 'checked' : ''} /> Dùng LĐT:</label>
+          <label class="ck" style="margin:0"><input type="checkbox" id="aUseLdt" ${ac.autoUseLdt !== false ? 'checked' : ''} /> Dùng LBDT:</label>
           <input type="number" id="aUseLdtQty" min="0" max="100" value="${ac.useQtyLdt ?? 0}" style="width:48px" title="0 = Dùng tối đa (100 LĐT / 140 lượt)" />
           <label class="ck" style="margin:0 0 0 6px;"><input type="checkbox" id="aLdtMua" ${ac.autoBuyLdt ? 'checked' : ''} /> Mua KTC:</label>
           <input type="number" id="aLdtQty" min="0" max="100" value="${ac.buyQtyLdt ?? 1}" style="width:48px" title="0 = Mua full tối đa (100 cái)" />
@@ -886,6 +901,12 @@ function renderAutoTab(body, acc) {
       </fieldset>
     </div>
   `;
+  const aDtEl = document.getElementById('aDt');
+  const aDtSchedEl = document.getElementById('aDtSched');
+  if (aDtEl && aDtSchedEl) {
+    aDtEl.addEventListener('change', () => { if (aDtEl.checked) aDtSchedEl.checked = false; });
+    aDtSchedEl.addEventListener('change', () => { if (aDtSchedEl.checked) aDtEl.checked = false; });
+  }
 }
 
 function renderMailTab(body, acc) {
