@@ -277,6 +277,7 @@ class InspectActivity : Activity() {
         sessionJson: String
     ) {
         val ws = wv.settings
+        ws.userAgentString = JsScripts.pickDeviceProfile(accountId).ua
         ws.javaScriptEnabled = true
         ws.domStorageEnabled = true
         ws.databaseEnabled = true

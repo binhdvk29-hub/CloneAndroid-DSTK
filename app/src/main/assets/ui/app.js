@@ -2166,7 +2166,7 @@ document.getElementById('btnAddProxy').onclick = async () => {
       name: document.getElementById('pxName').value.trim(),
       scheme: document.getElementById('pxScheme')?.value || 'socks5',
       rawProxy: document.getElementById('pxRaw').value.trim(),
-      maxOnline: Number(document.getElementById('pxMax').value || 4),
+      maxOnline: Number(document.getElementById('pxMax').value || 2),
       autoPool: Boolean(document.getElementById('pxAutoPool')?.checked ?? true)
     });
     document.getElementById('pxName').value = '';

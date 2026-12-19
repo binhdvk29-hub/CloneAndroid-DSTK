@@ -444,7 +444,7 @@ fun canStartAccountOnIp(
             allowed = false,
             current = onlineSameIp,
             cap = cap,
-            reason = "Nhóm IP \"${g?.name ?: pid}\" đã đủ $onlineSameIp/$cap acc online (giới hạn game <= 4 acc/IP)."
+            reason = "Nhóm IP \"${g?.name ?: pid}\" đã đủ $onlineSameIp/$cap acc online (giới hạn game <= 2 acc/IP)."
         )
     }
     return IpGuardResult(allowed = true, current = onlineSameIp, cap = cap)

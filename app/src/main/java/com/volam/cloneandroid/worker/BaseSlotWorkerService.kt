@@ -316,6 +316,7 @@ open class BaseSlotWorkerService : Service() {
         wv.setInitialScale(100)
 
         val ws = wv.settings
+        ws.userAgentString = JsScripts.pickDeviceProfile(sess.accountId).ua
         ws.javaScriptEnabled = true
         ws.domStorageEnabled = true
         ws.databaseEnabled = false

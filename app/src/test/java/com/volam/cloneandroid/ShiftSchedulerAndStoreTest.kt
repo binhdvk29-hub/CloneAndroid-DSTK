@@ -374,7 +374,7 @@ class ShiftSchedulerAndStoreTest {
         val settings = store.getSettings()
         val groups = listOf(ProxyGroup(id = "direct", name = "Direct IP"))
 
-        // Empty running -> pick at most 4 (default phone concurrency)
+        // Empty running -> pick at most 2 (server 2 acc/IP limit)
         val plan = selectNextAccountsForDynamicQueue(
             accounts = accounts,
             runningIds = emptySet(),
@@ -382,15 +382,15 @@ class ShiftSchedulerAndStoreTest {
             settings = settings,
             vnDate = "2026-12-10"
         )
-        assertEquals(4, plan.toStart.size)
+        assertEquals(2, plan.toStart.size)
 
-        // Even if user sets maxConcurrentTabs = 12, IP guard enforces <= 8 per IP
+        // Even if user sets maxConcurrentTabs = 12, IP guard enforces <= 2 per IP
         store.updateSettings(JSONObject().put("maxConcurrentTabs", 12))
         val settings12 = store.getSettings()
         val running8 = clones.take(8)
         val ipCheck = canStartAccountOnIp(clones[8], running8, groups, settings12)
         assertFalse(ipCheck.allowed)
-        assertEquals(4, ipCheck.cap)
+        assertEquals(2, ipCheck.cap)
 
         // Main already done today, no clones left, pendingMainMailSweep = true -> wake Main in mailSweepOnly mode
         store.markAccountFarmDone(main.id, "2026-12-10")
@@ -437,9 +437,9 @@ class ShiftSchedulerAndStoreTest {
         assertEquals("RELAY_WAVE", waveA.effectiveMode)
         assertEquals(1, waveA.toStop.size)
         assertEquals(accs[0].id, waveA.toStop.first().id)
-        assertEquals(3, waveA.toStart.size) // cap=4, 1 remaining running (accs[1]) -> 3 new starts
+        assertEquals(1, waveA.toStart.size) // cap=2, 1 remaining running (accs[1]) -> 1 new start
 
-        // Method B: ALL_GROUPS_BURST (raises cap to max(baseMaxTabs=4, bossHkBurstMaxTabs=8) = 8)
+        // Method B: ALL_GROUPS_BURST (raises global cap to 8, still capped at 2 acc/IP per group)
         store.updateSettings(JSONObject().put("bossHkMode", "ALL_GROUPS_BURST"))
         val waveB = selectBossHkWavePlan(
             accounts = allAccs,
@@ -451,7 +451,7 @@ class ShiftSchedulerAndStoreTest {
         )
         assertEquals("ALL_GROUPS_BURST", waveB.effectiveMode)
         assertEquals(8, waveB.globalBossCap)
-        assertTrue(waveB.toStart.size >= 4)
+        assertEquals(2, waveB.toStart.size)
     }
 
     @Test
@@ -519,7 +519,7 @@ class ShiftSchedulerAndStoreTest {
         val store = ConfigStore(dir)
         store.load()
         val vnDate = "2026-12-10"
-        val groups = listOf(ProxyGroup(id = "direct", name = "Direct IP", maxOnline = 4))
+        val groups = listOf(ProxyGroup(id = "direct", name = "Direct IP", maxOnline = 2))
 
         val c1 = store.upsertAccount(
             JSONObject().put("id", "c1").put("username", "c1").put("role", "CLONE").put("keepRunningAfterDaily", true)
@@ -542,15 +542,15 @@ class ShiftSchedulerAndStoreTest {
         val shiftPlan = buildShiftPlan(accounts, groups, settings)
         assertEquals(listOf("c1"), shiftPlan["direct"]!!.pinnedMains.map { it.id })
 
-        // Option 1: keepRunningAfterDaily (c1) reopens FIRST, then remaining slot opens pending daily account (c4)
+        // Option 1: keepRunningAfterDaily (c1) reopens FIRST (with 1 running -> 1 slot left under 2 acc/IP)
         val q1 = selectNextAccountsForDynamicQueue(
             accounts = accounts,
-            runningIds = setOf(c2.id, c3.id),
+            runningIds = setOf(c2.id),
             proxyGroups = groups,
             settings = settings,
             vnDate = vnDate
         )
-        assertEquals(listOf(c1.id, c4.id), q1.toStart.map { it.account.id })
+        assertEquals(listOf(c1.id), q1.toStart.map { it.account.id })
 
         listOf(c2, c3, c4, c5).forEach { store.markAccountFarmDone(it.id, vnDate) }
         val q2 = selectNextAccountsForDynamicQueue(
@@ -1129,7 +1129,7 @@ class ShiftSchedulerAndStoreTest {
 
         val groups = listOf(ProxyGroup(id = "direct", name = "IP Gốc"))
         val bossPlan = selectBossHkWavePlan(listOf(bossSlow, bossFast, bossPin), emptyList(), emptySet(), groups, reloaded.getSettings(), com.volam.cloneandroid.core.BossHkWindow(true, "FIGHT", 720, "${vnDate}_720"), vnDate)
-        assertEquals(listOf("bp", "bf", "bs"), bossPlan.toStart.map { it.id })
+        assertEquals(listOf("bp", "bf"), bossPlan.toStart.map { it.id })
 
         val uiJs = listOf(File("app/src/main/assets/ui/app.js"), File("src/main/assets/ui/app.js")).first { it.exists() }.readText(Charsets.UTF_8)
         val tpl = listOf(File("app/src/main/assets/js/autopilot-template.js"), File("src/main/assets/js/autopilot-template.js")).first { it.exists() }.readText(Charsets.UTF_8)
@@ -1343,7 +1343,7 @@ class ShiftSchedulerAndStoreTest {
                 vnDate = vnDate,
                 manualPausedIds = setOf("c3_paused")
             )
-            assertEquals(listOf("m1", "c1", "c2"), planAll.toStart.map { it.account.id })
+            assertEquals(listOf("m1", "c1"), planAll.toStart.map { it.account.id })
 
             val swapPlan = selectTowerSpeedSwapPlan(
                 accounts = listOf(

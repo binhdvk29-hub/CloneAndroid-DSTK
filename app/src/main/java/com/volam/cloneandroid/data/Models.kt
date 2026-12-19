@@ -7,7 +7,7 @@ import java.text.Normalizer
 import java.util.UUID
 
 const val DEFAULT_GAME_URL = "https://volamidle.vn/"
-const val MAX_ACCOUNTS_PER_IP = 4
+const val MAX_ACCOUNTS_PER_IP = 2
 const val MAX_WORKER_SLOTS = 8
 const val DEFAULT_GITHUB_REPO = "binhdvk29-hub/CloneAndroid-DSTK"
 

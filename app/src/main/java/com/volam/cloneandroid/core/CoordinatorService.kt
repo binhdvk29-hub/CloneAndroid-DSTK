@@ -1720,7 +1720,7 @@ class CoordinatorService : Service() {
                     try { startAccount(acc.id) } catch (_: Exception) {}
                 }
             }
-            logMsg(null, "Đã khởi động điều phối Xoay Ca cố định (<= 4 acc/IP)")
+            logMsg(null, "Đã khởi động điều phối Xoay Ca cố định (<= 2 acc/IP)")
             emitState()
             return
         }
@@ -1730,7 +1730,7 @@ class CoordinatorService : Service() {
         val modeDesc = if (settings.schedulerMode == "KEEP_ALL_RUNNING") {
             "Đã khởi động điều phối Duy trì chạy tất cả các acc (tôn trọng trần IP & tab)"
         } else {
-            "Đã khởi động điều phối Cuốn Chiếu + Boss HK (<= 4 acc/IP)"
+            "Đã khởi động điều phối Cuốn Chiếu + Boss HK (<= 2 acc/IP)"
         }
         logMsg(null, modeDesc)
         emitState()
@@ -2612,7 +2612,7 @@ class CoordinatorService : Service() {
                     "Vào đánh nhưng chưa hạ kịp trong 30p (hết giờ Boss)"
                 (groupsMap[acc.proxyGroupId.ifBlank { "direct" }]?.maxOnline ?: 8) <= 0 ->
                     "Nhóm Proxy đang ngoại tuyến"
-                else -> "Chưa kịp đến lượt xoay ca 30p Boss HK (giới hạn 4 acc/IP)"
+                else -> "Chưa kịp đến lượt xoay ca 30p Boss HK (giới hạn 2 acc/IP)"
             }
             store.markAccountBossSlotMissed(acc.id, targetNorm, vnClock.vnDate, reason)
         }

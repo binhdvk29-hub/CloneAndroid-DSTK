@@ -106,6 +106,62 @@ object JsScripts {
         return "${h.substring(0, 8)}-${h.substring(8, 12)}-4${h.substring(13, 16)}-a${h.substring(17, 20)}-${h.substring(20, 32)}"
     }
 
+    data class DeviceProfile(
+        val id: String,
+        val brand: String,
+        val model: String,
+        val osVersion: String,
+        val chromeMajor: String,
+        val chromeFull: String,
+        val ua: String,
+        val platform: String,
+        val width: Int,
+        val height: Int,
+        val cores: Int,
+        val memory: Int,
+        val webglVendor: String,
+        val webglRenderer: String
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("id", id)
+            put("brand", brand)
+            put("model", model)
+            put("osVersion", osVersion)
+            put("chromeMajor", chromeMajor)
+            put("chromeFull", chromeFull)
+            put("ua", ua)
+            put("platform", platform)
+            put("width", width)
+            put("height", height)
+            put("cores", cores)
+            put("memory", memory)
+            put("webglVendor", webglVendor)
+            put("webglRenderer", webglRenderer)
+        }
+    }
+
+    private val REAL_DEVICE_PROFILES = listOf(
+        DeviceProfile("galaxy-s23", "Samsung", "SM-S911B", "14.0.0", "131", "131.0.6778.135", "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36", "Linux armv8l", 360, 780, 8, 8, "Qualcomm", "Adreno (TM) 740"),
+        DeviceProfile("galaxy-a54", "Samsung", "SM-A546E", "14.0.0", "130", "130.0.6723.107", "Mozilla/5.0 (Linux; Android 14; SM-A546E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.107 Mobile Safari/537.36", "Linux armv8l", 384, 854, 8, 8, "ARM", "Mali-G68"),
+        DeviceProfile("xiaomi-13", "Xiaomi", "2211133G", "14.0.0", "131", "131.0.6778.104", "Mozilla/5.0 (Linux; Android 14; 2211133G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.104 Mobile Safari/537.36", "Linux armv8l", 393, 873, 8, 8, "Qualcomm", "Adreno (TM) 740"),
+        DeviceProfile("redmi-note-13-pro", "Redmi", "2312DRA50G", "13.0.0", "129", "129.0.6668.100", "Mozilla/5.0 (Linux; Android 13; 2312DRA50G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.100 Mobile Safari/537.36", "Linux armv8l", 393, 873, 8, 8, "Qualcomm", "Adreno (TM) 710"),
+        DeviceProfile("oppo-reno10", "OPPO", "CPH2531", "14.0.0", "130", "130.0.6723.86", "Mozilla/5.0 (Linux; Android 14; CPH2531) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.86 Mobile Safari/537.36", "Linux armv8l", 360, 804, 8, 8, "ARM", "Mali-G68 MC4"),
+        DeviceProfile("vivo-v29", "vivo", "V2250", "13.0.0", "129", "129.0.6668.81", "Mozilla/5.0 (Linux; Android 13; V2250) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.81 Mobile Safari/537.36", "Linux armv8l", 360, 800, 8, 12, "Qualcomm", "Adreno (TM) 642L"),
+        DeviceProfile("pixel-7", "Google", "Pixel 7", "14.0.0", "131", "131.0.6778.135", "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36", "Linux armv8l", 412, 915, 8, 8, "ARM", "Mali-G710"),
+        DeviceProfile("oneplus-11", "OnePlus", "CPH2449", "14.0.0", "130", "130.0.6723.107", "Mozilla/5.0 (Linux; Android 14; CPH2449) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.107 Mobile Safari/537.36", "Linux armv8l", 412, 919, 8, 12, "Qualcomm", "Adreno (TM) 740")
+    )
+
+    fun pickDeviceProfile(accountId: String, seed: String = ""): DeviceProfile {
+        val key = "${seed.ifBlank { "dstk" }}:${accountId.ifBlank { "default" }}"
+        val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+        val raw = ((digest[0].toInt() and 0xFF) shl 24) or
+            ((digest[1].toInt() and 0xFF) shl 16) or
+            ((digest[2].toInt() and 0xFF) shl 8) or
+            (digest[3].toInt() and 0xFF)
+        val idx = ((raw.toLong() and 0xFFFFFFFFL) % REAL_DEVICE_PROFILES.size.toLong()).toInt()
+        return REAL_DEVICE_PROFILES[idx]
+    }
+
     fun buildPreloadScript(
         tabIndex: Int = 0,
         accountId: String = "",
@@ -120,6 +176,7 @@ object JsScripts {
         val sharedSeed = if (Regex("^[a-zA-Z0-9-]{8,64}$").matches(deviceIdSeed)) deviceIdSeed else ""
         val sharedSeedJson = JSONObject.quote(sharedSeed)
         val seedJson = JSONObject.quote(derivePerAccountDeviceId(sharedSeed, accountId))
+        val devProfJson = pickDeviceProfile(accountId, sharedSeed).toJson().toString()
 
         return """
 (function () {
@@ -319,6 +376,63 @@ object JsScripts {
 
   window.__PC_FORCE_SKIP_DRAW__ = ${if (disableCanvasRender) "true" else "false"};
   window.__VLM_SKIP_DRAW__ = ${if (disableCanvasRender) "true" else "false"};
+  try {
+    var dp = $devProfJson;
+    window.__pcDeviceProfile = { id: dp.id, brand: dp.brand, model: dp.model };
+    var defineNav = function (prop, val) {
+      try {
+        Object.defineProperty(Navigator.prototype, prop, { configurable: true, get: function () { return val; } });
+      } catch (eD) {}
+    };
+    defineNav('webdriver', false);
+    defineNav('userAgent', dp.ua);
+    defineNav('platform', dp.platform);
+    defineNav('language', 'vi-VN');
+    defineNav('languages', ['vi-VN', 'vi', 'en-US', 'en']);
+    defineNav('hardwareConcurrency', dp.cores);
+    defineNav('deviceMemory', dp.memory);
+    defineNav('maxTouchPoints', 5);
+    var uaBrands = [
+      { brand: 'Chromium', version: dp.chromeMajor },
+      { brand: 'Google Chrome', version: dp.chromeMajor },
+      { brand: 'Not?A_Brand', version: '99' }
+    ];
+    var uaFullBrands = [
+      { brand: 'Chromium', version: dp.chromeFull },
+      { brand: 'Google Chrome', version: dp.chromeFull },
+      { brand: 'Not?A_Brand', version: '99.0.0.0' }
+    ];
+    defineNav('userAgentData', {
+      brands: uaBrands,
+      mobile: true,
+      platform: 'Android',
+      getHighEntropyValues: function (hints) {
+        var out = { brands: uaBrands, mobile: true, platform: 'Android' };
+        if (Array.isArray(hints)) {
+          if (hints.indexOf('architecture') >= 0) out.architecture = 'arm';
+          if (hints.indexOf('bitness') >= 0) out.bitness = '64';
+          if (hints.indexOf('model') >= 0) out.model = dp.model;
+          if (hints.indexOf('platformVersion') >= 0) out.platformVersion = dp.osVersion;
+          if (hints.indexOf('uaFullVersion') >= 0) out.uaFullVersion = dp.chromeFull;
+          if (hints.indexOf('fullVersionList') >= 0) out.fullVersionList = uaFullBrands;
+          if (hints.indexOf('wow64') >= 0) out.wow64 = false;
+        }
+        return Promise.resolve(out);
+      },
+      toJSON: function () { return { brands: uaBrands, mobile: true, platform: 'Android' }; }
+    });
+    try {
+      [typeof WebGLRenderingContext !== 'undefined' ? WebGLRenderingContext : null, typeof WebGL2RenderingContext !== 'undefined' ? WebGL2RenderingContext : null].forEach(function (Gl) {
+        if (!Gl || !Gl.prototype || typeof Gl.prototype.getParameter !== 'function') return;
+        var origGlParam = Gl.prototype.getParameter;
+        Gl.prototype.getParameter = function (p) {
+          if (p === 37445) return dp.webglVendor;
+          if (p === 37446) return dp.webglRenderer;
+          return origGlParam.apply(this, arguments);
+        };
+      });
+    } catch (eGl) {}
+  } catch (eFp) {}
   try {
     var origPerfNow = performance.now.bind(performance);
     var origRaf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : null;
