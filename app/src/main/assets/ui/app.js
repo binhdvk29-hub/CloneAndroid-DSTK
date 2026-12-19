@@ -555,6 +555,7 @@ function captureActiveTabIntoDraft() {
       ck('aDt', 'doQuestHelper'); ac.dt = ac.doQuestHelper;
       ck('aUseLdt', 'autoUseLdt');
       ck('aLdtMua', 'autoBuyLdt'); ac.ldtMua = ac.autoBuyLdt;
+      ck('aFinishStuckDt', 'autoFinishStuckDt');
       ck('aSt', 'doAssassinBoat'); ac.st = ac.doAssassinBoat;
       ck('aPb', 'doDungeon'); ac.pb = ac.doDungeon;
       ck('aWb', 'doWeeklyBoss'); ac.wb = ac.doWeeklyBoss;
@@ -587,8 +588,10 @@ function captureActiveTabIntoDraft() {
       }
       const slotEl = document.getElementById('aCharSlot');
       if (slotEl) ac.characterSlot = Math.max(0, Math.min(2, Number(slotEl.value || 0)));
+      const useLdtQtyEl = document.getElementById('aUseLdtQty');
+      if (useLdtQtyEl) ac.useQtyLdt = Math.max(0, Math.min(100, Math.floor(Number(useLdtQtyEl.value || 0))));
       const ldtQtyEl = document.getElementById('aLdtQty');
-      if (ldtQtyEl) ac.buyQtyLdt = Math.max(1, Math.min(100, Math.floor(Number(ldtQtyEl.value || 1))));
+      if (ldtQtyEl) ac.buyQtyLdt = Math.max(0, Math.min(100, Math.floor(Number(ldtQtyEl.value || 0))));
       const knbEl = document.getElementById('aKnbMua');
       if (knbEl) { ac.autoBuyKnbQty = Math.max(0, Math.min(1000, Math.floor(Number(knbEl.value || 0)))); ac.knbMua = ac.autoBuyKnbQty; }
       const qTt = document.getElementById('aQtyTt'); if (qTt) ac.buyQtyTt = Math.max(1, Math.min(100, Math.floor(Number(qTt.value || 1))));
@@ -789,10 +792,13 @@ function renderAutoTab(body, acc) {
         <label class="ck"><input type="checkbox" id="aOn" ${ac.on !== false ? 'checked' : ''} /> Bật AutoPilot cho tài khoản này</label>
         <label class="ck"><input type="checkbox" id="aQua" ${ac.doDailyGifts !== false ? 'checked' : ''} /> Điểm danh, Mốc cấp &amp; Rương Phúc Duyên</label>
         <label class="ck"><input type="checkbox" id="aDt" ${ac.doQuestHelper !== false ? 'checked' : ''} /> Dã Tẩu</label>
+        <label class="ck" style="margin-left:14px;"><input type="checkbox" id="aFinishStuckDt" ${ac.autoFinishStuckDt ? 'checked' : ''} /> ⏱️ Kẹt Dã Tẩu &gt;30p tự mua &amp; dùng LB Hoàn Thành</label>
         <div class="form-row">
-          <label class="ck" style="margin:0"><input type="checkbox" id="aUseLdt" ${ac.autoUseLdt !== false ? 'checked' : ''} /> Dùng LBDT</label>
-          <label class="ck" style="margin:0 0 0 8px;"><input type="checkbox" id="aLdtMua" ${ac.autoBuyLdt ? 'checked' : ''} /> Tự mua KTC:</label>
-          <input type="number" id="aLdtQty" min="1" max="100" value="${ac.buyQtyLdt || 1}" style="width:54px" />
+          <label class="ck" style="margin:0"><input type="checkbox" id="aUseLdt" ${ac.autoUseLdt !== false ? 'checked' : ''} /> Dùng LĐT:</label>
+          <input type="number" id="aUseLdtQty" min="0" max="100" value="${ac.useQtyLdt ?? 0}" style="width:48px" title="0 = Dùng tối đa (100 LĐT / 140 lượt)" />
+          <label class="ck" style="margin:0 0 0 6px;"><input type="checkbox" id="aLdtMua" ${ac.autoBuyLdt ? 'checked' : ''} /> Mua KTC:</label>
+          <input type="number" id="aLdtQty" min="0" max="100" value="${ac.buyQtyLdt ?? 1}" style="width:48px" title="0 = Mua full tối đa (100 cái)" />
+          <span class="note" style="margin:0">(0=Max)</span>
         </div>
         <label class="ck"><input type="checkbox" id="aSt" ${ac.doAssassinBoat !== false ? 'checked' : ''} /> Sát Thủ &amp; Thuyền Phong Lăng Độ</label>
         <label class="ck"><input type="checkbox" id="aPb" ${ac.doDungeon !== false ? 'checked' : ''} /> Phó Bản hằng ngày</label>

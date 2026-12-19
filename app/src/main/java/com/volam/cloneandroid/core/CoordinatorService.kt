@@ -125,6 +125,7 @@ class CoordinatorService : Service() {
 
     private val bossTimedOutIds = Collections.synchronizedSet(HashSet<String>())
     private val manualPausedIds = Collections.synchronizedSet(HashSet<String>())
+    private val openingInspectIds = Collections.synchronizedSet(HashSet<String>())
     private val recordedMissSlotIds = Collections.synchronizedSet(HashSet<String>())
     private var bossStatsDate: String = ""
     private var bossStatsSlotId: String = ""
@@ -1385,83 +1386,93 @@ class CoordinatorService : Service() {
 
     suspend fun openVisibleInspector(accountId: String) {
         val acc = store.getAccount(accountId) ?: throw IllegalArgumentException("Không tìm thấy tài khoản")
+        if (!openingInspectIds.add(accountId)) return
         val rt = runtimeFor(accountId)
-        val wasRunning = rt.status in listOf("LOGGING_IN", "RUNNING", "TRANSFERRING")
-        val prevEffectiveGroupId = rt.effectiveProxyGroupId
-
-        rt.launchGen++
-        rt.status = "PAUSED_VISIBLE"
-        rt.phase = "VISIBLE_INSPECT"
-        rt.error = ""
-
-        var cookies = ""
-        var localJson = store.loadSessionSnapshot(accountId)?.toString() ?: "{}"
-        var sessionJson = "{}"
-
-        if (rt.slotIndex in 1..MAX_WORKER_SLOTS) {
-            val messenger = slotConns[rt.slotIndex]?.serviceMessenger
-            if (messenger != null && messenger.binder.isBinderAlive) {
-                val reqId = UUID.randomUUID().toString()
-                val def = CompletableDeferred<Bundle>()
-                pendingReplies[reqId] = def
-                try {
-                    val m = Message.obtain(null, SlotProtocol.CMD_EXPORT_INSPECT_SESSION).apply {
-                        replyTo = serviceMessenger
-                        data = Bundle().apply {
-                            putString(SlotProtocol.KEY_REQUEST_ID, reqId)
-                            putString(SlotProtocol.KEY_ACCOUNT_ID, accountId)
-                        }
-                    }
-                    messenger.send(m)
-                    val res = withTimeoutOrNull(4000L) { def.await() }
-                    if (res != null) {
-                        cookies = res.getString(SlotProtocol.KEY_COOKIES, "")
-                        localJson = res.getString(SlotProtocol.KEY_LOCAL_JSON, localJson)
-                        sessionJson = res.getString(SlotProtocol.KEY_SESSION_JSON, "{}")
-                    }
-                } catch (_: Throwable) {
-                    pendingReplies.remove(reqId)
-                }
+        try {
+            if (rt.status == "PAUSED_VISIBLE" && rt.slotIndex == 0 && workers[accountId]?.phase == "VISIBLE_INSPECT") {
+                logMsg(accountId, "Màn hình Xem đang mở sẵn — tránh mở trùng 2 phiên đăng nhập.", "warn")
+                return
             }
-            stopAccount(accountId, gracefulLogout = false)
-        }
+            val wasRunning = rt.status in listOf("LOGGING_IN", "RUNNING", "TRANSFERRING")
+            val prevEffectiveGroupId = rt.effectiveProxyGroupId
 
-        rt.status = "PAUSED_VISIBLE"
-        rt.phase = "VISIBLE_INSPECT"
-        rt.error = ""
-        emitState()
+            rt.launchGen++
+            rt.status = "PAUSED_VISIBLE"
+            rt.phase = "VISIBLE_INSPECT"
+            rt.error = ""
 
-        val settings = store.getSettings()
-        val topoInspect = getEffectiveTopology()
-        val effInspectAcc = topoInspect.accounts.find { it.id == accountId } ?: acc
-        val chosenGroupId = prevEffectiveGroupId.ifBlank { effInspectAcc.proxyGroupId.ifBlank { "direct" } }
-        val rawPg = store.listProxyGroups().find { it.id == chosenGroupId }
-        if (rawPg != null && rawPg.id != "direct" && rawPg.proxyUrl.isNotBlank()) {
-            try { socksBridge.ensureBridge(rawPg) } catch (_: Throwable) {}
-        }
-        val pg = rawPg?.let { socksBridge.getEffectiveProxyGroup(it) }
-        rt.effectiveProxyGroupId = pg?.id ?: chosenGroupId
-        emitState()
+            var cookies = ""
+            var localJson = store.loadSessionSnapshot(accountId)?.toString() ?: "{}"
+            var sessionJson = "{}"
 
-        val intent = Intent(this, InspectActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            putExtra(InspectActivity.EXTRA_ACCOUNT_ID, acc.id)
-            putExtra(InspectActivity.EXTRA_USERNAME, acc.username)
-            putExtra(InspectActivity.EXTRA_PASSWORD, acc.password)
-            putExtra(InspectActivity.EXTRA_CHAR_NAME, acc.charName)
-            putExtra(InspectActivity.EXTRA_GAME_URL, settings.gameUrl)
-            putExtra(InspectActivity.EXTRA_PROXY_URL, pg?.proxyUrl ?: "")
-            putExtra(InspectActivity.EXTRA_PROXY_USER, pg?.username ?: "")
-            putExtra(InspectActivity.EXTRA_PROXY_PASS, pg?.password ?: "")
-            putExtra(InspectActivity.EXTRA_COOKIES, cookies)
-            putExtra(InspectActivity.EXTRA_LOCAL_JSON, localJson)
-            putExtra(InspectActivity.EXTRA_SESSION_JSON, sessionJson)
-            putExtra(InspectActivity.EXTRA_AUTO_CONFIG_JSON, acc.autoConfig.toJson().toString())
-            putExtra(InspectActivity.EXTRA_TAB_INDEX, 0)
-            putExtra(InspectActivity.EXTRA_WAS_RUNNING, wasRunning)
+            if (rt.slotIndex in 1..MAX_WORKER_SLOTS) {
+                val messenger = slotConns[rt.slotIndex]?.serviceMessenger
+                if (messenger != null && messenger.binder.isBinderAlive) {
+                    val reqId = UUID.randomUUID().toString()
+                    val def = CompletableDeferred<Bundle>()
+                    pendingReplies[reqId] = def
+                    try {
+                        val m = Message.obtain(null, SlotProtocol.CMD_EXPORT_INSPECT_SESSION).apply {
+                            replyTo = serviceMessenger
+                            data = Bundle().apply {
+                                putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                                putString(SlotProtocol.KEY_ACCOUNT_ID, accountId)
+                            }
+                        }
+                        messenger.send(m)
+                        val res = withTimeoutOrNull(4000L) { def.await() }
+                        if (res != null) {
+                            cookies = res.getString(SlotProtocol.KEY_COOKIES, "")
+                            localJson = res.getString(SlotProtocol.KEY_LOCAL_JSON, localJson)
+                            sessionJson = res.getString(SlotProtocol.KEY_SESSION_JSON, "{}")
+                        }
+                    } catch (_: Throwable) {
+                        pendingReplies.remove(reqId)
+                    }
+                }
+                stopAccount(accountId, gracefulLogout = false)
+                delay(700L)
+            }
+
+            rt.status = "PAUSED_VISIBLE"
+            rt.phase = "VISIBLE_INSPECT"
+            rt.error = ""
+            emitState()
+
+            val settings = store.getSettings()
+            val topoInspect = getEffectiveTopology()
+            val effInspectAcc = topoInspect.accounts.find { it.id == accountId } ?: acc
+            val chosenGroupId = prevEffectiveGroupId.ifBlank { effInspectAcc.proxyGroupId.ifBlank { "direct" } }
+            val rawPg = store.listProxyGroups().find { it.id == chosenGroupId }
+            if (rawPg != null && rawPg.id != "direct" && rawPg.proxyUrl.isNotBlank()) {
+                try { socksBridge.ensureBridge(rawPg) } catch (_: Throwable) {}
+            }
+            val pg = rawPg?.let { socksBridge.getEffectiveProxyGroup(it) }
+            rt.effectiveProxyGroupId = pg?.id ?: chosenGroupId
+            emitState()
+
+            val intent = Intent(this, InspectActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(InspectActivity.EXTRA_ACCOUNT_ID, acc.id)
+                putExtra(InspectActivity.EXTRA_USERNAME, acc.username)
+                putExtra(InspectActivity.EXTRA_PASSWORD, acc.password)
+                putExtra(InspectActivity.EXTRA_CHAR_NAME, acc.charName)
+                putExtra(InspectActivity.EXTRA_GAME_URL, settings.gameUrl)
+                putExtra(InspectActivity.EXTRA_PROXY_URL, pg?.proxyUrl ?: "")
+                putExtra(InspectActivity.EXTRA_PROXY_USER, pg?.username ?: "")
+                putExtra(InspectActivity.EXTRA_PROXY_PASS, pg?.password ?: "")
+                putExtra(InspectActivity.EXTRA_COOKIES, cookies)
+                putExtra(InspectActivity.EXTRA_LOCAL_JSON, localJson)
+                putExtra(InspectActivity.EXTRA_SESSION_JSON, sessionJson)
+                putExtra(InspectActivity.EXTRA_AUTO_CONFIG_JSON, acc.autoConfig.toJson().toString())
+                putExtra(InspectActivity.EXTRA_TAB_INDEX, 0)
+                putExtra(InspectActivity.EXTRA_WAS_RUNNING, wasRunning)
+            }
+            startActivity(intent)
+            logMsg(accountId, "Đã mở màn hình Xem trực tiếp — AutoPilot vẫn đang điều khiển & đồng bộ realtime")
+        } finally {
+            openingInspectIds.remove(accountId)
         }
-        startActivity(intent)
-        logMsg(accountId, "Đã mở màn hình Xem trực tiếp — AutoPilot vẫn đang điều khiển & đồng bộ realtime")
     }
 
     fun onInspectClosed(accountId: String, updatedLocalJson: String?, wasRunning: Boolean) {

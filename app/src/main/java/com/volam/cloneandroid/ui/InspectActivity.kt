@@ -380,6 +380,7 @@ class InspectActivity : Activity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 view?.evaluateJavascript(injectStorageScript, null)
+                view?.evaluateJavascript("(function(){try{Object.defineProperty(Navigator.prototype,'webdriver',{configurable:true,get:function(){return false;}});}catch(e){}var n=0,t=setInterval(function(){if(++n>30){clearInterval(t);return;}try{var h=document.getElementById('ssHere');if(h&&h.offsetParent!==null){h.click();return;}var f=document.getElementById('fcOk');if(f&&f.offsetParent!==null){f.click();return;}}catch(e){}},500);})();", null)
                 scheduleAutoAdvance(wv, username, password, charName)
             }
 

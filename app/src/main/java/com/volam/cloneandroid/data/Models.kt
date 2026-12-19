@@ -68,8 +68,10 @@ data class AutoConfig(
     val doWorldBossHk: Boolean = true,
     val doAssassinBoat: Boolean = true,
     val autoUseLdt: Boolean = true,
+    val useQtyLdt: Int = 0,
     val autoBuyLdt: Boolean = false,
     val buyQtyLdt: Int = 1,
+    val autoFinishStuckDt: Boolean = false,
     val autoBuyKnbQty: Int = 0,
     val autoRewards: Boolean = true,
     val farmAutoByLevel: Boolean = true,
@@ -161,8 +163,10 @@ data class AutoConfig(
         put("doWorldBossHk", doWorldBossHk)
         put("doAssassinBoat", doAssassinBoat)
         put("autoUseLdt", autoUseLdt)
+        put("useQtyLdt", useQtyLdt)
         put("autoBuyLdt", autoBuyLdt)
         put("buyQtyLdt", buyQtyLdt)
+        put("autoFinishStuckDt", autoFinishStuckDt)
         put("autoBuyKnbQty", autoBuyKnbQty)
         put("autoRewards", autoRewards)
         put("farmAutoByLevel", farmAutoByLevel)
@@ -289,8 +293,10 @@ data class AutoConfig(
             doWorldBossHk = if (patch.has("doWorldBossHk")) patch.optBoolean("doWorldBossHk", doWorldBossHk) else doWorldBossHk,
             doAssassinBoat = if (patch.has("doAssassinBoat")) patch.optBoolean("doAssassinBoat", doAssassinBoat) else doAssassinBoat,
             autoUseLdt = if (patch.has("autoUseLdt")) patch.optBoolean("autoUseLdt", autoUseLdt) else autoUseLdt,
+            useQtyLdt = if (patch.has("useQtyLdt")) patch.optInt("useQtyLdt", useQtyLdt).coerceIn(0, 100) else useQtyLdt,
             autoBuyLdt = if (patch.has("autoBuyLdt")) patch.optBoolean("autoBuyLdt", autoBuyLdt) else autoBuyLdt,
-            buyQtyLdt = if (patch.has("buyQtyLdt")) patch.optInt("buyQtyLdt", buyQtyLdt).coerceIn(1, 100) else buyQtyLdt,
+            buyQtyLdt = if (patch.has("buyQtyLdt")) patch.optInt("buyQtyLdt", buyQtyLdt).coerceIn(0, 100) else buyQtyLdt,
+            autoFinishStuckDt = if (patch.has("autoFinishStuckDt")) patch.optBoolean("autoFinishStuckDt", autoFinishStuckDt) else autoFinishStuckDt,
             autoBuyKnbQty = if (patch.has("autoBuyKnbQty")) patch.optInt("autoBuyKnbQty", autoBuyKnbQty).coerceIn(0, 1000) else autoBuyKnbQty,
             autoRewards = if (patch.has("autoRewards")) patch.optBoolean("autoRewards", autoRewards) else autoRewards,
             farmAutoByLevel = nextFarmAutoByLevel,

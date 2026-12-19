@@ -180,8 +180,10 @@
       autoRewards: false,        // Tự mở Hồng Bao / Đại Hồng Bao & nhận Thành tựu (Phần thưởng)
       doAssassinBoat: true,      // Sau Dã Tẩu: ở lại chế độ Nhiệm vụ để đi hết Sát Thủ & Phong Lăng Độ
       autoUseLdt: true,          // Tự dùng Lệnh Bài Dã Tẩu khi hết lượt cơ bản
-      autoBuyLdt: false,         // Hết Lệnh Bài Dã Tẩu mới tự mua ở KTC
-      buyQtyLdt: 1,              // Số lượng mua Lệnh Bài Dã Tẩu mỗi lần (1..5)
+      useQtyLdt: 0,              // Số lượng LĐT dùng tối đa/ngày (0 = tối đa game 100 / 140 lượt)
+      autoBuyLdt: false,         // Tự mua Lệnh Bài Dã Tẩu ở KTC
+      buyQtyLdt: 1,              // Số lượng mua LĐT/ngày (0 = mua full tối đa 100)
+      autoFinishStuckDt: false,  // Kẹt Dã Tẩu > 30p tự mua & dùng Lệnh Bài Hoàn Thành (dtht)
       autoBuyKnbQty: 0,          // Tự đổi KNB/ngày bằng Bạc (100k/KNB, 0 = tắt)
       doWorldBossHk: true        // Ưu tiên Boss Hoàng Kim Thế Giới (12h & 20h)
     };
@@ -281,8 +283,10 @@
         autoRewards: false,
         doAssassinBoat: true,
         autoUseLdt: true,
+        useQtyLdt: 0,
         autoBuyLdt: false,
         buyQtyLdt: 1,
+        autoFinishStuckDt: false,
         autoBuyKnbQty: 0,
         doWorldBossHk: true
       }
@@ -298,6 +302,10 @@
     christmasNextCheckAt: 0,
     christmasLastPendingRetryAt: 0,
     lastLdtAt: 0,
+    lastLdtBuyFailAt: 0,
+    dtTaskSig: '',
+    dtTaskSince: 0,
+    lastDtFinishAt: 0,
     lastKnbAt: 0,
     worldBossNextAt: 0,
     worldBossNoticeCheckAt: 0,
@@ -1935,21 +1943,79 @@
         }
       }
 
-      // 2. Dã Tẩu / Lệnh Bài Dã Tẩu / Sát Thủ (ưu tiên nếu chưa xong giới hạn ngày)
+      // 2. Dã Tẩu / Lệnh Bài Dã Tẩu / Kẹt >30p dùng LB Hoàn Thành / Sát Thủ
       const dtToday = live?.dtToday != null ? live.dtToday : Number(save?.dt?.today ?? dtLimit);
+      const curTaskSig = String(live?.dtTaskSig || '');
+      if (!curTaskSig) {
+        state.dtTaskSig = '';
+        state.dtTaskSince = 0;
+      } else if (curTaskSig !== state.dtTaskSig) {
+        state.dtTaskSig = curTaskSig;
+        state.dtTaskSince = now;
+      } else if (
+        ap.autoFinishStuckDt &&
+        ap.doQuestHelper &&
+        state.dtTaskSince > 0 &&
+        (now - state.dtTaskSince) >= 30 * 60 * 1000 &&
+        (live?.dtFinishUsed | 0) < 50 &&
+        !isInCombatInstance(live) &&
+        !isGameTxBusy() &&
+        !overlayBusy &&
+        (now - (state.lastDtFinishAt || 0)) >= 30000
+      ) {
+        const actions = window.__VLM_GAME_ACTIONS__;
+        if (actions && typeof actions.useDaTauFinishToken === 'function') {
+          state.lastDtFinishAt = now;
+          const finRes = await runWithTxLock(async () => {
+            if ((live?.dthtCount | 0) < 1 && typeof actions.buyKtcItem === 'function') {
+              await actions.buyKtcItem('dtht', 1).catch(() => null);
+              await waitTxIdle(4000);
+            }
+            return actions.useDaTauFinishToken();
+          }, 3000);
+          if (finRes && finRes.ok) {
+            state.dtTaskSig = '';
+            state.dtTaskSince = 0;
+            setAction('Dã Tẩu kẹt >30p: Đã dùng LB Hoàn Thành');
+            return;
+          }
+        }
+      }
+      const ldtUsedNow = Number(live?.ldtUsed) || 0;
+      const ldtCapMax = Number(live?.ldtCap) || 100;
+      const ldtMuaNow = Number(live?.ldtMua) || 0;
+      const ldtMaxBuy = Number(live?.ldtMax) || 100;
+      const useQtyCfg = Number(ap.useQtyLdt) || 0;
+      const buyQtyCfg = Number(ap.buyQtyLdt) || 0;
+      const useLimit = useQtyCfg > 0 ? Math.min(ldtCapMax, Math.floor(useQtyCfg)) : ldtCapMax;
+      const buyLimit = buyQtyCfg > 0 ? Math.min(ldtMaxBuy, Math.floor(buyQtyCfg)) : ldtMaxBuy;
+      if (ap.doQuestHelper && ap.autoBuyLdt && ldtMuaNow < buyLimit &&
+          (now - (state.lastLdtBuyFailAt || 0) >= 5 * 60 * 1000) &&
+          !isInCombatInstance(live) && !isGameTxBusy() && now - state.lastLdtAt > 20000 && !overlayBusy) {
+        const actions = window.__VLM_GAME_ACTIONS__;
+        if (actions && typeof actions.buyKtcItem === 'function') {
+          state.lastLdtAt = now;
+          const batchQty = Math.max(1, Math.min(20, buyLimit - ldtMuaNow));
+          const buyRes = await runWithTxLock(async () => {
+            return actions.buyKtcItem('ldt', batchQty).catch(() => null);
+          }, 3000);
+          if (buyRes && buyRes.ok && buyRes.n > 0) {
+            setAction(`Mua Lệnh Bài Dã Tẩu (+${buyRes.n} · ${ldtMuaNow + buyRes.n}/${buyLimit})`);
+            return;
+          }
+          if (buyRes && buyRes.reason === 'limit_or_currency') {
+            state.lastLdtBuyFailAt = now;
+          }
+        }
+      }
       if (ap.doQuestHelper && dtToday < 140 && dtToday >= dtLimit && ap.autoUseLdt !== false &&
+          ldtUsedNow < useLimit && (live?.ldtCount | 0) > 0 &&
           !isInCombatInstance(live) && !isGameTxBusy() && now - state.lastLdtAt > 20000 && !overlayBusy) {
         const actions = window.__VLM_GAME_ACTIONS__;
         if (actions && typeof actions.useDaTauTicketIfReady === 'function') {
           state.lastLdtAt = now;
           const ldtRes = await runWithTxLock(async () => {
-            if (!live?.dtCanUseLdt && ap.autoBuyLdt && (live?.ldtCount | 0) <= 0 &&
-                (live?.ldtUsed | 0) < (live?.ldtCap | 5) && (live?.ldtMua | 0) < (live?.ldtMax | 5) &&
-                typeof actions.buyKtcItem === 'function') {
-              await actions.buyKtcItem('ldt', 1).catch(() => null);
-              await waitTxIdle(4000);
-            }
-            return actions.useDaTauTicketIfReady().catch(() => null);
+            return actions.useDaTauTicketIfReady(useLimit).catch(() => null);
           }, 3000);
           if (ldtRes && ldtRes.used) {
             setAction(`Dùng Lệnh Bài Dã Tẩu (giới hạn ${ldtRes.limit})`);
@@ -2785,6 +2851,9 @@
     else if (typeof c.qhtMua === 'boolean') out.autoBuyQht = c.qhtMua;
     if (typeof c.autoBuyLdt === 'boolean') out.autoBuyLdt = c.autoBuyLdt;
     else if (typeof c.ldtMua === 'boolean') out.autoBuyLdt = c.ldtMua;
+    if (typeof c.useQtyLdt === 'number') out.useQtyLdt = Math.max(0, Math.min(100, Math.floor(c.useQtyLdt)));
+    if (typeof c.buyQtyLdt === 'number') out.buyQtyLdt = Math.max(0, Math.min(100, Math.floor(c.buyQtyLdt)));
+    if (typeof c.autoFinishStuckDt === 'boolean') out.autoFinishStuckDt = c.autoFinishStuckDt;
     if (typeof c.autoBuyKnbQty === 'number') out.autoBuyKnbQty = c.autoBuyKnbQty;
     else if (typeof c.knbMua === 'number') out.autoBuyKnbQty = c.knbMua;
     out.autoSellTown = false;

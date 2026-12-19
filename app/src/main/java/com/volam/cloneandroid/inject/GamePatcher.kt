@@ -603,11 +603,18 @@ window.__VLM_GAME_STATE__ = {
       return Math.max(byDay, byExtra);
     }, 0);
     const dtHardCap = 140;
-    const ldtCap = 5;
+    const ldtCap = 100;
     const dtAuto = Boolean(dtProg && dtProg.auto !== false);
     const autoLdt = o.autoLdt !== false;
     const dtCanUseLdt = (o.lvl >= minDtLv) && autoLdt && (ldtCount > 0) && (ldtUsed < ldtCap) && (dtToday < dtHardCap);
     const dtRemaining = (o.lvl >= minDtLv) && ((dtToday < dtLimit) || dtCanUseLdt);
+    const dthtCount = safe(function () { return typeof N === "function" ? (N("misc", "dtht") | 0) : 0; }, 0);
+    const dtFinishUsed = safe(function () { return Number(dtProg && dtProg.finishUsed) || 0; }, 0);
+    const dtTaskSig = safe(function () {
+      const t = dtProg && dtProg.task;
+      if (!t) return "";
+      return [dtProg.today || 0, t.t || "", t.z ?? "", t.c ?? "", t.k || "", t.n || "", t.p ?? ""].join("|");
+    }, "");
     const lb = safe(function () { return typeof N === "function" ? (Number(N("misc", "lb")) || 0) : 0; }, 0);
     const serverAuthority = safe(function () {
       return typeof localEquipmentSourceActive === "function" && !!localEquipmentSourceActive();
@@ -765,6 +772,9 @@ window.__VLM_GAME_STATE__ = {
       dtHardCap: dtHardCap,
       dtCanUseLdt: dtCanUseLdt,
       dtRemaining: dtRemaining,
+      dthtCount: dthtCount,
+      dtFinishUsed: dtFinishUsed,
+      dtTaskSig: dtTaskSig,
       ldtMua: ldtMua,
       ldtMax: ldtMax,
       gold: goldNow,
@@ -1007,7 +1017,7 @@ window.__VLM_GAME_ACTIONS__ = {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
   },
-  useDaTauTicketIfReady: async function () {
+  useDaTauTicketIfReady: async function (maxUses) {
     if (typeof o === "undefined" || !o || !o.fac || typeof nA !== "function" || typeof Qe !== "function" || typeof N !== "function" || typeof f2 !== "function") {
       return { ok: false, reason: "no_fn" };
     }
@@ -1019,13 +1029,16 @@ window.__VLM_GAME_ACTIONS__ = {
       const minLv = typeof kA === "number" ? kA : 20;
       if ((o.lvl | 0) < minLv) return { ok: false, reason: "low_lvl" };
       if (o.autoLdt === false) return { ok: true, used: false, reason: "auto_ldt_off" };
+      const capUses = (typeof maxUses === "number" && Number.isFinite(maxUses) && maxUses > 0)
+        ? Math.min(100, Math.floor(maxUses))
+        : 100;
       const dt = nA();
       const ldtNow = N("misc", "ldt") | 0;
       const beforeLim = Qe();
       const beforeUsed = typeof localDaTauTokenUses === "function"
         ? (Number(localDaTauTokenUses(dt)) || 0)
         : Math.max((dt.ldtDay === dt.day ? (dt.ldtUsed | 0) : 0), Math.ceil((dt.extra || 0) / 20));
-      if (beforeUsed >= 5 || (dt.today | 0) >= 140 || (dt.today | 0) < beforeLim || ldtNow <= 0) {
+      if (beforeUsed >= capUses || beforeUsed >= 100 || (dt.today | 0) >= 140 || (dt.today | 0) < beforeLim || ldtNow <= 0) {
         return { ok: true, used: false, today: dt.today | 0, limit: beforeLim, ldt: ldtNow, ldtUsed: beforeUsed };
       }
       const res = await Promise.resolve(f2(true));
@@ -1043,6 +1056,15 @@ window.__VLM_GAME_ACTIONS__ = {
         ldt: afterLdt,
         ldtUsed: afterUsed
       };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  useDaTauFinishToken: function () {
+    try {
+      if (typeof useDaTauCompletionToken !== "function") return { ok: false, reason: "no_fn" };
+      const ok = useDaTauCompletionToken();
+      return { ok: Boolean(ok) };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
