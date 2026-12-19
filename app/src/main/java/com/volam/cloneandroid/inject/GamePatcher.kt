@@ -1060,11 +1060,11 @@ window.__VLM_GAME_ACTIONS__ = {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
   },
-  useDaTauFinishToken: function () {
+  useDaTauFinishToken: async function () {
     try {
       if (typeof useDaTauCompletionToken !== "function") return { ok: false, reason: "no_fn" };
-      const ok = useDaTauCompletionToken();
-      return { ok: Boolean(ok) };
+      const res = await Promise.resolve(useDaTauCompletionToken());
+      return { ok: Boolean(res !== false && res != null) };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
@@ -1083,6 +1083,9 @@ window.__VLM_GAME_ACTIONS__ = {
     if (!entry) return { ok: false, reason: "not_found" };
     const want = Math.max(1, Math.min(100, Math.floor(Number(reqQty) || 1)));
     let maxCan = want;
+    if (typeof entry.kx === "number" && entry.kx > 0) {
+      maxCan = Math.min(maxCan, Math.floor(entry.kx));
+    }
     if (entry.knb > 0) {
       maxCan = Math.min(maxCan, Math.floor((Number(o.knb) || 0) / entry.knb));
     } else if (entry.gold > 0) {
@@ -1095,15 +1098,21 @@ window.__VLM_GAME_ACTIONS__ = {
     window.__vlmKtcBuyBusy = true;
     try {
       const prevLdt = typeof N === "function" && key === "ldt" ? (N("misc", "ldt") | 0) : 0;
+      const prevMua = (key === "ldt" && typeof C4 === "function") ? (C4().n | 0) : 0;
       const res = await Ba(key, maxCan);
-      if (res === false || res === 0) return { ok: false, reason: "rejected", n: 0 };
+      if (!res || res === false || res === 0) return { ok: false, reason: "rejected", n: 0 };
       const afterLdt = typeof N === "function" && key === "ldt" ? (N("misc", "ldt") | 0) : 0;
-      const bought = typeof res === "number" ? res : (key === "ldt" && afterLdt > prevLdt ? (afterLdt - prevLdt) : maxCan);
+      const afterMua = (key === "ldt" && typeof C4 === "function") ? (C4().n | 0) : 0;
+      const bought = typeof res === "number"
+        ? res
+        : (res && typeof res === "object" && typeof res.count === "number")
+          ? res.count
+          : (key === "ldt" ? Math.max(afterLdt - prevLdt, afterMua - prevMua, 0) : maxCan);
       return {
         ok: bought > 0,
         n: bought,
         ldt: afterLdt,
-        ldtMua: typeof C4 === "function" ? (C4().n | 0) : 0
+        ldtMua: afterMua
       };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err), n: 0 };
@@ -1328,8 +1337,8 @@ window.__VLM_REWARDS__ = {
       if (typeof localRewardPending === "function" && localRewardPending()) return { ok: false, reason: "pending" };
       if (window.localGameStorage && window.localGameStorage.frozen) return { ok: false, reason: "frozen" };
       if (typeof localRewardAction === "function") {
-        await localRewardAction("/api/reward-wallet/event", { slot: m0, item: idx });
-        return { ok: true };
+        const r = await localRewardAction("/api/reward-wallet/event", { slot: m0, item: idx });
+        return { ok: Boolean(r) };
       }
       return { ok: false, reason: "no_fn" };
     } catch (err) {

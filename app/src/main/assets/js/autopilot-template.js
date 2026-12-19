@@ -306,6 +306,8 @@
     christmasNextCheckAt: 0,
     christmasLastPendingRetryAt: 0,
     lastLdtAt: 0,
+    lastLdtBuyAt: 0,
+    lastLdtUseAt: 0,
     lastLdtBuyFailAt: 0,
     dtTaskSig: '',
     dtTaskSince: 0,
@@ -1976,7 +1978,7 @@
               await actions.buyKtcItem('dtht', 1).catch(() => null);
               await waitTxIdle(4000);
             }
-            return actions.useDaTauFinishToken();
+            return await actions.useDaTauFinishToken();
           }, 3000);
           if (finRes && finRes.ok) {
             state.dtTaskSig = '';
@@ -1996,29 +1998,30 @@
       const buyLimit = buyQtyCfg > 0 ? Math.min(ldtMaxBuy, Math.floor(buyQtyCfg)) : ldtMaxBuy;
       if (dtEnabledNow && ap.autoBuyLdt && ldtMuaNow < buyLimit &&
           (now - (state.lastLdtBuyFailAt || 0) >= 5 * 60 * 1000) &&
-          !isInCombatInstance(live) && !isGameTxBusy() && now - state.lastLdtAt > 20000 && !overlayBusy) {
+          !isInCombatInstance(live) && !isGameTxBusy() && now - (state.lastLdtBuyAt || 0) > 3500 && !overlayBusy) {
         const actions = window.__VLM_GAME_ACTIONS__;
         if (actions && typeof actions.buyKtcItem === 'function') {
-          state.lastLdtAt = now;
-          const batchQty = Math.max(1, Math.min(20, buyLimit - ldtMuaNow));
+          state.lastLdtBuyAt = now;
           const buyRes = await runWithTxLock(async () => {
-            return actions.buyKtcItem('ldt', batchQty).catch(() => null);
+            return actions.buyKtcItem('ldt', 1).catch(() => null);
           }, 3000);
           if (buyRes && buyRes.ok && buyRes.n > 0) {
-            setAction(`Mua Lệnh Bài Dã Tẩu (+${buyRes.n} · ${ldtMuaNow + buyRes.n}/${buyLimit})`);
+            setAction(`Mua Lệnh Bài Dã Tẩu (+${buyRes.n} · ${buyRes.ldtMua || (ldtMuaNow + buyRes.n)}/${buyLimit})`);
             return;
           }
           if (buyRes && buyRes.reason === 'limit_or_currency') {
             state.lastLdtBuyFailAt = now;
+          } else {
+            state.lastLdtBuyAt = now + 15000;
           }
         }
       }
       if (dtEnabledNow && dtToday < 140 && dtToday >= dtLimit && ap.autoUseLdt !== false &&
           ldtUsedNow < useLimit && (live?.ldtCount | 0) > 0 &&
-          !isInCombatInstance(live) && !isGameTxBusy() && now - state.lastLdtAt > 20000 && !overlayBusy) {
+          !isInCombatInstance(live) && !isGameTxBusy() && now - (state.lastLdtUseAt || 0) > 3500 && !overlayBusy) {
         const actions = window.__VLM_GAME_ACTIONS__;
         if (actions && typeof actions.useDaTauTicketIfReady === 'function') {
-          state.lastLdtAt = now;
+          state.lastLdtUseAt = now;
           const ldtRes = await runWithTxLock(async () => {
             return actions.useDaTauTicketIfReady(useLimit).catch(() => null);
           }, 3000);
