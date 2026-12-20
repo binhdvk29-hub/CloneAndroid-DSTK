@@ -1416,6 +1416,19 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(uiJsText.contains("scheduleSseRender") && uiJsText.contains("pointerDownActive"))
             val apJsText = listOf(File("app/src/main/assets/js/autopilot-template.js"), File("src/main/assets/js/autopilot-template.js")).first { it.exists() }.readText(Charsets.UTF_8)
             assertTrue(apJsText.contains("live?.inTower && ap.towerKiteMode !== 'off'"))
+            assertTrue(apJsText.contains("window.__VLM_BLOCK_DATAU__ = dtWaitingSchedule;"))
+            assertTrue(apJsText.contains("if (!dtWaitingSchedule && dtEnabledNow)"))
+            assertFalse(apJsText.contains("(dtEnabledNow || ap.doQuestHelper || ap.daTauScheduleEnabled) && ap.doAssassinBoat !== false"))
+
+            val schedAc = AutoConfig(dt = false, daTauScheduleEnabled = true, daTauScheduleTime = "20:00")
+            val beforeMs = java.time.Instant.parse("2026-12-20T12:59:00Z").toEpochMilli() // 19:59 VN
+            val afterMs = java.time.Instant.parse("2026-12-20T13:00:00Z").toEpochMilli()  // 20:00 VN
+            assertFalse(com.volam.cloneandroid.core.isDaTauRequiredNow(schedAc, beforeMs))
+            assertTrue(com.volam.cloneandroid.core.isDaTauRequiredNow(schedAc, afterMs))
+            val schedAcc = AccountRecord(id = "dt1", username = "dt1", password = "1", autoConfig = schedAc)
+            val dtTel = org.json.JSONObject().put("level", 60).put("dtDone", false).put("daTauQuest", "0/40")
+            assertTrue(com.volam.cloneandroid.core.hasIncompleteServerConfirmedDaily(schedAcc, dtTel, beforeMs).isEmpty())
+            assertTrue(com.volam.cloneandroid.core.hasIncompleteServerConfirmedDaily(schedAcc, dtTel, afterMs).isNotEmpty())
 
             val realGameFile = File("D:/src vlidle/New folder/client/client/game.js")
             if (realGameFile.exists()) {
@@ -1427,6 +1440,10 @@ class ShiftSchedulerAndStoreTest {
                 assertTrue(patchedGame.contains("S3() && !__vlmBlockTowerMount()"))
                 assertTrue(patchedGame.contains("__vlmTowerKiteStep(A);\n  (\$1() && Ah(A),"))
                 assertTrue(patchedGame.contains("typeof \$5 === \"function\" && !\$5(v.x, v.y, tx, ty)"))
+                assertTrue(patchedGame.contains("!window.__VLM_BLOCK_DATAU__ &&"))
+                assertTrue(patchedGame.contains("var __vlmDoingSatThu = () => !!l.sat &&"))
+                assertTrue(patchedGame.contains("startAssassin: function ()"))
+                assertTrue(patchedGame.contains("startBoat: function ()"))
                 assertFalse(patchedGame.contains("\${'\$'}"))
             }
         } finally {

@@ -2,6 +2,7 @@ package com.volam.cloneandroid.core
 
 import com.volam.cloneandroid.data.AccountRecord
 import com.volam.cloneandroid.data.AppSettings
+import com.volam.cloneandroid.data.AutoConfig
 import com.volam.cloneandroid.data.MAX_ACCOUNTS_PER_IP
 import com.volam.cloneandroid.data.ProxyGroup
 import com.volam.cloneandroid.data.WorkerRuntimeState
@@ -450,6 +451,23 @@ fun canStartAccountOnIp(
     return IpGuardResult(allowed = true, current = onlineSameIp, cap = cap)
 }
 
+fun isDaTauRequiredNow(ac: AutoConfig, nowMs: Long = System.currentTimeMillis()): Boolean {
+    if (ac.daTauScheduleEnabled) {
+        val m = Regex("^([01]\\d|2[0-3]):([0-5]\\d)$").matchEntire(ac.daTauScheduleTime.trim())
+        val targetMin = if (m != null) {
+            m.groupValues[1].toInt() * 60 + m.groupValues[2].toInt()
+        } else {
+            8 * 60
+        }
+        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("GMT+7")).apply {
+            timeInMillis = nowMs
+        }
+        val curMin = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+        return curMin >= targetMin
+    }
+    return ac.dt
+}
+
 fun evaluateAccountFarmDone(
     account: AccountRecord,
     runtime: WorkerRuntimeState?,
@@ -510,7 +528,7 @@ fun evaluateAccountFarmDone(
     val levelVal = if (tel.has("level") && !tel.isNull("level")) tel.optInt("level", 0) else 0
     val lowLevel = levelVal in 1 until 20
 
-    val dtOk = onlyTower || !ac.dt || lowLevel || tel.optBoolean("dtDone", false) || tel.optString("daTauQuest", "").contains("(Xong)")
+    val dtOk = onlyTower || !isDaTauRequiredNow(ac, nowMs) || lowLevel || tel.optBoolean("dtDone", false) || tel.optString("daTauQuest", "").contains("(Xong)")
     val pbServerConfirmed = tel.optBoolean("pbServerConfirmed", false)
     val pbRem = tel.optInt("pbRem", 0)
     val pbOk = onlyTower || !ac.pb || lowLevel || (
@@ -610,7 +628,7 @@ fun evaluateAccountFarmDone(
     }
 }
 
-fun hasIncompleteServerConfirmedDaily(account: AccountRecord, tel: JSONObject): List<String> {
+fun hasIncompleteServerConfirmedDaily(account: AccountRecord, tel: JSONObject, nowMs: Long = System.currentTimeMillis()): List<String> {
     if (!tel.has("dtDone")) return emptyList()
     val ac = account.autoConfig
     if (ac.thapNeDon) return emptyList()
@@ -618,7 +636,7 @@ fun hasIncompleteServerConfirmedDaily(account: AccountRecord, tel: JSONObject): 
     val lowLevel = levelVal in 1 until 20
     val reasons = mutableListOf<String>()
 
-    if (ac.dt && !lowLevel && !tel.optBoolean("dtDone", true) && !tel.optString("daTauQuest", "").contains("(Xong)")) {
+    if (isDaTauRequiredNow(ac, nowMs) && !lowLevel && !tel.optBoolean("dtDone", true) && !tel.optString("daTauQuest", "").contains("(Xong)")) {
         reasons.add("DT (${tel.optString("daTauQuest", "")})")
     }
     val pbRem = tel.optInt("pbRem", 0)

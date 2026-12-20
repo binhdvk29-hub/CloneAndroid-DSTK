@@ -11,8 +11,10 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
@@ -28,6 +30,10 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
@@ -76,6 +82,73 @@ class InspectActivity : Activity() {
     private var autoEnabled: Boolean = true
     private var baseAutoConfig: AutoConfig = AutoConfig()
     private var autoToggleBtn: Button? = null
+    private var isFullscreen: Boolean = false
+    private var rootRef: LinearLayout? = null
+    private var topBarRef: LinearLayout? = null
+    private var fullBtnRef: Button? = null
+    private var lastInsetTop: Int = 0
+    private var lastInsetBottom: Int = 0
+    private var lastInsetLeft: Int = 0
+    private var lastInsetRight: Int = 0
+
+    private fun dp(v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun applyInsetsPadding() {
+        val bar = topBarRef ?: return
+        val root = rootRef ?: return
+        val padH = dp(6)
+        val padV = dp(4)
+        bar.setPadding(padH, (if (isFullscreen) 0 else lastInsetTop) + padV, padH, padV)
+        root.setPadding(
+            if (isFullscreen) 0 else lastInsetLeft,
+            0,
+            if (isFullscreen) 0 else lastInsetRight,
+            if (isFullscreen) 0 else lastInsetBottom
+        )
+    }
+
+    private fun applyFullscreenBars(fullscreen: Boolean) {
+        isFullscreen = fullscreen
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (fullscreen) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+        fullBtnRef?.text = if (fullscreen) "🗗" else "⛶"
+        applyInsetsPadding()
+        dispatchViewportResize(webView)
+    }
+
+    private fun buildViewportFitScript(): String = """
+        (function(){try{
+          var head=document.head||document.documentElement;
+          if(head){
+            var vp=document.querySelector('meta[name="viewport"]');
+            if(!vp){vp=document.createElement('meta');vp.name='viewport';head.appendChild(vp);}
+            var want='width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
+            if(vp.getAttribute('content')!==want)vp.setAttribute('content',want);
+            if(!document.getElementById('__vlm_inspect_fit_css')){
+              var st=document.createElement('style');
+              st.id='__vlm_inspect_fit_css';
+              st.textContent='html,body{width:100%!important;height:100%!important;max-width:100vw!important;margin:0!important;padding:0!important;overflow:hidden!important;}';
+              head.appendChild(st);
+            }
+          }
+          window.dispatchEvent(new Event('resize'));
+          if(typeof hm==='function')try{hm();}catch(e1){}
+          if(typeof St==='function')try{St();}catch(e2){}
+        }catch(e){}})();
+    """.trimIndent()
+
+    private fun dispatchViewportResize(wv: WebView?) {
+        wv ?: return
+        wv.post {
+            try { wv.evaluateJavascript(buildViewportFitScript(), null) } catch (_: Throwable) {}
+        }
+    }
 
     private inner class InspectBridge {
         @JavascriptInterface
@@ -142,19 +215,40 @@ class InspectActivity : Activity() {
     private fun updateAutoToggleVisual() {
         val btn = autoToggleBtn ?: return
         if (autoEnabled) {
-            btn.text = "🤖 Auto: BẬT"
+            btn.text = "🤖 Auto"
             btn.setBackgroundColor(Color.parseColor("#14532d"))
             btn.setTextColor(Color.parseColor("#86efac"))
         } else {
-            btn.text = "⏸ Auto: TẮT"
+            btn.text = "⏸ Tắt"
             btn.setBackgroundColor(Color.parseColor("#374151"))
             btn.setTextColor(Color.parseColor("#d1d5db"))
         }
     }
 
+    private fun makeCompactBarButton(label: String, onClick: () -> Unit): Button =
+        Button(this).apply {
+            text = label
+            isAllCaps = false
+            maxLines = 1
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(4)
+            }
+            setOnClickListener { onClick() }
+        }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
 
         accountId = intent.getStringExtra(EXTRA_ACCOUNT_ID) ?: ""
         tabIndex = intent.getIntExtra(EXTRA_TAB_INDEX, 0)
@@ -192,58 +286,78 @@ class InspectActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
+        rootRef = root
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.parseColor("#111827"))
-            setPadding(24, 16, 24, 16)
+            setPadding(dp(6), dp(4), dp(6), dp(4))
         }
+        topBarRef = bar
 
         val titleTv = TextView(this).apply {
             text = "👁 ${charName.ifBlank { username }}"
             setTextColor(Color.parseColor("#f59e0b"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val toggleBtn = Button(this).apply {
-            setOnClickListener {
-                autoEnabled = !autoEnabled
-                updateAutoToggleVisual()
-                val pushJs = JsScripts.buildPushAutoConfigScript(
-                    baseAutoConfig.copy(on = autoEnabled, treoMayToiManHinh = false),
-                    immediate = true
-                )
-                webView?.evaluateJavascript(pushJs, null)
-            }
+        val toggleBtn = makeCompactBarButton("🤖 Auto") {
+            autoEnabled = !autoEnabled
+            updateAutoToggleVisual()
+            val pushJs = JsScripts.buildPushAutoConfigScript(
+                baseAutoConfig.copy(on = autoEnabled, treoMayToiManHinh = false),
+                immediate = true
+            )
+            webView?.evaluateJavascript(pushJs, null)
         }
         autoToggleBtn = toggleBtn
         updateAutoToggleVisual()
 
-        val reloadBtn = Button(this).apply {
-            text = "🔄 Tải lại"
-            setOnClickListener { webView?.reload() }
-        }
+        val reloadBtn = makeCompactBarButton("🔄") { webView?.reload() }
 
-        val backBtn = Button(this).apply {
-            text = "⬅ Chạy ẩn"
-            setOnClickListener { closeAndReturnToHeadless() }
-        }
+        val fullBtn = makeCompactBarButton("⛶") { applyFullscreenBars(!isFullscreen) }
+        fullBtnRef = fullBtn
+
+        val backBtn = makeCompactBarButton("⬅ Ẩn") { closeAndReturnToHeadless() }
 
         bar.addView(titleTv)
         bar.addView(toggleBtn)
         bar.addView(reloadBtn)
+        bar.addView(fullBtn)
         bar.addView(backBtn)
 
         val wv = WebView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setBackgroundColor(Color.parseColor("#0b101b"))
+            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                    dispatchViewportResize(this)
+                }
+            }
         }
         webView = wv
 
         root.addView(bar)
         root.addView(wv)
         setContentView(root)
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            lastInsetTop = sys.top
+            lastInsetBottom = sys.bottom
+            lastInsetLeft = sys.left
+            lastInsetRight = sys.right
+            applyInsetsPadding()
+            dispatchViewportResize(webView)
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
 
         val launchGame = Runnable {
             setupAndLoadWebView(wv, gameUrl, username, password, charName, cookies, localJson, sessionJson)
@@ -286,7 +400,11 @@ class InspectActivity : Activity() {
         ws.loadsImagesAutomatically = true
         ws.blockNetworkImage = false
         ws.useWideViewPort = true
-        ws.loadWithOverviewMode = true
+        ws.loadWithOverviewMode = false
+        ws.setSupportZoom(false)
+        ws.builtInZoomControls = false
+        ws.displayZoomControls = false
+        ws.textZoom = 100
         ws.cacheMode = WebSettings.LOAD_DEFAULT
 
         val cm = CookieManager.getInstance()
@@ -378,11 +496,14 @@ class InspectActivity : Activity() {
                 autoInjected = false
                 autoStepAttempt = 0
                 view?.evaluateJavascript(injectStorageScript, null)
+                view?.evaluateJavascript(buildViewportFitScript(), null)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 view?.evaluateJavascript(injectStorageScript, null)
+                view?.evaluateJavascript(buildViewportFitScript(), null)
+                mainHandler.postDelayed({ view?.evaluateJavascript(buildViewportFitScript(), null) }, 450L)
                 view?.evaluateJavascript("(function(){try{Object.defineProperty(Navigator.prototype,'webdriver',{configurable:true,get:function(){return false;}});}catch(e){}var n=0,t=setInterval(function(){if(++n>30){clearInterval(t);return;}try{var h=document.getElementById('ssHere');if(h&&h.offsetParent!==null){h.click();return;}var f=document.getElementById('fcOk');if(f&&f.offsetParent!==null){f.click();return;}}catch(e){}},500);})();", null)
                 scheduleAutoAdvance(wv, username, password, charName)
             }

@@ -55,7 +55,7 @@ object GamePatcher {
 
         val isSatThuHelper = """
 var __vlmIsSatThu = (s) => Boolean(s && (s.sat || s.satG || /sát thủ/i.test(s.n || "") || /^hộ vệ\s*·/i.test(s.n || "")));
-var __vlmDoingSatThu = () => o.mode === "quest" && !!l.sat && !l.dg && !l.tower && !l.battlefield;
+var __vlmDoingSatThu = () => !!l.sat && !l.dg && !l.tower && !l.battlefield;
 """.trimStart()
 
         val oDAnchor = "  const A = l.P,\n    n = _1().filter(target => !(typeof arenaSimulator !== \"undefined\" && arenaSimulator?.isHidden?.(target)));\n  if (!n.length) return 0.3;"
@@ -1275,6 +1275,48 @@ window.__VLM_GAME_ACTIONS__ = {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
   },
+  startAssassin: function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof l === "undefined" || !l ||
+        typeof Ou !== "function" || typeof qc !== "function" || typeof N !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    if (l.sat || l.dg || l.tower || l.town || l.battlefield || l.deadT > 0) {
+      return { ok: false, reason: "busy_or_town" };
+    }
+    if ((o.lvl | 0) < 20 || (N("misc", "lb") | 0) < 1) {
+      return { ok: false, reason: "no_ticket_or_low_lvl" };
+    }
+    if (typeof sourceAssassinBudget !== "undefined" && sourceAssassinBudget &&
+        sourceAssassinBudget.characterId === o.characterId &&
+        sourceAssassinBudget.remaining <= 0 &&
+        Date.now() < sourceAssassinBudget.resetAt) {
+      return { ok: false, reason: "budget_exhausted" };
+    }
+    try {
+      Ou(qc());
+      return { ok: true, started: true };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  startBoat: function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof l === "undefined" || !l ||
+        typeof nl !== "function" || typeof d2 !== "function" || typeof Xo !== "function" || typeof Ve !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    if (d2() || l.sat || l.town || l.battlefield || l.deadT > 0) {
+      return { ok: false, reason: "busy_or_town" };
+    }
+    if (!Xo() || Ve() <= 0 || (typeof y0 === "function" && !y0())) {
+      return { ok: false, reason: "unavailable" };
+    }
+    try {
+      nl();
+      return { ok: true, started: true };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
   buyKtcItem: async function (itemKey, reqQty) {
     if (typeof o === "undefined" || !o || !o.fac || typeof J0 === "undefined" || typeof Ba !== "function") {
       return { ok: false, reason: "no_fn" };
@@ -1728,6 +1770,22 @@ var __vlmRestoreScrolls = function (saved) {
         val oDMountRepl = "  if (a > e.rad + 300 && S3() && !__vlmBlockTowerMount()) Ka(!0, !0);"
         if (patched.contains(oDMountAnchor)) {
             patched = patched.replace(oDMountAnchor, oDMountRepl)
+        }
+        val ogDaTauAnchor =
+            "  const n = nA();\n" +
+            "  if (\n" +
+            "    (o.lvl >= kA && n.today >= Qe() && o.autoLdt !== !1 && N(\"misc\", \"ldt\") > 0 && f2(!0),\n" +
+            "    o.lvl >= kA && n.today < Qe())\n" +
+            "  ) {"
+        val ogDaTauRepl =
+            "  const n = nA();\n" +
+            "  if (\n" +
+            "    !window.__VLM_BLOCK_DATAU__ &&\n" +
+            "    (o.lvl >= kA && n.today >= Qe() && o.autoLdt !== !1 && N(\"misc\", \"ldt\") > 0 && f2(!0),\n" +
+            "    o.lvl >= kA && n.today < Qe())\n" +
+            "  ) {"
+        if (patched.contains(ogDaTauAnchor)) {
+            patched = patched.replace(ogDaTauAnchor, ogDaTauRepl)
         }
         val tdAuthAnchor =
             "  if (!prediction && typeof localEquipmentSourceAuthoritative === \"function\" && localEquipmentSourceAuthoritative()) {\n" +

@@ -1952,6 +1952,16 @@
 
       // 2. Dã Tẩu / Hẹn giờ Dã Tẩu / Lệnh Bài Dã Tẩu / Kẹt >30p dùng LB Hoàn Thành / Sát Thủ
       const dtEnabledNow = isDaTauActiveNow(ap);
+      const dtWaitingSchedule = Boolean(ap.daTauScheduleEnabled && !dtEnabledNow);
+      window.__VLM_BLOCK_DATAU__ = dtWaitingSchedule;
+      if (dtWaitingSchedule && currentMode === 'quest' && !live?.inSat && !live?.inDg) {
+        if (now - state.lastModeSwitchAt > 4000 && !overlayBusy) {
+          state.lastModeSwitchAt = now;
+          await withStealth(() => switchMode('farm'));
+        }
+        setAction(`Chờ giờ Dã Tẩu (${ap.daTauScheduleTime || '08:00'}) · rời chế độ Nhiệm vụ`);
+        return;
+      }
       const dtToday = live?.dtToday != null ? live.dtToday : Number(save?.dt?.today ?? dtLimit);
       const curTaskSig = String(live?.dtTaskSig || '');
       if (!curTaskSig) {
@@ -2044,17 +2054,64 @@
         return;
       }
 
-      // 2b. Sau Dã Tẩu: đi nốt Sát Thủ (≤ 20 lệnh bài/ngày) & thuyền Phong Lăng Độ (game tự xử lý trong chế độ Nhiệm vụ)
-      if ((dtEnabledNow || ap.doQuestHelper || ap.daTauScheduleEnabled) && ap.doAssassinBoat !== false && questExtrasPending(live, now)) {
-        if (currentMode !== 'quest') {
-          if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
-            state.lastModeSwitchAt = now;
-            await withStealth(() => switchMode('quest'));
-          }
-        } else {
-          setAction(`Đang chạy Sát Thủ / Thuyền (lệnh bài ${live.lb}, thuyền ${live.boatLeft})`);
-        }
+      // 2b. Sát Thủ (≤ 20 lệnh bài/ngày) & thuyền Phong Lăng Độ: gọi trực tiếp ngoài chế độ Nhiệm vụ để không kích hoạt Dã Tẩu sớm
+      if (live?.inSat) {
+        setAction('Đang đánh Sát Thủ');
         return;
+      }
+      if (ap.doAssassinBoat !== false && questExtrasPending(live, now)) {
+        const actions = window.__VLM_GAME_ACTIONS__;
+        if (live?.town && typeof actions?.leaveTown === 'function') {
+          if (now - (state.lastQuestExtraActAt || 0) >= 3500 && !isGameTxBusy()) {
+            state.lastQuestExtraActAt = now;
+            actions.leaveTown();
+            setAction('Rời thành để đi Sát Thủ / Thuyền');
+          }
+          return;
+        }
+        const canDirectExtra =
+          !live?.town &&
+          !isInCombatInstance(live) &&
+          !isGameTxBusy() &&
+          !overlayBusy &&
+          now - (state.lastQuestExtraActAt || 0) >= 4000;
+        if (live.lb > 0 && live.lbOk && typeof actions?.startAssassin === 'function') {
+          if (canDirectExtra) {
+            state.lastQuestExtraActAt = now;
+            const stRes = actions.startAssassin();
+            if (stRes && stRes.ok) {
+              setAction(`Gọi Sát Thủ (còn ${Math.max(0, live.lb - 1)} lệnh bài)`);
+              return;
+            }
+          } else {
+            setAction(`Chuẩn bị gọi Sát Thủ (lệnh bài ${live.lb})`);
+            return;
+          }
+        }
+        if (live.boatLeft > 0 && typeof actions?.startBoat === 'function') {
+          if (canDirectExtra) {
+            state.lastQuestExtraActAt = now;
+            const bRes = actions.startBoat();
+            if (bRes && bRes.ok) {
+              setAction(`Lên thuyền Phong Lăng Độ (còn ${Math.max(0, live.boatLeft - 1)} chuyến)`);
+              return;
+            }
+          } else {
+            setAction(`Chuẩn bị đi thuyền Phong Lăng Độ (còn ${live.boatLeft})`);
+            return;
+          }
+        }
+        if (!dtWaitingSchedule && dtEnabledNow) {
+          if (currentMode !== 'quest') {
+            if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
+              state.lastModeSwitchAt = now;
+              await withStealth(() => switchMode('quest'));
+            }
+          } else {
+            setAction(`Đang chạy Sát Thủ / Thuyền (lệnh bài ${live.lb}, thuyền ${live.boatLeft})`);
+          }
+          return;
+        }
       }
 
       // 3. Phó bản: dùng chế độ Phó Bản của game (tự vào lần lượt các phó bản còn lượt, hết lượt tự luyện công)
