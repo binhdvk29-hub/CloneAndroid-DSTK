@@ -231,6 +231,77 @@ class CoordinatorService : Service() {
         }
 
         mainHandler.postDelayed(schedulerRunnable, 2500L)
+        restoreRuntimeStateIfNeeded()
+    }
+
+    private fun runtimeStateFile(): File = File(filesDir, "data/runtime-state.json")
+
+    private fun persistRuntimeState(runningScheduler: Boolean = schedulerRunning, extraActiveIds: Collection<String> = emptyList(), removeId: String? = null) {
+        try {
+            val activeIds = LinkedHashSet<String>()
+            for ((id, rt) in workers) {
+                if (rt.status in listOf("STARTING", "LOGGING_IN", "RUNNING", "TRANSFERRING", "PAUSED_VISIBLE") && !rt.manualPaused && !manualPausedIds.contains(id)) {
+                    activeIds.add(id)
+                }
+            }
+            activeIds.addAll(extraActiveIds)
+            if (!removeId.isNullOrEmpty()) activeIds.remove(removeId)
+            val obj = JSONObject().apply {
+                put("schedulerRunning", runningScheduler)
+                put("activeAccountIds", JSONArray(activeIds.toList()))
+                put("updatedAt", System.currentTimeMillis())
+            }
+            val file = runtimeStateFile()
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(obj.toString(), Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                file.writeText(obj.toString(), Charsets.UTF_8)
+                tmp.delete()
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun restoreRuntimeStateIfNeeded() {
+        val file = runtimeStateFile()
+        if (!file.exists()) return
+        try {
+            val obj = JSONObject(file.readText(Charsets.UTF_8))
+            val wantScheduler = obj.optBoolean("schedulerRunning", false)
+            val arr = obj.optJSONArray("activeAccountIds")
+            val savedIds = ArrayList<String>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i, "")
+                    if (id.isNotBlank()) savedIds.add(id)
+                }
+            }
+            if (wantScheduler) {
+                mainHandler.postDelayed({
+                    if (!schedulerRunning) {
+                        logMsg(null, "🔄 Đã tự khôi phục phiên chạy sau khi hệ thống tạm giải phóng nền", "warn")
+                        startAllWithShiftPlan()
+                    }
+                }, 1500L)
+            } else if (savedIds.isNotEmpty()) {
+                mainHandler.postDelayed({
+                    val validIds = savedIds.filter { store.getAccount(it) != null }
+                    if (validIds.isNotEmpty()) {
+                        logMsg(null, "🔄 Đã tự khôi phục ${validIds.size} tài khoản đang chạy sau khi hệ thống tạm giải phóng nền", "warn")
+                        for (accId in validIds) {
+                            try { startAccount(accId, bypassStagger = true) } catch (_: Exception) {}
+                        }
+                    }
+                }, 1500L)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        try {
+            logMsg(null, "⚠️ Android yêu cầu tạm dừng dịch vụ nền (timeout FGS)", "warn")
+            stopSelf(startId)
+        } catch (_: Throwable) {}
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -485,7 +556,7 @@ class CoordinatorService : Service() {
         }
         sc.connection = conn
         val intent = Intent(this, slotServiceClassForIndex(slotIndex))
-        val ok = bindService(intent, conn, Context.BIND_AUTO_CREATE)
+        val ok = bindService(intent, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
         if (!ok) {
             sc.bindReadyDeferred = null
             throw IllegalStateException("Không thể khởi tạo dịch vụ WebView :slot$slotIndex")
@@ -1188,6 +1259,7 @@ class CoordinatorService : Service() {
         rt.towerSampleReady = false
         rt.lastTowerMetricPersistAt = 0L
         emitState()
+        persistRuntimeState(runningScheduler = schedulerRunning, extraActiveIds = listOf(accountId))
 
         val initialGroupKey = acc.proxyGroupId.ifBlank { "direct" }
         scope.launch {
@@ -1321,7 +1393,13 @@ class CoordinatorService : Service() {
         }
     }
 
-    suspend fun stopAccount(accountId: String, gracefulLogout: Boolean = false, allowUyThac: Boolean = true, manualPause: Boolean = false) {
+    suspend fun stopAccount(
+        accountId: String,
+        gracefulLogout: Boolean = false,
+        allowUyThac: Boolean = true,
+        manualPause: Boolean = false,
+        preserveVisiblePaused: Boolean = false
+    ) {
         val acc = store.getAccount(accountId)
         val rt = runtimeFor(accountId)
         if (manualPause) {
@@ -1367,20 +1445,27 @@ class CoordinatorService : Service() {
         }
 
         rt.slotIndex = 0
-        rt.status = "STOPPED"
-        rt.phase = "OFFLINE"
-        rt.effectiveProxyGroupId = ""
+        rt.status = if (preserveVisiblePaused) "PAUSED_VISIBLE" else "STOPPED"
+        rt.phase = if (preserveVisiblePaused) "VISIBLE_INSPECT" else "OFFLINE"
+        if (!preserveVisiblePaused) {
+            rt.effectiveProxyGroupId = ""
+        }
         rt.ipFullStreak = 0
         rt.kickRecoverStreak = 0
         rt.autoInstalled = false
         rt.heapMb = 0.0
-        val stopLog = when {
-            manualPause -> "⏸ [${acc?.username ?: accountId}] Đã dừng thủ công → giữ ngoại tuyến, không tự đăng nhập lại cho tới khi bấm Chạy / Chạy tất cả"
-            !gracefulLogout -> "Đã dừng tài khoản"
-            uyThacStarted -> "🌙 Đã bật Ủy Thác (Treo máy offline) & tắt tab nhường slot"
-            else -> "Đã đăng xuất sạch & tắt tab (đổi ca)"
+        if (!preserveVisiblePaused) {
+            val stopLog = when {
+                manualPause -> "⏸ [${acc?.username ?: accountId}] Đã dừng thủ công → giữ ngoại tuyến, không tự đăng nhập lại cho tới khi bấm Chạy / Chạy tất cả"
+                !gracefulLogout -> "Đã dừng tài khoản"
+                uyThacStarted -> "🌙 Đã bật Ủy Thác (Treo máy offline) & tắt tab nhường slot"
+                else -> "Đã đăng xuất sạch & tắt tab (đổi ca)"
+            }
+            logMsg(accountId, stopLog)
         }
-        logMsg(accountId, stopLog)
+        if (manualPause) {
+            persistRuntimeState(runningScheduler = schedulerRunning, removeId = accountId)
+        }
         emitState()
     }
 
@@ -1388,18 +1473,21 @@ class CoordinatorService : Service() {
         val acc = store.getAccount(accountId) ?: throw IllegalArgumentException("Không tìm thấy tài khoản")
         if (!openingInspectIds.add(accountId)) return
         val rt = runtimeFor(accountId)
+        var wasRunning = false
         try {
             if (rt.status == "PAUSED_VISIBLE" && rt.slotIndex == 0 && workers[accountId]?.phase == "VISIBLE_INSPECT") {
                 logMsg(accountId, "Màn hình Xem đang mở sẵn — tránh mở trùng 2 phiên đăng nhập.", "warn")
                 return
             }
-            val wasRunning = rt.status in listOf("LOGGING_IN", "RUNNING", "TRANSFERRING")
+            wasRunning = rt.status in listOf("LOGGING_IN", "RUNNING", "TRANSFERRING")
             val prevEffectiveGroupId = rt.effectiveProxyGroupId
 
             rt.launchGen++
             rt.status = "PAUSED_VISIBLE"
             rt.phase = "VISIBLE_INSPECT"
             rt.error = ""
+            rt.inspectOpenedAt = System.currentTimeMillis()
+            rt.wasRunningBeforeInspect = wasRunning
 
             var cookies = ""
             var localJson = store.loadSessionSnapshot(accountId)?.toString() ?: "{}"
@@ -1430,7 +1518,7 @@ class CoordinatorService : Service() {
                         pendingReplies.remove(reqId)
                     }
                 }
-                stopAccount(accountId, gracefulLogout = false)
+                stopAccount(accountId, gracefulLogout = false, preserveVisiblePaused = true)
                 delay(700L)
             }
 
@@ -1470,6 +1558,26 @@ class CoordinatorService : Service() {
             }
             startActivity(intent)
             logMsg(accountId, "Đã mở màn hình Xem trực tiếp — AutoPilot vẫn đang điều khiển & đồng bộ realtime")
+        } catch (err: Throwable) {
+            rt.inspectOpenedAt = 0L
+            rt.wasRunningBeforeInspect = false
+            if (rt.status == "PAUSED_VISIBLE") {
+                rt.status = "STOPPED"
+                rt.phase = "OFFLINE"
+                rt.error = err.message ?: "Lỗi mở màn hình Xem"
+                if (!wasRunning) rt.effectiveProxyGroupId = ""
+                logMsg(accountId, "⚠️ Không thể mở màn hình Xem: ${rt.error}", "error")
+                emitState()
+                if (wasRunning && !manualPausedIds.contains(accountId)) {
+                    mainHandler.postDelayed({
+                        val cur = workers[accountId]
+                        if (cur != null && !manualPausedIds.contains(accountId) && cur.status == "STOPPED") {
+                            try { startAccount(accountId, bypassStagger = true) } catch (_: Exception) {}
+                        }
+                    }, 1200L)
+                }
+            }
+            throw err
         } finally {
             openingInspectIds.remove(accountId)
         }
@@ -1482,6 +1590,8 @@ class CoordinatorService : Service() {
             } catch (_: Exception) {}
         }
         val rt = workers[accountId] ?: return
+        rt.inspectOpenedAt = 0L
+        rt.wasRunningBeforeInspect = false
         if (rt.status == "PAUSED_VISIBLE") {
             rt.status = "STOPPED"
             rt.phase = "OFFLINE"
@@ -1489,9 +1599,12 @@ class CoordinatorService : Service() {
                 logMsg(accountId, "Đóng màn hình Xem -> tự động chạy lại chế độ ngầm")
                 emitState()
                 mainHandler.postDelayed({
-                    try {
-                        startAccount(accountId, bypassStagger = true)
-                    } catch (_: Exception) {}
+                    val cur = workers[accountId]
+                    if (cur != null && !manualPausedIds.contains(accountId) && cur.status == "STOPPED") {
+                        try {
+                            startAccount(accountId, bypassStagger = true)
+                        } catch (_: Exception) {}
+                    }
                 }, 900L)
             } else {
                 rt.effectiveProxyGroupId = ""
@@ -1703,6 +1816,7 @@ class CoordinatorService : Service() {
             rt.manualPaused = false
         }
         schedulerRunning = true
+        persistRuntimeState(runningScheduler = true)
         acquireWakeLocks()
         socksBridge.syncAll(store.listProxyGroups())
         val settings = store.getSettings()
@@ -1778,6 +1892,7 @@ class CoordinatorService : Service() {
         for (id in ids) {
             stopAccount(id, gracefulLogout = false)
         }
+        persistRuntimeState(runningScheduler = false, extraActiveIds = emptyList())
         // Kill every bound slot process to reclaim 100% WebView memory immediately
         for (sc in slotConns.values.toList()) {
             cancelIdleKill(sc)
@@ -1800,6 +1915,24 @@ class CoordinatorService : Service() {
         try {
             // Non-blocking periodic mail transfer so a single mail scan never stalls scheduler/login polling
             val now = System.currentTimeMillis()
+            // Recover accounts stuck in PAUSED_VISIBLE if OS killed :inspect process while backgrounded
+            val pausedVis = workers.values.filter {
+                it.status == "PAUSED_VISIBLE" && it.inspectOpenedAt > 0L && (now - it.inspectOpenedAt) >= 8000L
+            }
+            if (pausedVis.isNotEmpty()) {
+                val inspectAlive = try {
+                    val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                    am.runningAppProcesses?.any { it.processName?.endsWith(":inspect") == true } == true
+                } catch (_: Throwable) {
+                    true
+                }
+                if (!inspectAlive) {
+                    for (rt in pausedVis) {
+                        logMsg(rt.accountId, "⚠️ Màn hình Xem bị hệ thống đóng khi ẩn app → tự động khôi phục chế độ ngầm!", "warn")
+                        onInspectClosed(rt.accountId, null, rt.wasRunningBeforeInspect)
+                    }
+                }
+            }
             for (acc in store.listAccounts()) {
                 val rt = workers[acc.id] ?: continue
                 if (rt.status != "RUNNING" || rt.finishingOut) continue

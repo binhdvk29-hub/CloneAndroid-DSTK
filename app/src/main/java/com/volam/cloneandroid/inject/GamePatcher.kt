@@ -174,12 +174,62 @@ var __vlmGetTowerCorners = function () {
   return corners;
 };
 
+var __vlmGetTowerArena = function () {
+  const g = typeof Z0 !== "undefined" && Z0 ? Z0.g : null;
+  const key = (typeof Z0 !== "undefined" && Z0 && Z0.key) || (g ? (g.gw + "x" + g.gh) : "default");
+  if (l.__vlmArenaCache && l.__vlmArenaCache.key === key) {
+    return l.__vlmArenaCache;
+  }
+  let cx = null, cy = null, wallIsoR = 900;
+  if (g && g.ok && g.gw > 0 && g.gh > 0) {
+    let sumX = 0, sumY = 0, cnt = 0;
+    for (let r = 0; r < g.gh; r++) {
+      const rowOff = r * g.gw;
+      const y = (r + 0.5) * g.ch;
+      for (let c = 0; c < g.gw; c++) {
+        if (g.ok[rowOff + c] !== 1) continue;
+        sumX += (c + 0.5) * g.cw;
+        sumY += y;
+        cnt++;
+      }
+    }
+    if (cnt > 0) {
+      cx = sumX / cnt;
+      cy = sumY / cnt;
+      let minWallIso = Infinity;
+      for (let r = 0; r < g.gh; r++) {
+        const rowOff = r * g.gw;
+        const y = (r + 0.5) * g.ch;
+        for (let c = 0; c < g.gw; c++) {
+          if (g.ok[rowOff + c] === 1) continue;
+          const x = (c + 0.5) * g.cw;
+          const dIso = Math.hypot(x - cx, (y - cy) * 2) / QA;
+          if (dIso < minWallIso) minWallIso = dIso;
+        }
+      }
+      if (Number.isFinite(minWallIso) && minWallIso > 120) wallIsoR = minWallIso;
+    }
+  }
+  if (cx == null || cy == null) {
+    const fw = (typeof O0 !== "undefined" && O0 && O0.w) ? O0.w * 0.5 : 1792;
+    const fh = (typeof O0 !== "undefined" && O0 && O0.h) ? O0.h * 0.5 : 1792;
+    if (typeof X0 === "function") {
+      const resolved = X0(fw, fh);
+      cx = resolved && Number.isFinite(resolved[0]) ? resolved[0] : fw;
+      cy = resolved && Number.isFinite(resolved[1]) ? resolved[1] : fh;
+    } else {
+      cx = fw;
+      cy = fh;
+    }
+  }
+  const arena = { key, cx, cy, wallIsoR };
+  l.__vlmArenaCache = arena;
+  return arena;
+};
+
 var __vlmIsSafeTowerPos = function (x, y) {
-  const bw = (Z0 && Z0.bounds && Z0.bounds.w) || (typeof O0 !== "undefined" && O0 && O0.w) || 3584;
-  const bh = (Z0 && Z0.bounds && Z0.bounds.h) || (typeof O0 !== "undefined" && O0 && O0.h) || 3584;
-  const padX = Math.min(175, bw * 0.14);
-  const padY = Math.min(145, bh * 0.14);
-  if (x < padX || x > bw - padX || y < padY + 30 || y > bh - padY) return false;
+  const arena = __vlmGetTowerArena();
+  if (q0({ x, y }, { x: arena.cx, y: arena.cy }) > Math.max(220, arena.wallIsoR - 140)) return false;
   if (typeof wt === "function") {
     if (!wt(x, y)) return false;
     if (!wt(x + 26, y) || !wt(x - 26, y) || !wt(x, y + 16) || !wt(x, y - 16)) return false;
@@ -192,6 +242,13 @@ var __vlmTowerAuthMode = function () {
     auth: typeof localEquipmentSourceAuthoritative === "function" && localEquipmentSourceAuthoritative(),
     pred: typeof localEquipmentSourcePredicting === "function" && localEquipmentSourcePredicting()
   };
+};
+
+var __vlmBlockTowerMount = function () {
+  const km = window.__VLM_TOWER_KITE__ || "auto";
+  if (!l.tower || l.town || km === "off" || km === "corner") return false;
+  const ms = l.P && l.P.main;
+  return Boolean(ms && typeof T !== "undefined" && T[ms.id] && typeof E3 === "function" && !E3(T[ms.id], true));
 };
 
 var __vlmClearOwnMoveTarget = function () {
@@ -213,24 +270,32 @@ var __vlmSetAuthMoveTarget = function (x, y) {
 var __vlmTowerKiteStep = function (dt) {
   const kiteMode = window.__VLM_TOWER_KITE__ || "auto";
   if (kiteMode === "off" || !l.tower || l.town || l.dg || l.battlefield || l.deadT > 0 || l.stunT > 0) {
+    window.__vlmOrbitTowerActive = false;
     __vlmClearOwnMoveTarget();
+    l.__vlmKiteGoal = null;
     return;
   }
-  if (${'$'}1() || hA() || actorActionLocked(v)) return;
   if (typeof Y !== "undefined" && Y) {
+    if (Y.__vlmAutoTarget && !Y.target) {
+      Y.tmp = false;
+      Y.__vlmAutoTarget = false;
+    }
     const userMoving = (Y.active && Y.moved) ||
       (typeof T1 !== "undefined" && (T1.v[0] || T1.v[1])) ||
       !!(Y.keys && (Y.keys.ArrowRight || Y.keys.d || Y.keys.ArrowLeft || Y.keys.a || Y.keys.ArrowDown || Y.keys.s || Y.keys.ArrowUp || Y.keys.w)) ||
       (Y.target && !Y.__vlmAutoTarget && Math.hypot(Y.target.x - v.x, Y.target.y - v.y) >= 6);
     if (userMoving) {
+      window.__vlmOrbitTowerActive = false;
       Y.__vlmAutoTarget = false;
+      l.__vlmKiteGoal = null;
       return;
     }
   }
   const authMode = __vlmTowerAuthMode();
-
   const live = _1().filter((e) => !e.dead && e.hp > 0);
   if (kiteMode === "corner") {
+    window.__vlmOrbitTowerActive = false;
+    if (${'$'}1() || hA() || actorActionLocked(v)) return;
     const corners = __vlmGetTowerCorners();
     if (!corners.length) return;
     const mapKey = (typeof Z0 !== "undefined" && Z0 && Z0.key) || "tower";
@@ -294,10 +359,12 @@ var __vlmTowerKiteStep = function (dt) {
     return;
   }
 
-  if (!live.length) {
-    __vlmClearOwnMoveTarget();
-    return;
-  }
+  window.__vlmOrbitTowerActive = live.length > 0;
+
+  const arena = __vlmGetTowerArena();
+  const arenaCx = arena.cx;
+  const arenaCy = arena.cy;
+  const dCenterNow = q0(v, { x: arenaCx, y: arenaCy });
 
   const mainSkill = l.P && l.P.main;
   const rawReach = mainSkill
@@ -309,10 +376,78 @@ var __vlmTowerKiteStep = function (dt) {
   else if (kiteMode === "ranged") isRanged = true;
   else isRanged = mainSkill ? (!mainSkill.melee && rawReach >= 130) : (window.__VLM_COMBAT_RANGE__ !== "MELEE");
 
-  // Với cận chiến: chỉ chạy vòng né trong lúc hồi chiêu; khi sắp ra chiêu thì để auto áp sát đánh
-  if (!isRanged && l.atkT <= 0.08) {
+  // Với cận chiến: giữ nguyên nhịp Hit & Run, khi sắp ra chiêu thì dừng chạy để áp sát đánh
+  if (live.length > 0 && !isRanged && l.atkT <= 0.08) {
     __vlmClearOwnMoveTarget();
+    l.__vlmKiteGoal = null;
     return;
+  }
+
+  if (typeof Y !== "undefined" && Y && Y.__vlmAutoTarget && Y.target) {
+    const remOwn = Math.hypot(Y.target.x - v.x, Y.target.y - v.y);
+    const goalAge = (l.clock || 0) - (l.__vlmKiteGoalAt || 0);
+    const staleBetweenFloors = !live.length && (dCenterNow <= 220 || Math.hypot(Y.target.x - arenaCx, Y.target.y - arenaCy) > 60);
+    if (remOwn < 14 || goalAge >= 2.4 || goalAge < -0.5 || staleBetweenFloors) {
+      __vlmClearOwnMoveTarget();
+      l.__vlmKiteGoal = null;
+      if (remOwn < 14 && live.length > 0) {
+        l.__vlmKiteLastEndAt = l.clock || 0;
+        l.__vlmKiteLastHitRef = l.tgtHitT || 0;
+        return;
+      }
+    } else if (!actorActionLocked(v)) {
+      if (l.__vlmKiteLastX == null) {
+        l.__vlmKiteLastX = v.x;
+        l.__vlmKiteLastY = v.y;
+      }
+      l.__vlmKiteStuckT = (l.__vlmKiteStuckT || 0) + dt;
+      if (l.__vlmKiteStuckT >= 0.55) {
+        const movedS = Math.hypot(v.x - l.__vlmKiteLastX, v.y - l.__vlmKiteLastY);
+        l.__vlmKiteLastX = v.x;
+        l.__vlmKiteLastY = v.y;
+        l.__vlmKiteStuckT = 0;
+        if (movedS < 6) {
+          l.__vlmKiteDir = -(l.__vlmKiteDir || 1);
+          l.__vlmKiteFlipT = l.clock || 0;
+          l.__vlmKiteEscapeT = 0.7;
+          __vlmClearOwnMoveTarget();
+          l.__vlmKiteGoal = null;
+        } else {
+          return;
+        }
+      } else {
+        return;
+      }
+    } else {
+      return;
+    }
+  }
+
+  if (${'$'}1() || hA() || actorActionLocked(v)) return;
+  if (l.__vlmKiteEscapeT > 0) l.__vlmKiteEscapeT = Math.max(0, l.__vlmKiteEscapeT - dt);
+
+  if (!live.length) {
+    if (dCenterNow > 220) {
+      const dxC = arenaCx - v.x;
+      const dyC = arenaCy - v.y;
+      const distC = Math.hypot(dxC, dyC);
+      if (distC >= 14) {
+        l.__vlmKiteGoal = { x: arenaCx, y: arenaCy, at: l.clock || 0 };
+        l.__vlmKiteGoalAt = l.clock || 0;
+        l.__vlmKiteLastX = v.x;
+        l.__vlmKiteLastY = v.y;
+        l.__vlmKiteStuckT = 0;
+        __vlmSetAuthMoveTarget(arenaCx, arenaCy);
+        return;
+      }
+    }
+    __vlmClearOwnMoveTarget();
+    l.__vlmKiteGoal = null;
+    return;
+  }
+
+  if (l.mounted && __vlmBlockTowerMount() && (l.rideCd || 0) <= 0 && typeof Ka === "function") {
+    Ka(false, true);
   }
 
   let sumX = 0, sumY = 0, minD = Infinity, nearest = live[0], maxMReach = 60;
@@ -331,9 +466,6 @@ var __vlmTowerKiteStep = function (dt) {
   const focusTgt = (l.tgt && !l.tgt.dead && l.tgt.hp > 0 && live.includes(l.tgt)) ? l.tgt : nearest;
   const cx = sumX / live.length;
   const cy = sumY / live.length;
-  // Tâm quây quái: kết hợp mục tiêu chính (65%) và tâm đàn quái (35%) để vừa gom quái vừa không mất tầm chiêu
-  const ox = focusTgt.x * 0.65 + cx * 0.35;
-  const oy = focusTgt.y * 0.65 + cy * 0.35;
 
   const effSkillR = Math.max(135, rawReach || 220);
   const orbitR = isRanged
@@ -343,128 +475,176 @@ var __vlmTowerKiteStep = function (dt) {
     ? Math.min(orbitR - 12, maxMReach + 34)
     : Math.max(70, maxMReach + 22);
 
+  const ringR = isRanged
+    ? Math.min(arena.wallIsoR * 0.40, Math.max(290, Math.min(355, effSkillR * 1.25)))
+    : Math.min(arena.wallIsoR * 0.34, Math.max(210, Math.min(265, orbitR * 1.85)));
+  const homeMaxR = Math.min(arena.wallIsoR - 240, ringR + 115);
+  const chaseStray = (l.clock || 0) - (l.tgtHitT || 0) >= 4.0 && q0(v, focusTgt) > effSkillR * 0.96;
+  const effHomeMaxR = chaseStray ? arena.wallIsoR - 180 : homeMaxR;
+
+  // Neo tâm vòng tròn chặt quanh trung tâm thật của bản đồ (tránh bị kéo sát tường qua nhiều tầng)
+  let ox, oy;
+  if (!chaseStray) {
+    const packX = focusTgt.x * 0.6 + cx * 0.4;
+    const packY = focusTgt.y * 0.6 + cy * 0.4;
+    let offX = (packX - arenaCx) * 0.15;
+    let offY = (packY - arenaCy) * 0.15;
+    const offIso = Math.hypot(offX, offY * 2) / QA;
+    const maxOffIso = Math.min(85, arena.wallIsoR * 0.10);
+    if (offIso > maxOffIso && offIso > 0) {
+      const sc = maxOffIso / offIso;
+      offX *= sc;
+      offY *= sc;
+    }
+    ox = arenaCx + offX;
+    oy = arenaCy + offY;
+  } else {
+    ox = (arenaCx + focusTgt.x) * 0.5;
+    oy = (arenaCy + focusTgt.y) * 0.5;
+  }
+
   // Nếu quái áp sát quá gần vòng nguy hiểm, không để l.moveTo kéo nhân vật lao thẳng vào quái
   if (isRanged && l.moveTo && minD < safeMin && q0(v, focusTgt) <= effSkillR * 0.94) {
     l.moveTo = null;
   }
 
-  l.__vlmKiteDir = l.__vlmKiteDir || 1;
-  l.__vlmKiteFlipT = l.__vlmKiteFlipT || 0;
-  l.__vlmKiteStuckT = l.__vlmKiteStuckT || 0;
-  if (l.__vlmKiteLastX == null) {
-    l.__vlmKiteLastX = v.x;
-    l.__vlmKiteLastY = v.y;
-  }
-  l.__vlmKiteStuckT += dt;
-  if (l.__vlmKiteStuckT >= 0.45) {
-    const moved = Math.hypot(v.x - l.__vlmKiteLastX, v.y - l.__vlmKiteLastY);
-    l.__vlmKiteLastX = v.x;
-    l.__vlmKiteLastY = v.y;
-    l.__vlmKiteStuckT = 0;
-    if (moved < 4) {
-      l.__vlmKiteDir *= -1;
-      l.__vlmKiteFlipT = l.clock || 0;
-      l.__vlmKiteEscapeT = 0.7;
+  // Chỉ di chuyển né vòng khi quái áp sát mức nguy hiểm cao hoặc dạt khỏi vùng trung tâm;
+  // sau mỗi bước né luôn đảm bảo đánh ít nhất 1 chiêu (trừ khi quái áp sát quá gần)
+  const dangerR = isRanged
+    ? (nearest.ranged
+      ? Math.min(effSkillR * 0.65, Math.max(115, safeMin * 0.72))
+      : Math.max(115, Math.min(155, maxMReach + 65)))
+    : safeMin;
+  if (isRanged) {
+    const nowC = l.clock || 0;
+    const sinceEnd = nowC - (l.__vlmKiteLastEndAt || -99);
+    const hitSinceLastStride = (l.tgtHitT || 0) > (l.__vlmKiteLastHitRef || -1) + 0.01;
+    const pointBlank = minD < Math.max(62, maxMReach + 12);
+    if (!hitSinceLastStride && sinceEnd < 1.15 && !pointBlank && !chaseStray) {
+      __vlmClearOwnMoveTarget();
+      l.__vlmKiteGoal = null;
+      return;
     }
-  }
-  if (l.__vlmKiteEscapeT > 0) l.__vlmKiteEscapeT = Math.max(0, l.__vlmKiteEscapeT - dt);
-
-  const bw = (Z0 && Z0.bounds && Z0.bounds.w) || 3072;
-  const bh = (Z0 && Z0.bounds && Z0.bounds.h) || 3072;
-  const arenaCx = bw * 0.5;
-  const arenaCy = bh * 0.5;
-
-  const ix = (v.x - ox) / QA;
-  const iy = ((v.y - oy) * 2) / QA;
-  const baseAng = Math.atan2(iy, ix);
-  const desiredR = minD < safeMin ? orbitR + 22 : orbitR;
-
-  const candidates = [
-    { ang: baseAng + l.__vlmKiteDir * 0.55, rad: desiredR, dir: l.__vlmKiteDir, bias: 18 },
-    { ang: baseAng + l.__vlmKiteDir * 0.95, rad: desiredR, dir: l.__vlmKiteDir, bias: 10 },
-    { ang: baseAng + l.__vlmKiteDir * 0.45, rad: Math.max(95, desiredR - 25), dir: l.__vlmKiteDir, bias: 6 },
-    { ang: baseAng - l.__vlmKiteDir * 0.65, rad: desiredR, dir: -l.__vlmKiteDir, bias: 0 },
-    { ang: baseAng - l.__vlmKiteDir * 1.05, rad: desiredR, dir: -l.__vlmKiteDir, bias: -4 }
-  ];
-
-  // Bổ sung điểm kéo về tâm đấu trường nếu nhân vật đang gần góc/mép tường
-  const centerAng = Math.atan2(((arenaCy - oy) * 2) / QA, (arenaCx - ox) / QA);
-  candidates.push({ ang: centerAng, rad: desiredR, dir: l.__vlmKiteDir, bias: !__vlmIsSafeTowerPos(v.x, v.y) || l.__vlmKiteEscapeT > 0 ? 28 : -10 });
-
-  let best = null;
-  let bestScore = -1e9;
-  const maxSkillCap = isRanged ? effSkillR * 0.95 : orbitR * 1.3;
-
-  for (const c of candidates) {
-    const tx = ox + Math.cos(c.ang) * c.rad * QA;
-    const ty = oy + Math.sin(c.ang) * c.rad * QA * 0.5;
-    if (typeof wt === "function" && !wt(tx, ty)) continue;
-    if (typeof ${'$'}5 === "function" && !${'$'}5(v.x, v.y, tx, ty)) continue;
-
-    let score = c.bias;
-    if (__vlmIsSafeTowerPos(tx, ty)) score += 60;
-    else score -= 45;
-
-    const dNear = q0({ x: tx, y: ty }, nearest);
-    if (dNear >= safeMin) score += 35;
-    else score -= (safeMin - dNear) * 1.2;
-
-    const dFoc = q0({ x: tx, y: ty }, focusTgt);
-    if (dFoc <= maxSkillCap) score += 20;
-    else score -= (dFoc - maxSkillCap) * 0.6;
-
-    // Ưu tiên điểm gần tâm bản đồ hơn nếu đang ở rìa
-    const distFromCenter = Math.hypot(tx - arenaCx, ty - arenaCy);
-    score -= distFromCenter * 0.015;
-
-    if (score > bestScore) {
-      bestScore = score;
-      best = { tx, ty, dir: c.dir };
+    if (minD >= dangerR && dCenterNow <= homeMaxR && !chaseStray) {
+      __vlmClearOwnMoveTarget();
+      l.__vlmKiteGoal = null;
+      return;
     }
-  }
-
-  let goalX, goalY;
-  if (best) {
-    if (best.dir !== l.__vlmKiteDir && (l.clock || 0) - l.__vlmKiteFlipT > 0.7) {
-      l.__vlmKiteDir = best.dir;
-      l.__vlmKiteFlipT = l.clock || 0;
-    }
-    goalX = best.tx;
-    goalY = best.ty;
-  } else {
-    // Dự phòng: chạy về trung tâm đấu trường nếu tất cả hướng quanh quái bị kẹt
-    goalX = arenaCx;
-    goalY = arenaCy;
-  }
-
-  const dx = goalX - v.x;
-  const dy = goalY - v.y;
-  const dist = Math.hypot(dx, dy);
-  if (dist < 4) {
+  } else if (minD >= dangerR && dCenterNow <= homeMaxR && !chaseStray) {
     __vlmClearOwnMoveTarget();
+    l.__vlmKiteGoal = null;
     return;
   }
 
-  if (authMode.auth) {
-    if (l.atkT <= 0.12 && minD >= safeMin) {
+  l.__vlmKiteDir = l.__vlmKiteDir || 1;
+  l.__vlmKiteFlipT = l.__vlmKiteFlipT || 0;
+  l.__vlmKiteStuckT = l.__vlmKiteStuckT || 0;
+
+  let goalX = null, goalY = null;
+  if (goalX == null) {
+    const ix = (v.x - ox) / QA;
+    const iy = ((v.y - oy) * 2) / QA;
+    const baseAng = Math.atan2(iy, ix);
+    const targetStepPx = isRanged ? 275 : 165;
+    const pxPerRad = ringR * QA * Math.hypot(Math.sin(baseAng), 0.5 * Math.cos(baseAng));
+    const stepAng = Math.max(0.85, Math.min(1.60, targetStepPx / Math.max(70, pxPerRad)));
+    const outerR = Math.min(effHomeMaxR - 20, ringR + 65);
+    const desiredR = minD < safeMin ? Math.min(outerR, ringR + 35) : ringR;
+    const dir = l.__vlmKiteDir;
+
+    const candidates = [
+      { tx: ox + Math.cos(baseAng + dir * stepAng) * desiredR * QA, ty: oy + Math.sin(baseAng + dir * stepAng) * desiredR * QA * 0.5, dir: dir, bias: 22 },
+      { tx: ox + Math.cos(baseAng + dir * Math.min(1.75, stepAng * 1.15)) * outerR * QA, ty: oy + Math.sin(baseAng + dir * Math.min(1.75, stepAng * 1.15)) * outerR * QA * 0.5, dir: dir, bias: 14 },
+      { tx: ox + Math.cos(baseAng + dir * (stepAng * 0.78)) * desiredR * QA, ty: oy + Math.sin(baseAng + dir * (stepAng * 0.78)) * desiredR * QA * 0.5, dir: dir, bias: 8 },
+      { tx: ox + Math.cos(baseAng - dir * stepAng) * desiredR * QA, ty: oy + Math.sin(baseAng - dir * stepAng) * desiredR * QA * 0.5, dir: -dir, bias: 2 },
+      { tx: ox + Math.cos(baseAng - dir * Math.min(1.75, stepAng * 1.15)) * outerR * QA, ty: oy + Math.sin(baseAng - dir * Math.min(1.75, stepAng * 1.15)) * outerR * QA * 0.5, dir: -dir, bias: -2 }
+    ];
+
+    // Ứng viên kéo cong về vùng trung tâm bản đồ nếu đang dạt ra xa tâm hoặc bị kẹt
+    const toCx = arenaCx - v.x;
+    const toCy = arenaCy - v.y;
+    const toCDist = Math.hypot(toCx, toCy) || 1;
+    const retAng = Math.atan2(toCy, toCx) + dir * 0.35;
+    const retDist = Math.min(targetStepPx, Math.max(60, toCDist));
+    candidates.push({
+      tx: v.x + Math.cos(retAng) * retDist,
+      ty: v.y + Math.sin(retAng) * retDist,
+      dir: dir,
+      bias: dCenterNow > homeMaxR || l.__vlmKiteEscapeT > 0 ? 36 : -8
+    });
+
+    let best = null;
+    let bestScore = -1e9;
+    const maxSkillCap = isRanged ? effSkillR * 0.95 : orbitR * 1.3;
+
+    for (const c of candidates) {
+      const tx = c.tx;
+      const ty = c.ty;
+      if (typeof wt === "function" && !wt(tx, ty)) continue;
+      if (typeof ${'$'}5 === "function" && !${'$'}5(v.x, v.y, tx, ty)) continue;
+
+      let score = c.bias;
+      if (__vlmIsSafeTowerPos(tx, ty)) score += 45;
+      else score -= 60;
+
+      let segMinD = Infinity;
+      for (const frac of [0.35, 0.65, 1.0]) {
+        const px = v.x + (tx - v.x) * frac;
+        const py = v.y + (ty - v.y) * frac;
+        for (const e of live) {
+          const d = q0({ x: px, y: py }, e);
+          if (d < segMinD) segMinD = d;
+        }
+      }
+      if (segMinD >= safeMin) score += 48;
+      else score -= (safeMin - segMinD) * 2.2;
+
+      const dCandCenter = q0({ x: tx, y: ty }, { x: arenaCx, y: arenaCy });
+      if (dCandCenter <= effHomeMaxR) score += 65 - Math.abs(dCandCenter - ringR) * 0.12;
+      else score -= 130 + (dCandCenter - effHomeMaxR) * 1.4;
+
+      const stepPx = Math.hypot(tx - v.x, ty - v.y);
+      if (stepPx >= targetStepPx * 0.72) score += 24;
+      else if (stepPx < targetStepPx * 0.45) score -= 40;
+
+      const dFoc = q0({ x: tx, y: ty }, focusTgt);
+      if (dFoc <= maxSkillCap) score += 12;
+      else score -= Math.min(35, (dFoc - maxSkillCap) * 0.15);
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = { tx, ty, dir: c.dir };
+      }
+    }
+
+    if (best) {
+      if (best.dir !== l.__vlmKiteDir && (l.clock || 0) - l.__vlmKiteFlipT > 0.7) {
+        l.__vlmKiteDir = best.dir;
+        l.__vlmKiteFlipT = l.clock || 0;
+      }
+      goalX = best.tx;
+      goalY = best.ty;
+    } else {
+      const toDist = Math.hypot(arenaCx - v.x, arenaCy - v.y) || 1;
+      const pullDist = Math.min(targetStepPx, toDist);
+      goalX = v.x + ((arenaCx - v.x) / toDist) * pullDist;
+      goalY = v.y + ((arenaCy - v.y) / toDist) * pullDist;
+    }
+
+    const distCheck = Math.hypot(goalX - v.x, goalY - v.y);
+    if (distCheck < 4) {
       __vlmClearOwnMoveTarget();
+      l.__vlmKiteGoal = null;
       return;
     }
-    __vlmSetAuthMoveTarget(goalX, goalY);
-    if (!authMode.pred) return;
-  }
+    l.__vlmKiteGoal = { x: goalX, y: goalY, at: l.clock || 0 };
+    l.__vlmKiteGoalAt = l.clock || 0;
+    l.__vlmKiteLastX = v.x;
+    l.__vlmKiteLastY = v.y;
+    l.__vlmKiteStuckT = 0;
 
-  const step = 150 * Ra() * dt;
-  const ux = dx / dist;
-  const uy = dy / dist;
-  const moved = typeof gt === "function"
-    ? gt(v, v.x + ux * step, v.y + uy * step)
-    : false;
-  if (moved) {
-    v.face = ux >= 0 ? 1 : -1;
-    if (typeof kn === "function" && v.act !== "at") v.dir = kn(ux, uy);
-  } else if (typeof wa === "function") {
-    wa(v, goalX, goalY, step);
+    __vlmSetAuthMoveTarget(goalX, goalY);
+    return;
   }
 };
 """.trimIndent()
@@ -1526,15 +1706,28 @@ var __vlmRestoreScrolls = function (saved) {
 };
 """.trimIndent()
 
-        val tdCombatAnchor = "      !(l.stunT > 0) && !actorActionLocked(v) &&\n" +
-            "        !(hA() && !l.manTgt) &&\n" +
-            "        (l.atkT <= 0 && (l.atkT = oD()))));"
-        val tdCombatRepl = tdCombatAnchor + "\n  __vlmTowerKiteStep(A);"
+        val tdCombatAnchor =
+            "  l.atkT = Math.max(0, (l.atkT || 0) - A);\n" +
+            "  (${'$'}1() && Ah(A),"
+        val tdCombatRepl =
+            "  l.atkT = Math.max(0, (l.atkT || 0) - A);\n" +
+            "  __vlmTowerKiteStep(A);\n" +
+            "  (${'$'}1() && Ah(A),"
         val rDAnchor = "var rD = function () {"
 
         if (patched.contains(tdCombatAnchor) && patched.contains(rDAnchor)) {
             patched = patched.replace(rDAnchor, towerKiteHelper + "\n" + buffBridgeHelper + "\n" + rDAnchor)
             patched = patched.replace(tdCombatAnchor, tdCombatRepl)
+        }
+        val nPMountAnchor = "  !l.mounted && !n && (v.moving || l.town) && Ka(!0, !0);"
+        val nPMountRepl = "  !l.mounted && !n && (v.moving || l.town) && !__vlmBlockTowerMount() && Ka(!0, !0);"
+        if (patched.contains(nPMountAnchor)) {
+            patched = patched.replace(nPMountAnchor, nPMountRepl)
+        }
+        val oDMountAnchor = "  if (a > e.rad + 300 && S3()) Ka(!0, !0);"
+        val oDMountRepl = "  if (a > e.rad + 300 && S3() && !__vlmBlockTowerMount()) Ka(!0, !0);"
+        if (patched.contains(oDMountAnchor)) {
+            patched = patched.replace(oDMountAnchor, oDMountRepl)
         }
         val tdAuthAnchor =
             "  if (!prediction && typeof localEquipmentSourceAuthoritative === \"function\" && localEquipmentSourceAuthoritative()) {\n" +

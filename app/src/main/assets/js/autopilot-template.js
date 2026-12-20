@@ -1662,7 +1662,7 @@
 
     const save = readSaveState()?.save || null;
     const live = readLiveGameState(save);
-    if (live?.inWb || live?.inDg || live?.aroundActive || (live?.inTower && ap.towerKiteMode === 'corner')) {
+    if (live?.inWb || live?.inDg || live?.aroundActive || (live?.inTower && ap.towerKiteMode !== 'off')) {
       resetAntiLagTracker();
       return;
     }

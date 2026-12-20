@@ -240,6 +240,9 @@ class MainActivity : Activity() {
         super.onStart()
         bgReleaseRunnable?.let { mainHandler.removeCallbacks(it) }
         bgReleaseRunnable = null
+        if (CoordinatorService.instance == null) {
+            ContextCompat.startForegroundService(this, Intent(this, CoordinatorService::class.java))
+        }
         if (webView == null) {
             attachDashboardWebView()
         }

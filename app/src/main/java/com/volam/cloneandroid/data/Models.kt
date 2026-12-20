@@ -923,7 +923,9 @@ data class WorkerRuntimeState(
     var lastRunMeterAt: Long = 0L,
     var effectiveProxyGroupId: String = "",
     var ipFullStreak: Int = 0,
-    var kickRecoverStreak: Int = 0
+    var kickRecoverStreak: Int = 0,
+    var inspectOpenedAt: Long = 0L,
+    var wasRunningBeforeInspect: Boolean = false
 )
 
 data class LogEntry(

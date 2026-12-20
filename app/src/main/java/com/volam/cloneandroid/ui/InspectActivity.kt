@@ -69,6 +69,8 @@ class InspectActivity : Activity() {
     private var proxyUser: String = ""
     private var proxyPass: String = ""
     private var closedNotified: Boolean = false
+    private var closeFinalized: Boolean = false
+    private var killRunnable: Runnable? = null
     private var autoStepAttempt: Int = 0
     private var autoInjected: Boolean = false
     private var autoEnabled: Boolean = true
@@ -434,6 +436,32 @@ class InspectActivity : Activity() {
         }, 1200L)
     }
 
+    override fun onPause() {
+        try { webView?.onPause() } catch (_: Throwable) {}
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        try { webView?.onResume() } catch (_: Throwable) {}
+    }
+
+    private fun scheduleKillProcess(delayMs: Long = 1000L) {
+        killRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable { android.os.Process.killProcess(android.os.Process.myPid()) }
+        killRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
+
+    private fun finishInspectClose(snap: String) {
+        if (closeFinalized) return
+        closeFinalized = true
+        cleanupInspectStorage()
+        notifyClosed(snap)
+        finish()
+        scheduleKillProcess(1000L)
+    }
+
     private fun closeAndReturnToHeadless() {
         if (closedNotified) {
             finish()
@@ -442,10 +470,10 @@ class InspectActivity : Activity() {
         closedNotified = true
         val wv = webView
         if (wv == null) {
-            notifyClosed("{}")
-            finish()
+            finishInspectClose("{}")
             return
         }
+        mainHandler.postDelayed({ finishInspectClose("{}") }, 1500L)
         wv.evaluateJavascript(
             "(function(){var o={};try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k)o[k]=localStorage.getItem(k);}}catch(e){}return JSON.stringify(o);})();"
         ) { raw ->
@@ -454,10 +482,7 @@ class InspectActivity : Activity() {
             } catch (_: Exception) {
                 "{}"
             }
-            cleanupInspectStorage()
-            notifyClosed(snap)
-            finish()
-            mainHandler.postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 350L)
+            finishInspectClose(snap)
         }
     }
 
@@ -505,10 +530,7 @@ class InspectActivity : Activity() {
         webView = null
         super.onDestroy()
         if (isFinishing) {
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                { android.os.Process.killProcess(android.os.Process.myPid()) },
-                350L
-            )
+            scheduleKillProcess(1000L)
         }
     }
 }

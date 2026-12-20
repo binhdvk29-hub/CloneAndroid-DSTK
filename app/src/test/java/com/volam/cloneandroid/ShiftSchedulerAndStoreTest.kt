@@ -1414,6 +1414,21 @@ class ShiftSchedulerAndStoreTest {
             assertEquals(0, accAfterRoll.dailyProgress.lbstBossHkKillsToday)
             val uiJsText = listOf(File("app/src/main/assets/ui/app.js"), File("src/main/assets/ui/app.js")).first { it.exists() }.readText(Charsets.UTF_8)
             assertTrue(uiJsText.contains("scheduleSseRender") && uiJsText.contains("pointerDownActive"))
+            val apJsText = listOf(File("app/src/main/assets/js/autopilot-template.js"), File("src/main/assets/js/autopilot-template.js")).first { it.exists() }.readText(Charsets.UTF_8)
+            assertTrue(apJsText.contains("live?.inTower && ap.towerKiteMode !== 'off'"))
+
+            val realGameFile = File("D:/src vlidle/New folder/client/client/game.js")
+            if (realGameFile.exists()) {
+                val patchedGame = com.volam.cloneandroid.inject.GamePatcher.patchGameScriptSource(realGameFile.readText(Charsets.UTF_8))
+                assertTrue(patchedGame.contains("__vlmGetTowerArena"))
+                assertTrue(patchedGame.contains("__vlmBlockTowerMount"))
+                assertTrue(patchedGame.contains("__vlmOrbitTowerActive"))
+                assertTrue(patchedGame.contains("!__vlmBlockTowerMount() && Ka(!0, !0)"))
+                assertTrue(patchedGame.contains("S3() && !__vlmBlockTowerMount()"))
+                assertTrue(patchedGame.contains("__vlmTowerKiteStep(A);\n  (\$1() && Ah(A),"))
+                assertTrue(patchedGame.contains("typeof \$5 === \"function\" && !\$5(v.x, v.y, tx, ty)"))
+                assertFalse(patchedGame.contains("\${'\$'}"))
+            }
         } finally {
             dir.deleteRecursively()
         }
