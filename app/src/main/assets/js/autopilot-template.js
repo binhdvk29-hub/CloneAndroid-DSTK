@@ -460,7 +460,7 @@
           min-height: 100%;
           overflow: visible !important;
         }
-        body.u2m #app {
+        body.u2m:not(.mob) #app {
           width: 100vw !important;
           max-width: 100vw !important;
         }

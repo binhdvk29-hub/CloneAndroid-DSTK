@@ -1419,6 +1419,8 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(apJsText.contains("window.__VLM_BLOCK_DATAU__ = dtWaitingSchedule;"))
             assertTrue(apJsText.contains("if (!dtWaitingSchedule && dtEnabledNow)"))
             assertFalse(apJsText.contains("(dtEnabledNow || ap.doQuestHelper || ap.daTauScheduleEnabled) && ap.doAssassinBoat !== false"))
+            assertTrue(apJsText.contains("body.u2m:not(.mob) #app"))
+            assertFalse(apJsText.contains("body.u2m #app"))
 
             val schedAc = AutoConfig(dt = false, daTauScheduleEnabled = true, daTauScheduleTime = "20:00")
             val beforeMs = java.time.Instant.parse("2026-12-20T12:59:00Z").toEpochMilli() // 19:59 VN
