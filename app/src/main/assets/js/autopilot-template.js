@@ -363,6 +363,7 @@
     smartMapFallbackLvl: 0,
     smartMapLastDead: false,
     lastMapCheckAt: 0,
+    lastLeaveTownAt: 0,
     lastModeSwitchAt: 0,
     lastSellAt: 0,
     lastActionText: 'Sẵn sàng',
@@ -2167,6 +2168,36 @@
         }
         if (live?.aroundActive) {
           setAction('Đang đánh quanh điểm');
+          return;
+        }
+        const townBarEl = document.getElementById('townBar');
+        const inTownNow = Boolean(live?.town || (townBarEl && isVisible(townBarEl)));
+        if (inTownNow) {
+          if (live?.dead || (live?.tpCd || 0) > 0) {
+            setAction('Đang ở thành (chờ hồi phục / Thổ Địa Phù...)');
+            return;
+          }
+          if (now - (state.lastLeaveTownAt || 0) > 5000 && !isGameTxBusy() && !overlayBusy) {
+            state.lastLeaveTownAt = now;
+            const actions = window.__VLM_GAME_ACTIONS__;
+            let left = false;
+            try {
+              if (actions && typeof actions.leaveTown === 'function') {
+                const ltRes = actions.leaveTown();
+                if (ltRes && ltRes.ok && ltRes.left) left = true;
+              }
+            } catch (_) {}
+            if (!left) {
+              const backBtn = document.getElementById('bBack');
+              if (backBtn && isVisible(backBtn) && !backBtn.disabled) {
+                safeClick(backBtn);
+                left = true;
+              }
+            }
+            setAction(left ? 'Rời thành trở lại bãi luyện công...' : 'Đang ở thành (chờ trở lại bãi...)');
+            return;
+          }
+          setAction('Đang rời thành trở lại bãi luyện công...');
           return;
         }
         const isSmartMap = Boolean(ap.farmSmartMap) || ap.farmMap === '__SMART__';

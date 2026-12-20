@@ -828,12 +828,38 @@ window.__VLM_GAME_ACTIONS__ = {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
   },
+  leaveTown: function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof en !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    if (typeof l === "undefined" || !l || !l.town) {
+      return { ok: true, left: false, reason: "not_in_town" };
+    }
+    if (l.deadT > 0 || l.trongThuong || (l.tpCd || 0) > 0) {
+      return { ok: false, reason: "cooldown_or_dead" };
+    }
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (window.localGameStorage && window.localGameStorage.frozen)) {
+      return { ok: false, reason: "busy" };
+    }
+    try {
+      en();
+      return { ok: true, left: true };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
   selectZone: function (zoneIdx, altIdx, allowFallbackDown) {
     if (typeof o === "undefined" || !o || !o.fac || typeof On !== "function") {
       return { ok: false, reason: "no_fn" };
     }
     if (typeof l !== "undefined" && l && (l.dg || l.tower)) {
       return { ok: false, reason: "in_instance" };
+    }
+    if (typeof l !== "undefined" && l && l.town &&
+        typeof localEquipmentSourceActive === "function" && localEquipmentSourceActive()) {
+      return { ok: false, reason: "in_town" };
     }
     if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
         (typeof localRewardPending === "function" && localRewardPending()) ||
