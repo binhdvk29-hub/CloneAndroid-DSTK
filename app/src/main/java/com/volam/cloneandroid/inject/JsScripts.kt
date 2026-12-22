@@ -96,7 +96,7 @@ object JsScripts {
         return "(function(){try{var a=window.__vlmAuto;if(a&&a.ver==='$SCRIPT_VER'){a.setCfg($cfgJson,${touchMs.coerceAtLeast(0L)},$immediate);${imm}if(a.tick)a.tick();return 'pushed';}return 'missing';}catch(e){return 'error:'+e.message;}})();"
     }
 
-    private fun derivePerAccountDeviceId(seed: String, accountId: String): String {
+    fun derivePerAccountDeviceId(seed: String, accountId: String): String {
         val cleanSeed = if (Regex("^[a-zA-Z0-9-]{8,64}$").matches(seed)) seed else ""
         val cleanAcc = accountId.trim()
         if (cleanAcc.isEmpty()) return cleanSeed

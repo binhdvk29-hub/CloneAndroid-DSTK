@@ -31,6 +31,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -1421,6 +1422,36 @@ class ShiftSchedulerAndStoreTest {
             assertFalse(apJsText.contains("(dtEnabledNow || ap.doQuestHelper || ap.daTauScheduleEnabled) && ap.doAssassinBoat !== false"))
             assertTrue(apJsText.contains("body.u2m:not(.mob) #app"))
             assertFalse(apJsText.contains("body.u2m #app"))
+
+            // GamePatcher disk + RAM cache roundtrip & no-cookie guard
+            val patchCacheUrl = "https://volamidle.vn/client/game.js?v=test999"
+            com.volam.cloneandroid.inject.GamePatcher.clearCache(dir)
+            assertNull(com.volam.cloneandroid.inject.GamePatcher.readCachedPatchedBytes(patchCacheUrl, dir))
+            val sampleBytes = "/* patched-game-js */".repeat(120).toByteArray(Charsets.UTF_8)
+            com.volam.cloneandroid.inject.GamePatcher.writeCachedPatchedBytes(patchCacheUrl, sampleBytes, dir)
+            assertEquals(sampleBytes.size, com.volam.cloneandroid.inject.GamePatcher.readCachedPatchedBytes(patchCacheUrl, dir)?.size)
+            com.volam.cloneandroid.inject.GamePatcher.clearCache(null)
+            // Disk cache still serves fresh process after RAM clear
+            assertEquals(sampleBytes.size, com.volam.cloneandroid.inject.GamePatcher.readCachedPatchedBytes(patchCacheUrl, dir)?.size)
+            com.volam.cloneandroid.inject.GamePatcher.clearCache(dir)
+            assertNull(com.volam.cloneandroid.inject.GamePatcher.readCachedPatchedBytes(patchCacheUrl, dir))
+
+            val inspectSrc = listOf(
+                File("app/src/main/java/com/volam/cloneandroid/ui/InspectActivity.kt"),
+                File("src/main/java/com/volam/cloneandroid/ui/InspectActivity.kt")
+            ).first { it.exists() }.readText(Charsets.UTF_8)
+            assertTrue(inspectSrc.contains("cancelPendingProcessKill()"))
+            assertTrue(inspectSrc.contains("cm.removeAllCookies {"))
+            assertTrue(inspectSrc.contains("localStorage.clear()"))
+            assertTrue(inspectSrc.contains("EXTRA_DEVICE_SEED"))
+
+            val workerSrc = listOf(
+                File("app/src/main/java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt"),
+                File("src/main/java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt")
+            ).first { it.exists() }.readText(Charsets.UTF_8)
+            assertTrue(workerSrc.contains("clearBrowserDataAsync(sess)"))
+            assertTrue(workerSrc.contains("elapsedSinceLoad >= 45_000L"))
+            assertTrue(workerSrc.contains("sess.evalFailStreak >= 4"))
 
             val schedAc = AutoConfig(dt = false, daTauScheduleEnabled = true, daTauScheduleTime = "20:00")
             val beforeMs = java.time.Instant.parse("2026-12-20T12:59:00Z").toEpochMilli() // 19:59 VN

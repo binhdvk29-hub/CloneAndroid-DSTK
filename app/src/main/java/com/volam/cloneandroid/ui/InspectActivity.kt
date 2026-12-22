@@ -65,6 +65,25 @@ class InspectActivity : Activity() {
         const val EXTRA_WAS_RUNNING = "wasRunning"
         const val EXTRA_UPDATED_LOCAL_JSON = "updatedLocalJson"
         const val EXTRA_BRIDGE_PAYLOAD = "bridgePayload"
+        const val EXTRA_DEVICE_SEED = "deviceSeed"
+
+        private val processKillHandler = Handler(Looper.getMainLooper())
+        private var pendingKillRunnable: Runnable? = null
+
+        fun cancelPendingProcessKill() {
+            pendingKillRunnable?.let { processKillHandler.removeCallbacks(it) }
+            pendingKillRunnable = null
+        }
+
+        fun scheduleSharedProcessKill(delayMs: Long = 1000L) {
+            cancelPendingProcessKill()
+            val r = Runnable {
+                pendingKillRunnable = null
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }
+            pendingKillRunnable = r
+            processKillHandler.postDelayed(r, delayMs)
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -76,7 +95,6 @@ class InspectActivity : Activity() {
     private var proxyPass: String = ""
     private var closedNotified: Boolean = false
     private var closeFinalized: Boolean = false
-    private var killRunnable: Runnable? = null
     private var autoStepAttempt: Int = 0
     private var autoInjected: Boolean = false
     private var autoEnabled: Boolean = true
@@ -247,6 +265,7 @@ class InspectActivity : Activity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        cancelPendingProcessKill()
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
@@ -262,6 +281,7 @@ class InspectActivity : Activity() {
         val cookies = intent.getStringExtra(EXTRA_COOKIES) ?: ""
         val localJson = intent.getStringExtra(EXTRA_LOCAL_JSON) ?: "{}"
         val sessionJson = intent.getStringExtra(EXTRA_SESSION_JSON) ?: "{}"
+        val deviceSeed = intent.getStringExtra(EXTRA_DEVICE_SEED) ?: ""
         val autoCfgStr = intent.getStringExtra(EXTRA_AUTO_CONFIG_JSON)
         baseAutoConfig = try {
             if (!autoCfgStr.isNullOrBlank()) AutoConfig.fromJson(JSONObject(autoCfgStr)) else AutoConfig()
@@ -360,7 +380,7 @@ class InspectActivity : Activity() {
         ViewCompat.requestApplyInsets(root)
 
         val launchGame = Runnable {
-            setupAndLoadWebView(wv, gameUrl, username, password, charName, cookies, localJson, sessionJson)
+            setupAndLoadWebView(wv, gameUrl, username, password, charName, cookies, localJson, sessionJson, deviceSeed)
         }
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
@@ -390,10 +410,13 @@ class InspectActivity : Activity() {
         charName: String,
         cookies: String,
         localJson: String,
-        sessionJson: String
+        sessionJson: String,
+        deviceSeed: String
     ) {
+        val chosenUa = JsScripts.pickDeviceProfile(accountId, deviceSeed).ua
+        val derivedDevId = JsScripts.derivePerAccountDeviceId(deviceSeed, accountId)
         val ws = wv.settings
-        ws.userAgentString = JsScripts.pickDeviceProfile(accountId).ua
+        ws.userAgentString = chosenUa
         ws.javaScriptEnabled = true
         ws.domStorageEnabled = true
         ws.databaseEnabled = true
@@ -407,19 +430,8 @@ class InspectActivity : Activity() {
         ws.textZoom = 100
         ws.cacheMode = WebSettings.LOAD_DEFAULT
 
-        val cm = CookieManager.getInstance()
-        cm.setAcceptCookie(true)
-        cm.setAcceptThirdPartyCookies(wv, true)
-        cm.removeAllCookies(null)
-        if (cookies.isNotBlank()) {
-            for (part in cookies.split(';')) {
-                val kv = part.trim()
-                if (kv.isNotEmpty()) cm.setCookie(gameUrl, kv)
-            }
-        }
-        cm.flush()
-
         val accQuote = JSONObject.quote(accountId)
+        val devIdQuote = JSONObject.quote(derivedDevId)
         val injectStorageScript = """
             (function(){try{
               window.__pcVisibleInspect = true;
@@ -432,24 +444,42 @@ class InspectActivity : Activity() {
                   }
                 } catch(eEh) {}
               };
-              var dl = $localJson;
-              if (dl && typeof dl === 'object') {
-                for (var k in dl) if (Object.prototype.hasOwnProperty.call(dl, k) && typeof dl[k] === 'string') {
-                  var val = dl[k];
-                  if (k === 'jxidle_ui') {
-                    try { var u = JSON.parse(val); if (u && typeof u === 'object') { u.black = false; val = JSON.stringify(u); } } catch(eU) {}
-                  }
-                  localStorage.setItem(k, val);
-                }
-                if (dl.__sessionStorage && typeof dl.__sessionStorage === 'object') {
-                  for (var sk in dl.__sessionStorage) if (Object.prototype.hasOwnProperty.call(dl.__sessionStorage, sk) && typeof dl.__sessionStorage[sk] === 'string') {
-                    sessionStorage.setItem(sk, dl.__sessionStorage[sk]);
-                  }
-                }
+              function isStaleSaveKey(k) {
+                return /^jxidle(?:${'$'}|_[23](?:_bak)?${'$'}|_bak${'$'}|_slot${'$'}|_stash)|^vltk_reward_pending:|^volam-active-session:/.test(String(k || ''));
               }
-              var ds = $sessionJson;
-              if (ds && typeof ds === 'object') {
-                for (var s in ds) if (Object.prototype.hasOwnProperty.call(ds, s)) sessionStorage.setItem(s, ds[s]);
+              if (!window.__pcInspectStoragePrimed) {
+                window.__pcInspectStoragePrimed = true;
+                try { localStorage.clear(); } catch(eClrL) {}
+                try { sessionStorage.clear(); } catch(eClrS) {}
+                var dl = $localJson;
+                if (dl && typeof dl === 'object') {
+                  for (var k in dl) if (Object.prototype.hasOwnProperty.call(dl, k) && typeof dl[k] === 'string') {
+                    if (isStaleSaveKey(k)) continue;
+                    var val = dl[k];
+                    if (k === 'jxidle_ui') {
+                      try { var u = JSON.parse(val); if (u && typeof u === 'object') { u.black = false; val = JSON.stringify(u); } } catch(eU) {}
+                    }
+                    localStorage.setItem(k, val);
+                  }
+                  if (dl.__sessionStorage && typeof dl.__sessionStorage === 'object') {
+                    for (var sk in dl.__sessionStorage) if (Object.prototype.hasOwnProperty.call(dl.__sessionStorage, sk) && typeof dl.__sessionStorage[sk] === 'string') {
+                      sessionStorage.setItem(sk, dl.__sessionStorage[sk]);
+                    }
+                  }
+                }
+                var ds = $sessionJson;
+                if (ds && typeof ds === 'object') {
+                  for (var s in ds) if (Object.prototype.hasOwnProperty.call(ds, s)) sessionStorage.setItem(s, ds[s]);
+                }
+                var devId = $devIdQuote;
+                if (devId) {
+                  var curDev = localStorage.getItem('jxDev');
+                  if (!curDev) {
+                    localStorage.setItem('jxDev', devId);
+                    curDev = devId;
+                  }
+                  document.cookie = 'jxdev=' + curDev + '; path=/; max-age=31536000; SameSite=Lax; Secure';
+                }
               }
               if (!window.__pcInspectMsgInstalled) {
                 window.__pcInspectMsgInstalled = true;
@@ -487,7 +517,7 @@ class InspectActivity : Activity() {
         wv.webChromeClient = WebChromeClient()
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                GamePatcher.interceptGameJsIfMatched(request)?.let { return it }
+                GamePatcher.interceptGameJsIfMatched(request, userAgent = chosenUa, cacheDir = applicationContext.cacheDir)?.let { return it }
                 return super.shouldInterceptRequest(view, request)
             }
 
@@ -522,7 +552,38 @@ class InspectActivity : Activity() {
             }
         }
 
-        wv.loadUrl(gameUrl)
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(wv, true)
+        try { WebStorage.getInstance().deleteAllData() } catch (_: Throwable) {}
+        var loaded = false
+        val proceedLoad = Runnable {
+            if (loaded || isFinishing || closedNotified) return@Runnable
+            loaded = true
+            try {
+                if (cookies.isNotBlank()) {
+                    for (part in cookies.split(';')) {
+                        val kv = part.trim()
+                        if (kv.isNotEmpty()) cm.setCookie(gameUrl, kv)
+                    }
+                }
+                if (derivedDevId.isNotEmpty()) {
+                    cm.setCookie(gameUrl, "jxdev=$derivedDevId; path=/; max-age=31536000; SameSite=Lax; Secure")
+                }
+                cm.flush()
+            } catch (_: Throwable) {}
+            wv.loadUrl(gameUrl)
+        }
+        mainHandler.postDelayed(proceedLoad, 1500L)
+        try {
+            cm.removeAllCookies {
+                mainHandler.removeCallbacks(proceedLoad)
+                mainHandler.post(proceedLoad)
+            }
+        } catch (_: Throwable) {
+            mainHandler.removeCallbacks(proceedLoad)
+            mainHandler.post(proceedLoad)
+        }
     }
 
     private fun injectAutoPilotNow(wv: WebView) {
@@ -568,10 +629,7 @@ class InspectActivity : Activity() {
     }
 
     private fun scheduleKillProcess(delayMs: Long = 1000L) {
-        killRunnable?.let { mainHandler.removeCallbacks(it) }
-        val r = Runnable { android.os.Process.killProcess(android.os.Process.myPid()) }
-        killRunnable = r
-        mainHandler.postDelayed(r, delayMs)
+        scheduleSharedProcessKill(delayMs)
     }
 
     private fun finishInspectClose(snap: String) {

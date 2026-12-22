@@ -4,49 +4,117 @@ import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
+    private const val CACHE_TTL_MS = 30 * 60_000L
+
+    private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
+
+    private val memCache = ConcurrentHashMap<String, CachedEntry>()
+    private val fetchLock = Any()
+
+    private fun cacheKey(url: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
+        return digest.take(12).joinToString("") { "%02x".format(it) }
+    }
+
+    fun clearCache(cacheDir: File? = null) {
+        memCache.clear()
+        if (cacheDir != null) {
+            try {
+                File(cacheDir, "vlm_gamejs_cache").deleteRecursively()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun readCachedPatchedBytes(url: String, cacheDir: File? = null, nowMs: Long = System.currentTimeMillis()): ByteArray? {
+        val hit = memCache[url]
+        if (hit != null && (nowMs - hit.cachedAt) < CACHE_TTL_MS) {
+            return hit.bytes
+        }
+        if (cacheDir != null) {
+            try {
+                val f = File(File(cacheDir, "vlm_gamejs_cache"), "${cacheKey(url)}.js")
+                if (f.isFile && f.length() > 1024L && (nowMs - f.lastModified()) < CACHE_TTL_MS) {
+                    val bytes = f.readBytes()
+                    memCache[url] = CachedEntry(bytes, f.lastModified())
+                    return bytes
+                }
+            } catch (_: Throwable) {}
+        }
+        return null
+    }
+
+    fun writeCachedPatchedBytes(url: String, bytes: ByteArray, cacheDir: File? = null, nowMs: Long = System.currentTimeMillis()) {
+        memCache[url] = CachedEntry(bytes, nowMs)
+        if (cacheDir != null) {
+            try {
+                val dir = File(cacheDir, "vlm_gamejs_cache")
+                if (!dir.exists()) dir.mkdirs()
+                val tmp = File(dir, "${cacheKey(url)}.${android.os.Process.myPid()}.tmp")
+                val dst = File(dir, "${cacheKey(url)}.js")
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(dst)) {
+                    dst.writeBytes(bytes)
+                    tmp.delete()
+                }
+            } catch (_: Throwable) {}
+        }
+    }
 
     fun interceptGameJsIfMatched(
         request: WebResourceRequest?,
         userAgent: String? = null,
-        cookieManager: CookieManager? = null
+        @Suppress("UNUSED_PARAMETER") cookieManager: CookieManager? = null,
+        cacheDir: File? = null
     ): WebResourceResponse? {
         val url = request?.url?.toString() ?: return null
         if (url.startsWith("data:", true) || url.startsWith("blob:", true)) return null
         if (!GAME_JS_REGEX.containsMatchIn(url)) return null
-        return try {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10000
-                readTimeout = 15000
-                instanceFollowRedirects = true
-                requestMethod = "GET"
-                val ua = userAgent ?: request.requestHeaders?.get("User-Agent")
-                if (!ua.isNullOrBlank()) setRequestProperty("User-Agent", ua)
-                val cm = cookieManager ?: CookieManager.getInstance()
-                val cookie = try { cm.getCookie(url) } catch (_: Throwable) { null }
-                if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
-                request.requestHeaders?.forEach { (k, v) ->
-                    if (!k.equals("Accept-Encoding", true) && !k.equals("Cookie", true)) {
-                        setRequestProperty(k, v)
+
+        readCachedPatchedBytes(url, cacheDir)?.let { cached ->
+            return WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(cached))
+        }
+
+        return synchronized(fetchLock) {
+            readCachedPatchedBytes(url, cacheDir)?.let { cached ->
+                return@synchronized WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(cached))
+            }
+            try {
+                // Static public JS: never send account Cookie over direct socket (avoids real-IP/proxy session mismatch)
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10000
+                    readTimeout = 15000
+                    instanceFollowRedirects = true
+                    requestMethod = "GET"
+                    val ua = userAgent ?: request.requestHeaders?.get("User-Agent")
+                    if (!ua.isNullOrBlank()) setRequestProperty("User-Agent", ua)
+                    request.requestHeaders?.forEach { (k, v) ->
+                        if (!k.equals("Accept-Encoding", true) && !k.equals("Cookie", true) && !k.equals("Authorization", true)) {
+                            setRequestProperty(k, v)
+                        }
                     }
                 }
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) {
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    conn.disconnect()
+                    return@synchronized null
+                }
+                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 conn.disconnect()
-                return null
+                val patched = patchGameScriptSource(raw)
+                val bytes = patched.toByteArray(Charsets.UTF_8)
+                writeCachedPatchedBytes(url, bytes, cacheDir)
+                WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(bytes))
+            } catch (_: Throwable) {
+                null
             }
-            val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            conn.disconnect()
-            val patched = patchGameScriptSource(raw)
-            val bytes = patched.toByteArray(Charsets.UTF_8)
-            WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(bytes))
-        } catch (_: Throwable) {
-            null
         }
     }
 

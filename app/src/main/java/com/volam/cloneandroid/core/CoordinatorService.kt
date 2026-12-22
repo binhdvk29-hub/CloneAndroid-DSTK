@@ -152,6 +152,7 @@ class CoordinatorService : Service() {
     private var tabCounter: Int = 0
 
     private val staggerLastByGroup = ConcurrentHashMap<String, Long>()
+    private var lastGlobalStaggerAt: Long = 0L
     private val staggerMutex = Any()
 
     private var wakeLock: PowerManager.WakeLock? = null
@@ -1269,9 +1270,12 @@ class CoordinatorService : Service() {
                 synchronized(staggerMutex) {
                     val now = System.currentTimeMillis()
                     val prevAt = staggerLastByGroup[initialGroupKey] ?: 0L
-                    val scheduled = maxOf(now, prevAt + delayStep)
+                    val groupScheduled = maxOf(now, prevAt + delayStep)
+                    val globalScheduled = maxOf(now, lastGlobalStaggerAt + 2500L)
+                    val scheduled = maxOf(groupScheduled, globalScheduled)
                     waitMs = (scheduled - now).coerceAtLeast(0L)
                     staggerLastByGroup[initialGroupKey] = scheduled
+                    lastGlobalStaggerAt = scheduled
                 }
                 if (waitMs > 0L) delay(waitMs)
             }
@@ -1555,6 +1559,7 @@ class CoordinatorService : Service() {
                 putExtra(InspectActivity.EXTRA_AUTO_CONFIG_JSON, acc.autoConfig.toJson().toString())
                 putExtra(InspectActivity.EXTRA_TAB_INDEX, 0)
                 putExtra(InspectActivity.EXTRA_WAS_RUNNING, wasRunning)
+                putExtra(InspectActivity.EXTRA_DEVICE_SEED, settings.deviceIdSeed)
             }
             startActivity(intent)
             logMsg(accountId, "Đã mở màn hình Xem trực tiếp — AutoPilot vẫn đang điều khiển & đồng bộ realtime")
@@ -1902,6 +1907,7 @@ class CoordinatorService : Service() {
         slotConns.clear()
         ipCooldownUntil.clear()
         staggerLastByGroup.clear()
+        lastGlobalStaggerAt = 0L
         sharedDirectCapHint = null
         socksBridge.stopAll()
         releaseWakeLocks()

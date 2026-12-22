@@ -68,6 +68,8 @@ open class BaseSlotWorkerService : Service() {
         var lightCanvas: Boolean = true
         var softReloadMin: Int = 60
         var deviceSeed: String = ""
+        var proxyUser: String = ""
+        var proxyPass: String = ""
 
         var webView: WebView? = null
         var profile: Profile? = null
@@ -228,8 +230,10 @@ open class BaseSlotWorkerService : Service() {
         sess.deviceSeed = b.getString(SlotProtocol.KEY_DEVICE_SEED, "") ?: ""
 
         val targetProxyUrl = b.getString(SlotProtocol.KEY_PROXY_URL, "")
-        proxyUser = b.getString(SlotProtocol.KEY_PROXY_USER, "")
-        proxyPass = b.getString(SlotProtocol.KEY_PROXY_PASS, "")
+        sess.proxyUser = b.getString(SlotProtocol.KEY_PROXY_USER, "")
+        sess.proxyPass = b.getString(SlotProtocol.KEY_PROXY_PASS, "")
+        proxyUser = sess.proxyUser
+        proxyPass = sess.proxyPass
 
         val acStr = b.getString(SlotProtocol.KEY_AUTO_CONFIG, "")
         sess.autoConfig = try {
@@ -308,15 +312,14 @@ open class BaseSlotWorkerService : Service() {
             sess.profile = null
         }
 
-        clearBrowserDataSync(sess)
-
         // Smallest functional headless layout cuts layer/compositor bitmap RAM dramatically
         wv.setLayerType(View.LAYER_TYPE_NONE, null)
         wv.layout(0, 0, 320, 480)
         wv.setInitialScale(100)
 
+        val chosenUa = JsScripts.pickDeviceProfile(sess.accountId, sess.deviceSeed).ua
         val ws = wv.settings
-        ws.userAgentString = JsScripts.pickDeviceProfile(sess.accountId).ua
+        ws.userAgentString = chosenUa
         ws.javaScriptEnabled = true
         ws.domStorageEnabled = true
         ws.databaseEnabled = false
@@ -351,7 +354,7 @@ open class BaseSlotWorkerService : Service() {
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                GamePatcher.interceptGameJsIfMatched(request, cookieManager = sess.cookieManager())?.let { return it }
+                GamePatcher.interceptGameJsIfMatched(request, userAgent = chosenUa, cacheDir = applicationContext.cacheDir)?.let { return it }
                 if (!sess.blockAssets || request == null) return super.shouldInterceptRequest(view, request)
                 val urlStr = request.url?.toString() ?: return null
                 if (urlStr.startsWith("data:") || urlStr.startsWith("blob:")) return null
@@ -396,8 +399,10 @@ open class BaseSlotWorkerService : Service() {
                 host: String?,
                 realm: String?
             ) {
-                if (handler != null && proxyUser.isNotEmpty()) {
-                    handler.proceed(proxyUser, proxyPass)
+                val u = sess.proxyUser.ifEmpty { proxyUser }
+                val p = sess.proxyPass.ifEmpty { proxyPass }
+                if (handler != null && u.isNotEmpty()) {
+                    handler.proceed(u, p)
                 } else {
                     super.onReceivedHttpAuthRequest(view, handler, host, realm)
                 }
@@ -405,7 +410,13 @@ open class BaseSlotWorkerService : Service() {
         }
 
         sess.webView = wv
-        wv.loadUrl(sess.gameUrl)
+        clearBrowserDataAsync(sess) {
+            if (!sess.isActive || sess.webView !== wv) return@clearBrowserDataAsync
+            val nowStart = System.currentTimeMillis()
+            sess.lastReloadAt = nowStart
+            sess.loadingSince = nowStart
+            wv.loadUrl(sess.gameUrl)
+        }
     }
 
     private fun evalAsyncJs(sess: AccountSession, script: String, timeoutMs: Long = 10_000L, onDone: (JSONObject?) -> Unit) {
@@ -460,14 +471,18 @@ open class BaseSlotWorkerService : Service() {
                 val nowErr = System.currentTimeMillis()
                 val probe = wrap?.optJSONObject("result")
                 if (probe == null) {
-                    sess.evalFailStreak++
-                    if (sess.evalFailStreak >= 2 && nowErr - sess.lastStuckReloadAt >= 25_000L) {
-                        sess.lastStuckReloadAt = nowErr
-                        sess.evalFailStreak = 0
-                        sess.autoInstalled = false
-                        sendBridgeLog(sess, "🔄 [${sess.username}] WebView lag/treo JS -> tự tải lại cửa sổ acc để khôi phục!")
-                        wv.clearCache(false)
-                        wv.reload()
+                    val elapsedSinceLoad = nowErr - sess.lastReloadAt
+                    if (elapsedSinceLoad >= 45_000L) {
+                        sess.evalFailStreak++
+                        if (sess.evalFailStreak >= 4 && nowErr - sess.lastStuckReloadAt >= 45_000L) {
+                            sess.lastStuckReloadAt = nowErr
+                            sess.lastReloadAt = nowErr
+                            sess.evalFailStreak = 0
+                            sess.autoInstalled = false
+                            sendBridgeLog(sess, "🔄 [${sess.username}] WebView lag/treo JS -> tự tải lại cửa sổ acc để khôi phục!")
+                            wv.clearCache(false)
+                            wv.reload()
+                        }
                     }
                     return@evalAsyncJs
                 }
@@ -942,7 +957,7 @@ open class BaseSlotWorkerService : Service() {
         sess.currentPhase = "OFFLINE"
         mainHandler.removeCallbacks(sess.pollRunnable)
         destroyWebView(sess)
-        clearBrowserDataSync(sess)
+        clearBrowserDataAsync(sess) {}
         sessions.remove(sess.accountId)
         System.gc()
         sendEvent(SlotProtocol.EVT_STOPPED, Bundle().apply {
@@ -968,17 +983,33 @@ open class BaseSlotWorkerService : Service() {
         sess.webView = null
     }
 
-    private fun clearBrowserDataSync(sess: AccountSession) {
+    private fun clearBrowserDataAsync(sess: AccountSession, onDone: () -> Unit) {
         // Avoid wiping shared default CookieManager/WebStorage if multi-profile failed and another session shares this process
-        if (sess.profile == null && sessions.size > 1) return
-        try {
-            val cm = sess.cookieManager()
-            cm.removeAllCookies(null)
-            cm.flush()
-        } catch (_: Throwable) {}
+        if (sess.profile == null && sessions.size > 1) {
+            onDone()
+            return
+        }
         try {
             sess.webStorage().deleteAllData()
         } catch (_: Throwable) {}
+        var fired = false
+        val finishOnce = Runnable {
+            if (fired) return@Runnable
+            fired = true
+            try { sess.cookieManager().flush() } catch (_: Throwable) {}
+            onDone()
+        }
+        mainHandler.postDelayed(finishOnce, 1500L)
+        try {
+            val cm = sess.cookieManager()
+            cm.removeAllCookies {
+                mainHandler.removeCallbacks(finishOnce)
+                mainHandler.post(finishOnce)
+            }
+        } catch (_: Throwable) {
+            mainHandler.removeCallbacks(finishOnce)
+            mainHandler.post(finishOnce)
+        }
     }
 
     private fun sendEvent(what: Int, data: Bundle) {
