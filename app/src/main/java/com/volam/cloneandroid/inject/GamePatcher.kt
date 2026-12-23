@@ -854,7 +854,7 @@ window.__VLM_GAME_STATE__ = {
     const ldtCap = 100;
     const dtAuto = Boolean(dtProg && dtProg.auto !== false);
     const autoLdt = o.autoLdt !== false;
-    const dtCanUseLdt = (o.lvl >= minDtLv) && autoLdt && (ldtCount > 0) && (ldtUsed < ldtCap) && (dtToday < dtHardCap);
+    const dtCanUseLdt = (o.lvl >= minDtLv) && (ldtCount > 0) && (ldtUsed < ldtCap) && (dtToday < dtHardCap);
     const dtRemaining = (o.lvl >= minDtLv) && ((dtToday < dtLimit) || dtCanUseLdt);
     const dthtCount = safe(function () { return typeof N === "function" ? (N("misc", "dtht") | 0) : 0; }, 0);
     const dtFinishUsed = safe(function () { return Number(dtProg && dtProg.finishUsed) || 0; }, 0);
@@ -1302,7 +1302,6 @@ window.__VLM_GAME_ACTIONS__ = {
       }
       const minLv = typeof kA === "number" ? kA : 20;
       if ((o.lvl | 0) < minLv) return { ok: false, reason: "low_lvl" };
-      if (o.autoLdt === false) return { ok: true, used: false, reason: "auto_ldt_off" };
       const capUses = (typeof maxUses === "number" && Number.isFinite(maxUses) && maxUses > 0)
         ? Math.min(100, Math.floor(maxUses))
         : 100;

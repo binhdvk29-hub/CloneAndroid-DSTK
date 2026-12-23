@@ -482,7 +482,7 @@ function renderTableAndSummary() {
         <td><span class="drag-grip" title="Kéo thả để sắp xếp thứ tự">⋮⋮</span>${savedIdx + 1}</td>
         <td class="col-name" title="${esc(acc.username)}${sectFullTitle ? ` · ${esc(sectFullTitle)}` : ''}${transferTarget}">${acc.role === 'MAIN' ? '<span class="tag-main">MAIN</span>' : ''}${captainBadge}<span class="dot ${st.dot}"></span><span class="acc-char-link" title="Chạm đúp vào tên nhân vật để mở xem game thực tế">${esc(displayName)}</span>${lvBadge}${sectBadge}${subUser}</td>
         <td title="${esc(ipName)}">${esc(ipName)}${slotTag}${keepPin}</td>
-        <td class="${rt.error ? 'st-r' : st.cls}" title="${esc(rt.error || st.label)}">${rt.error ? `lỗi: ${esc(rt.error)}` : esc(st.label)}</td>
+        <td class="${rt.error ? 'st-r' : st.cls}" title="${esc(rt.error || st.label)}">${rt.error ? `lỗi: ${esc(rt.error)}` : esc(st.label)} <button type="button" class="sm" data-act="reload-acc" data-id="${esc(acc.id)}" title="Reload nhân vật này" style="padding:1px 4px;margin-left:3px;font-size:10px;line-height:1.1;">🔄</button></td>
         <td class="n">${fmtNum(rt.knb)}</td>
         <td class="n">${rt.gold ? `${fmtNum(rt.gold)}v` : '0'}</td>
         <td title="${esc(actInfo.title)}">${actInfo.html}</td>
@@ -497,9 +497,11 @@ function renderTableAndSummary() {
   const selRt = selAcc?.runtime || {};
   const selOnline = ['RUNNING', 'LOGGING_IN', 'STARTING', 'TRANSFERRING', 'PAUSED_VISIBLE'].includes(selRt.status);
   const bStart = document.getElementById('btnRowStart');
+  const bReload = document.getElementById('btnRowReload');
   const bStop = document.getElementById('btnRowStop');
   const bTr = document.getElementById('btnRowTransfer');
   if (bStart) bStart.disabled = !selAcc || selOnline;
+  if (bReload) bReload.disabled = !selAcc;
   if (bStop) bStop.disabled = !selAcc || !selOnline;
   if (bTr) bTr.disabled = !selAcc;
 
@@ -641,6 +643,7 @@ function captureActiveTabIntoDraft() {
       }
     } else if (activeTab === 'mail') {
       const el = (id) => document.getElementById(id);
+      if (el('tAutoClaimMail')) ac.autoClaimMail = Boolean(el('tAutoClaimMail').checked);
       if (el('tEnabled')) tc.enabled = Boolean(el('tEnabled').checked);
       if (el('tRouteMode')) tc.routeMode = el('tRouteMode').value === 'PROXY_CAPTAIN' ? 'PROXY_CAPTAIN' : 'DIRECT_MAIN';
       if (el('tCaptainAutoForward')) tc.captainAutoForward = Boolean(el('tCaptainAutoForward').checked);
@@ -922,11 +925,13 @@ function renderMailTab(body, acc) {
     return;
   }
   const tc = draftAcc.transferConfig || {};
+  const ac = draftAcc.autoConfig || {};
   const cats = new Set(Array.isArray(tc.categories) && tc.categories.length > 0 ? tc.categories : ['knb']);
   body.innerHTML = `
     <fieldset><legend>${acc.role === 'MAIN' ? 'Nhận & Chuyển tiếp Thư · ' : 'Cấu hình dồn Thư về Nick Chính · '}${esc(acc.charName || acc.username)}</legend>
       <div class="grid-2">
         <div>
+          <label class="ck"><input type="checkbox" id="tAutoClaimMail" ${ac.autoClaimMail !== false ? 'checked' : ''} /> <b>📬 Tự động nhận thư</b> (quà hoạt động &amp; thư gửi đến)</label>
           <label class="ck"><input type="checkbox" id="tEnabled" ${tc.enabled !== false ? 'checked' : ''} /> ${acc.role === 'MAIN' ? 'Tự động thu Thư' : 'Tự dồn KNB &amp; vật phẩm qua Thư'}</label>
           <label class="ck"><input type="checkbox" id="tAfterDaily" ${tc.transferAfterDaily !== false ? 'checked' : ''} /> Dồn ngay khi xong HĐ ngày (trước khi Đổi ca / Out)</label>
           <div class="form-row"><span class="lbl">Định tuyến:</span><select id="tRouteMode" style="width:210px"><option value="DIRECT_MAIN" ${tc.routeMode !== 'PROXY_CAPTAIN' ? 'selected' : ''}>Gửi thẳng về Nick Chính (Main)</option><option value="PROXY_CAPTAIN" ${tc.routeMode === 'PROXY_CAPTAIN' ? 'selected' : ''}>Qua Đội trưởng nhóm Proxy (Trung gian)</option></select></div>
@@ -1523,6 +1528,21 @@ async function openVisibleForRow(tr) {
 let lastRowTapAt = 0;
 let lastRowTapId = '';
 document.getElementById('accountsTbody').addEventListener('click', async (ev) => {
+  const relBtn = ev.target.closest('button[data-act="reload-acc"]');
+  if (relBtn) {
+    ev.stopPropagation();
+    const id = relBtn.dataset.id;
+    relBtn.disabled = true;
+    try {
+      await api(`/api/accounts/${encodeURIComponent(id)}/reload`, 'POST');
+      toast('🔄 Đang tải lại nhân vật...');
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setTimeout(() => { relBtn.disabled = false; }, 1200);
+    }
+    return;
+  }
   const chk = ev.target.closest('input[type="checkbox"][data-act="toggle-enabled"]');
   if (chk) {
     ev.stopPropagation();
@@ -1892,6 +1912,17 @@ document.getElementById('btnRowStart').onclick = async () => {
     toast(`Đang khởi chạy [${acc.charName || acc.username}]...`);
   } catch (e) { alert(e.message); }
 };
+document.getElementById('btnRowReload')?.addEventListener('click', async () => {
+  const acc = getSelectedAccount();
+  if (!acc) return;
+  try {
+    await api(`/api/accounts/${encodeURIComponent(acc.id)}/reload`, 'POST');
+    toast(`🔄 Đang tải lại [${acc.charName || acc.username}]`);
+  } catch (e) { alert(e.message); }
+});
+document.getElementById('btnReloadApp')?.addEventListener('click', () => {
+  window.location.reload();
+});
 document.getElementById('btnRowStop').onclick = async () => {
   const acc = getSelectedAccount();
   if (!acc) return;

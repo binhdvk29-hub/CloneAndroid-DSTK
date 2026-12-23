@@ -191,6 +191,15 @@ open class BaseSlotWorkerService : Service() {
             SlotProtocol.CMD_SCAN_CHAR_NAME -> runScanCharName(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
             SlotProtocol.CMD_FREE_RAM -> freeRamNow(accId)
             SlotProtocol.CMD_EXPORT_INSPECT_SESSION -> exportInspectSession(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
+            SlotProtocol.CMD_RELOAD -> {
+                val sess = resolveSession(accId) ?: return
+                val now = System.currentTimeMillis()
+                sess.autoInstalled = false
+                sess.loadingSince = now
+                sess.lastReloadAt = now
+                sess.webView?.reload()
+                sendBridgeLog(sess, "🔄 [${sess.username}] Đã tải lại tab theo yêu cầu")
+            }
             SlotProtocol.CMD_KILL_PROCESS -> {
                 mainHandler.removeCallbacksAndMessages(null)
                 pendingAsync.clear()

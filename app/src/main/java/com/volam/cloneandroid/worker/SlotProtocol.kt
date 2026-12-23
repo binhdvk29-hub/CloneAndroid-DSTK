@@ -12,6 +12,7 @@ object SlotProtocol {
     const val CMD_FREE_RAM = 8
     const val CMD_EXPORT_INSPECT_SESSION = 9
     const val CMD_KILL_PROCESS = 10
+    const val CMD_RELOAD = 11
 
     // SlotWorker -> Coordinator
     const val EVT_STATUS = 101

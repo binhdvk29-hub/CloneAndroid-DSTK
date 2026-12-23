@@ -1475,6 +1475,16 @@ class ShiftSchedulerAndStoreTest {
             store.deleteAccount(capAcc.id)
             assertEquals("", store.listProxyGroups().first { it.id == pxCap.id }.captainAccountId)
 
+            // LBDT fix + Reload buttons + Mail tab autoClaimMail checkbox
+            val gpKtSrc = listOf(File("app/src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt"), File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt")).first { it.exists() }.readText(Charsets.UTF_8)
+            assertFalse(gpKtSrc.contains("auto_ldt_off"))
+            assertTrue(apJsText.contains("if (typeof c.autoUseLdt === 'boolean') out.autoUseLdt = c.autoUseLdt;"))
+            assertTrue(apJsText.contains("const needMoreLdt = Boolean("))
+            val uiHtmlSrc = listOf(File("app/src/main/assets/ui/index.html"), File("src/main/assets/ui/index.html")).first { it.exists() }.readText(Charsets.UTF_8)
+            assertTrue(uiHtmlSrc.contains("id=\"btnRowReload\"") && uiHtmlSrc.contains("id=\"btnReloadApp\""))
+            assertTrue(uiJsText.contains("id=\"tAutoClaimMail\"") && uiJsText.contains("data-act=\"reload-acc\""))
+            assertEquals(11, com.volam.cloneandroid.worker.SlotProtocol.CMD_RELOAD)
+
             val schedAc = AutoConfig(dt = false, daTauScheduleEnabled = true, daTauScheduleTime = "20:00")
             val beforeMs = java.time.Instant.parse("2026-12-20T12:59:00Z").toEpochMilli() // 19:59 VN
             val afterMs = java.time.Instant.parse("2026-12-20T13:00:00Z").toEpochMilli()  // 20:00 VN

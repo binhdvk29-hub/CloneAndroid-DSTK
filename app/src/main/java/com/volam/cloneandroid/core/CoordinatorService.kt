@@ -1436,6 +1436,28 @@ class CoordinatorService : Service() {
         }
     }
 
+    fun reloadAccount(accountId: String) {
+        val acc = store.getAccount(accountId) ?: throw IllegalArgumentException("Không tìm thấy tài khoản")
+        val rt = runtimeFor(accountId)
+        if (rt.slotIndex in 1..MAX_WORKER_SLOTS && rt.status in listOf("RUNNING", "LOGGING_IN", "TRANSFERRING")) {
+            val messenger = slotConns[rt.slotIndex]?.serviceMessenger
+            if (messenger != null && messenger.binder.isBinderAlive) {
+                try {
+                    val m = Message.obtain(null, SlotProtocol.CMD_RELOAD).apply {
+                        replyTo = serviceMessenger
+                        data = Bundle().apply { putString(SlotProtocol.KEY_ACCOUNT_ID, accountId) }
+                    }
+                    messenger.send(m)
+                    rt.autoInstalled = false
+                    logMsg(accountId, "🔄 Đã gửi lệnh tải lại tab [${acc.charName.ifBlank { acc.username }}]")
+                    emitState()
+                    return
+                } catch (_: Throwable) {}
+            }
+        }
+        startAccount(accountId, bypassStagger = true)
+    }
+
     suspend fun stopAccount(
         accountId: String,
         gracefulLogout: Boolean = false,
