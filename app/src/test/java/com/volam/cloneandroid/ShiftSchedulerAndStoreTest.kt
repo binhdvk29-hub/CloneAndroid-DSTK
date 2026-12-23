@@ -1453,6 +1453,28 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(workerSrc.contains("elapsedSinceLoad >= 45_000L"))
             assertTrue(workerSrc.contains("sess.evalFailStreak >= 4"))
 
+            // Auto mail claim, Proxy Captain 2-tier routing, and humanized notes
+            assertTrue(apJsText.contains("async function checkAutoClaimMail()"))
+            assertTrue(apJsText.contains("autoClaimMail: true"))
+            assertFalse(workerSrc.contains("Android Funnel"))
+            val noteRng = java.util.Random(42L)
+            val noteSamples = (0..49).map { JsScripts.pickHumanMailNote(noteRng) }
+            assertTrue(noteSamples.all { !it.contains("Funnel", ignoreCase = true) && !it.contains("Android", ignoreCase = true) })
+            assertTrue(noteSamples.any { it.isEmpty() } && noteSamples.any { it.isNotEmpty() })
+
+            val pxCap = store.upsertProxyGroup(org.json.JSONObject().put("name", "PX-Cap").put("rawProxy", "socks5://1.2.3.4:1080"))
+            val capAcc = store.upsertAccount(org.json.JSONObject().put("username", "cap_user").put("password", "1").put("role", "CLONE").put("proxyGroupId", pxCap.id).put("charName", "CapHero"))
+            assertTrue(capAcc.autoConfig.autoClaimMail)
+            assertEquals("DIRECT_MAIN", capAcc.transferConfig.routeMode)
+            assertFalse(capAcc.transferConfig.captainAutoForward)
+            assertTrue(capAcc.transferConfig.humanizeTransfer)
+            store.upsertProxyGroup(org.json.JSONObject().put("id", pxCap.id).put("captainAccountId", capAcc.id))
+            val reloadedPx = store.listProxyGroups().first { it.id == pxCap.id }
+            assertEquals(capAcc.id, reloadedPx.captainAccountId)
+            assertEquals("socks5://1.2.3.4:1080", reloadedPx.proxyUrl)
+            store.deleteAccount(capAcc.id)
+            assertEquals("", store.listProxyGroups().first { it.id == pxCap.id }.captainAccountId)
+
             val schedAc = AutoConfig(dt = false, daTauScheduleEnabled = true, daTauScheduleTime = "20:00")
             val beforeMs = java.time.Instant.parse("2026-12-20T12:59:00Z").toEpochMilli() // 19:59 VN
             val afterMs = java.time.Instant.parse("2026-12-20T13:00:00Z").toEpochMilli()  // 20:00 VN

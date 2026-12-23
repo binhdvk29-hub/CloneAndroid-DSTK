@@ -660,12 +660,14 @@ open class BaseSlotWorkerService : Service() {
         val reqId = b.getString(SlotProtocol.KEY_REQUEST_ID, "")
         val targetMainChar = b.getString(SlotProtocol.KEY_TARGET_MAIN_CHAR, "")
         val tcStr = b.getString(SlotProtocol.KEY_TRANSFER_CONFIG, "")
+        val isManual = b.getBoolean(SlotProtocol.KEY_MANUAL, false)
         val fallbackAccId = b.getString(SlotProtocol.KEY_ACCOUNT_ID, "")
         val tc = try {
             if (tcStr.isNotEmpty()) TransferConfig.fromJson(JSONObject(tcStr)) else TransferConfig()
         } catch (_: Exception) {
             TransferConfig()
         }
+        val isAutoHuman = !isManual && tc.humanizeTransfer
 
         if (sess == null || !sess.isActive || sess.webView == null || sess.currentStatus != "RUNNING") {
             sendEvent(SlotProtocol.EVT_TRANSFER_RESULT, Bundle().apply {
@@ -693,7 +695,7 @@ open class BaseSlotWorkerService : Service() {
 
         val isMain = sess.role == "MAIN"
         if (isMain) {
-            evalAsyncJs(sess, JsScripts.buildMainClaimMailScript(), 25_000L) { claimWrap ->
+            evalAsyncJs(sess, JsScripts.buildMainClaimMailScript(humanize = tc.humanizeTransfer), 35_000L) { claimWrap ->
                 val claimRes = claimWrap?.optJSONObject("result")
                 val claimed = claimRes?.optInt("claimed", 0) ?: 0
                 if (targetMainChar.isEmpty()) {
@@ -711,12 +713,13 @@ open class BaseSlotWorkerService : Service() {
                     })
                     return@evalAsyncJs
                 }
+                val pauseMs = if (isAutoHuman) (1500L + (Math.random() * 2500.0).toLong()) else 800L
                 mainHandler.postDelayed({
-                    runSendMailBatchLoop(sess, reqId, targetMainChar, tc, claimed, 0, 0L, 0, -1L, null)
-                }, 800L)
+                    runSendMailBatchLoop(sess, reqId, targetMainChar, tc, isAutoHuman, claimed, 0, 0L, 0, -1L, null)
+                }, pauseMs)
             }
         } else {
-            runSendMailBatchLoop(sess, reqId, targetMainChar, tc, 0, 0, 0L, 0, -1L, null)
+            runSendMailBatchLoop(sess, reqId, targetMainChar, tc, isAutoHuman, 0, 0, 0L, 0, -1L, null)
         }
     }
 
@@ -725,6 +728,7 @@ open class BaseSlotWorkerService : Service() {
         reqId: String,
         targetChar: String,
         tc: TransferConfig,
+        isAutoHuman: Boolean,
         claimed: Int,
         batchIdx: Int,
         accKnb: Long,
@@ -732,17 +736,21 @@ open class BaseSlotWorkerService : Service() {
         knbAfter: Long,
         lastErr: String?
     ) {
-        if (!sess.isActive || batchIdx >= 5) {
+        val maxBatches = if (isAutoHuman) 2 else 5
+        if (!sess.isActive || batchIdx >= maxBatches) {
             sess.transferBusy = false
             sendTransferFinal(sess.accountId, reqId, claimed, accKnb, accItems, knbAfter, lastErr)
             return
         }
+        val batchMaxItems = if (isAutoHuman) (3 + (Math.random() * 5.0).toInt()) else 10
         val script = JsScripts.buildCloneSendMailScript(
             targetMainCharName = targetChar,
             keepKnb = tc.keepKnb,
             sendKnbThreshold = tc.sendKnbThreshold,
             categories = tc.categories,
-            note = "Android Funnel - ${sess.username}"
+            note = JsScripts.pickHumanMailNote(),
+            humanize = isAutoHuman,
+            maxItems = batchMaxItems
         )
         evalAsyncJs(sess, script, 35_000L) { wrap ->
             val res = wrap?.optJSONObject("result")
@@ -763,13 +771,14 @@ open class BaseSlotWorkerService : Service() {
             val ka = if (res.has("knbAfter")) res.optLong("knbAfter", knbAfter) else knbAfter
             val newKnb = accKnb + sKnb
             val newItems = accItems + sItems
-            if (sItems < 10) {
+            if (sItems < batchMaxItems) {
                 sess.transferBusy = false
                 sendTransferFinal(sess.accountId, reqId, claimed, newKnb, newItems, ka, null)
             } else {
+                val delayMs = if (isAutoHuman) (4000L + (Math.random() * 7000.0).toLong()) else 800L
                 mainHandler.postDelayed({
-                    runSendMailBatchLoop(sess, reqId, targetChar, tc, claimed, batchIdx + 1, newKnb, newItems, ka, null)
-                }, 800L)
+                    runSendMailBatchLoop(sess, reqId, targetChar, tc, isAutoHuman, claimed, batchIdx + 1, newKnb, newItems, ka, null)
+                }, delayMs)
             }
         }
     }

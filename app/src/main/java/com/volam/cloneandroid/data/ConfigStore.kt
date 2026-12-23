@@ -112,25 +112,47 @@ class ConfigStore(private val dataDir: File) {
     fun upsertProxyGroup(input: JSONObject): ProxyGroup = synchronized(lock) {
         val rawId = input.optString("id", "").trim()
         val id = rawId.ifBlank { java.util.UUID.randomUUID().toString() }
+        val existing = proxyGroups.find { it.id == id }
         val isDirect = id == "direct"
         val schemeHint = input.optString("scheme", "http").trim().ifBlank { "http" }
-        val parsed = if (isDirect) {
-            ParsedProxy("", "", "")
-        } else {
-            val rawPx = input.optString("proxyUrl", "").ifBlank { input.optString("rawProxy", "") }
-            parseProxyInput(rawPx, schemeHint)
+        val hasRawProxyInput = input.has("proxyUrl") || input.has("rawProxy")
+        val parsed = when {
+            isDirect -> ParsedProxy("", "", "")
+            hasRawProxyInput -> {
+                val rawPx = input.optString("proxyUrl", "").ifBlank { input.optString("rawProxy", "") }
+                parseProxyInput(rawPx, schemeHint)
+            }
+            existing != null -> ParsedProxy(existing.proxyUrl, existing.username, existing.password)
+            else -> throw IllegalArgumentException("Thiếu địa chỉ proxy")
         }
-        val maxOnline = input.optInt("maxOnline", MAX_ACCOUNTS_PER_IP).coerceIn(1, MAX_ACCOUNTS_PER_IP)
-        val autoPool = !isDirect && input.optBoolean("autoPool", true)
+        val maxOnline = if (input.has("maxOnline")) {
+            input.optInt("maxOnline", existing?.maxOnline ?: MAX_ACCOUNTS_PER_IP).coerceIn(1, MAX_ACCOUNTS_PER_IP)
+        } else {
+            existing?.maxOnline ?: MAX_ACCOUNTS_PER_IP
+        }
+        val autoPool = if (isDirect) {
+            false
+        } else if (input.has("autoPool")) {
+            input.optBoolean("autoPool", true)
+        } else {
+            existing?.autoPool ?: true
+        }
+        val captainAccountId = if (input.has("captainAccountId")) {
+            input.optString("captainAccountId", "").trim()
+        } else {
+            existing?.captainAccountId ?: ""
+        }
         val record = ProxyGroup(
             id = id,
-            name = input.optString("name", if (isDirect) "IP Gốc (WiFi / 4G)" else parsed.proxyUrl.ifBlank { id }).trim(),
+            name = if (input.has("name")) input.optString("name", "").trim().ifBlank { existing?.name ?: parsed.proxyUrl.ifBlank { id } }
+                else (existing?.name ?: if (isDirect) "IP Gốc (WiFi / 4G)" else parsed.proxyUrl.ifBlank { id }),
             proxyUrl = parsed.proxyUrl,
             username = if (input.has("username")) input.optString("username", "").trim() else parsed.username,
             password = if (input.has("password")) input.optString("password", "") else parsed.password,
             maxOnline = maxOnline,
             autoPool = autoPool,
-            notes = input.optString("notes", "").trim()
+            captainAccountId = captainAccountId,
+            notes = if (input.has("notes")) input.optString("notes", "").trim() else (existing?.notes ?: "")
         )
         val idx = proxyGroups.indexOfFirst { it.id == id }
         if (idx >= 0) proxyGroups[idx] = record else proxyGroups.add(record)
@@ -299,6 +321,11 @@ class ConfigStore(private val dataDir: File) {
 
     fun deleteAccount(id: String) = synchronized(lock) {
         accounts.removeAll { it.id == id }
+        for (i in proxyGroups.indices) {
+            if (proxyGroups[i].captainAccountId == id) {
+                proxyGroups[i] = proxyGroups[i].copy(captainAccountId = "")
+            }
+        }
         val snap = sessionFile(id)
         if (snap.exists()) snap.delete()
         saveLocked()

@@ -292,7 +292,8 @@
         buyQtyLdt: 1,
         autoFinishStuckDt: false,
         autoBuyKnbQty: 0,
-        doWorldBossHk: true
+        doWorldBossHk: true,
+        autoClaimMail: true
       }
     },
     // Trạng thái nội bộ
@@ -321,6 +322,8 @@
     lastTokenExchangeAt: 0,
     rewardsBusy: false,
     rewardsNextAt: 0,
+    mailClaimBusy: false,
+    mailClaimNextAt: Date.now() + 25000 + Math.floor(Math.random() * 45000),
     questExtraKey: '',
     questExtraSince: 0,
     questExtraGiveUpDay: '',
@@ -2773,6 +2776,80 @@
     }
   }
 
+  async function checkAutoClaimMail() {
+    const ap = state.config.autopilot;
+    if (ap.autoClaimMail === false || state.mailClaimBusy || state.txBusy || state.exitingGame || !isInGame()) return;
+    if (state.inWeeklyBoss || readLiveGameState(null)?.inWb) return;
+    if (window.localGameStorage && window.localGameStorage.frozen) return;
+    const nowWall = Date.now();
+    if (nowWall < state.mailClaimNextAt) return;
+    const bridge = window.__VLM_EXTRAS__;
+    if (bridge && typeof bridge.inCombatInstance === 'function' && bridge.inCombatInstance()) {
+      state.mailClaimNextAt = nowWall + 45000;
+      return;
+    }
+    if ((bridge && typeof bridge.busy === 'function' && bridge.busy()) || nowWall - state.lastHumanAt < 4000) {
+      state.mailClaimNextAt = nowWall + 20000;
+      return;
+    }
+    state.mailClaimBusy = true;
+    state.txBusy = true;
+    try {
+      const slot = Number(localStorage.getItem('jxidle_slot') || 0) || 0;
+      const boxRes = await fetch('/api/mail?slot=' + encodeURIComponent(slot), {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      if (!boxRes.ok) {
+        state.mailClaimNextAt = Date.now() + (360 + Math.floor(Math.random() * 180)) * 1000;
+        return;
+      }
+      const box = await boxRes.json().catch(() => ({}));
+      const inbox = box.inbox || box;
+      const msgs = Array.isArray(inbox.messages) ? inbox.messages : (Array.isArray(box.messages) ? box.messages : []);
+      const unclaimed = msgs.filter((m) => m && !m.claimed && !m.claimedAt && m.status !== 'claimed');
+      if (unclaimed.length === 0) {
+        state.mailClaimNextAt = Date.now() + (240 + Math.floor(Math.random() * 300)) * 1000;
+        return;
+      }
+      let claimed = 0;
+      const maxBatch = Math.min(6, unclaimed.length);
+      for (let i = 0; i < maxBatch; i++) {
+        if (state.exitingGame || (window.localGameStorage && window.localGameStorage.frozen)) break;
+        if (i > 0) await new Promise((r) => setTimeout(r, 1200 + Math.floor(Math.random() * 2300)));
+        try {
+          const cr = await fetch('/api/mail/' + encodeURIComponent(unclaimed[i].id) + '/claim', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slot })
+          });
+          if (cr.ok) claimed++;
+        } catch (_) {}
+      }
+      if (claimed > 0) {
+        setAction(`Nhận ${claimed} thư`);
+        try {
+          if (typeof window.__pcEmitHost === 'function') {
+            window.__pcEmitHost('mailClaimed', { claimed });
+          } else {
+            log(`📬 Tự động nhận ${claimed} thư`);
+          }
+        } catch (_) {}
+      }
+      const hasMore = unclaimed.length > maxBatch;
+      state.mailClaimNextAt = Date.now() + (hasMore
+        ? (120 + Math.floor(Math.random() * 120)) * 1000
+        : (240 + Math.floor(Math.random() * 300)) * 1000);
+    } catch (_) {
+      state.mailClaimNextAt = Date.now() + (300 + Math.floor(Math.random() * 180)) * 1000;
+    } finally {
+      state.mailClaimBusy = false;
+      state.txBusy = false;
+      state.txCooldownUntil = Date.now() + 2500;
+    }
+  }
+
   // ==================== MAIN LOOP ====================
   setInterval(async () => {
     if (state.exitingGame || state.loopRunning) return;
@@ -2831,6 +2908,7 @@
       await checkAutoUseBuffs().catch(() => {});
       await checkChristmasEvent().catch(() => {});
       await checkRewardsAuto().catch(() => {});
+      await checkAutoClaimMail().catch(() => {});
       await runAutoPilotTick();
     } finally {
       state.loopRunning = false;
@@ -2850,6 +2928,7 @@
         (!prevAp.evChristmasBoss && nextAp.evChristmasBoss) ||
         (!prevAp.evChristmasTree && nextAp.evChristmasTree);
       if (!prevAp.autoRewards && nextAp.autoRewards) state.rewardsNextAt = 0;
+      if (prevAp.autoClaimMail === false && nextAp.autoClaimMail !== false) state.mailClaimNextAt = 0;
       state.config = {
         ...state.config,
         ...nextCfg,

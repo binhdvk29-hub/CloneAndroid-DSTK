@@ -152,6 +152,7 @@ class CoordinatorService : Service() {
     private var tabCounter: Int = 0
 
     private val staggerLastByGroup = ConcurrentHashMap<String, Long>()
+    private val recipientLastMailAt = ConcurrentHashMap<String, Pair<Long, Long>>()
     private var lastGlobalStaggerAt: Long = 0L
     private val staggerMutex = Any()
 
@@ -735,6 +736,21 @@ class CoordinatorService : Service() {
         when (msg.optString("type")) {
             "gameLog" -> logMsg(accountId, msg.optString("data", ""))
             "charName" -> onCharNameDetected(accountId, msg.optString("data", ""))
+            "mailClaimed" -> {
+                val claimed = msg.optJSONObject("data")?.optInt("claimed", 0) ?: 0
+                if (claimed > 0) {
+                    val nowMs = System.currentTimeMillis()
+                    rt.lastMailClaimedAt = nowMs
+                    val accMail = store.getAccount(accountId)
+                    if (findCaptainProxyGroup(accMail) != null) {
+                        val holdMin = 15 + java.util.Random().nextInt(31)
+                        rt.captainRelayHoldUntil = nowMs + holdMin * 60_000L
+                        logMsg(accountId, "👑 Đội trưởng đã tự nhận $claimed thư — giữ đồ/KNB tối thiểu ${holdMin}p trước khi chuyển tiếp")
+                    } else {
+                        logMsg(accountId, "📬 Tự động nhận $claimed thư")
+                    }
+                }
+            }
             "gameState" -> {
                 val d = msg.optJSONObject("data") ?: return
                 if (d.has("luong") && !d.isNull("luong")) {
@@ -1178,24 +1194,47 @@ class CoordinatorService : Service() {
             .replace(Regex("\\s+"), " ")
             .trim()
 
+    private fun findCaptainProxyGroup(acc: AccountRecord?): ProxyGroup? {
+        if (acc == null || acc.id.isBlank()) return null
+        return store.listProxyGroups().firstOrNull { it.captainAccountId.isNotEmpty() && it.captainAccountId == acc.id }
+    }
+
     private fun resolveTargetMainCharName(acc: AccountRecord): String {
+        val selfName = acc.charName.ifBlank { workers[acc.id]?.charName ?: "" }
+        val captainOf = findCaptainProxyGroup(acc)
         if (acc.role == "MAIN") {
             val target = acc.transferConfig.targetMainCharName.trim()
             if (target.isEmpty()) return ""
-            val selfName = acc.charName.ifBlank { workers[acc.id]?.charName ?: "" }
             if (selfName.isNotEmpty() && normNameKey(target) == normNameKey(selfName)) return ""
             return target
         }
-        if (acc.transferConfig.targetMainCharName.isNotEmpty()) {
-            return acc.transferConfig.targetMainCharName
-        }
         val accounts = store.listAccounts()
+        if (captainOf == null && acc.transferConfig.routeMode == "PROXY_CAPTAIN") {
+            val effGroupId = (workers[acc.id]?.effectiveProxyGroupId ?: "").ifBlank { acc.proxyGroupId.ifBlank { "direct" } }
+            val pg = store.listProxyGroups().find { it.id == effGroupId }
+            if (pg != null && pg.captainAccountId.isNotEmpty() && pg.captainAccountId != acc.id) {
+                val capAcc = accounts.find { it.id == pg.captainAccountId }
+                val capName = capAcc?.let { it.charName.ifBlank { workers[it.id]?.charName ?: "" } } ?: ""
+                if (capName.isNotEmpty() && (selfName.isEmpty() || normNameKey(capName) != normNameKey(selfName))) {
+                    return capName
+                }
+            }
+        }
+        if (acc.transferConfig.targetMainCharName.isNotEmpty()) {
+            val explicit = acc.transferConfig.targetMainCharName.trim()
+            if (selfName.isNotEmpty() && normNameKey(explicit) == normNameKey(selfName)) return ""
+            return explicit
+        }
         if (acc.mainAccountId.isNotEmpty()) {
             val m = accounts.find { it.id == acc.mainAccountId }
-            if (m != null) return m.charName.ifBlank { workers[m.id]?.charName ?: "" }
+            val mName = m?.let { it.charName.ifBlank { workers[it.id]?.charName ?: "" } } ?: ""
+            if (mName.isNotEmpty() && (selfName.isEmpty() || normNameKey(mName) != normNameKey(selfName))) return mName
         }
         val firstMain = accounts.find { it.role == "MAIN" }
-        if (firstMain != null) return firstMain.charName.ifBlank { workers[firstMain.id]?.charName ?: "" }
+        if (firstMain != null) {
+            val fmName = firstMain.charName.ifBlank { workers[firstMain.id]?.charName ?: "" }
+            if (fmName.isNotEmpty() && (selfName.isEmpty() || normNameKey(fmName) != normNameKey(selfName))) return fmName
+        }
         return ""
     }
 
@@ -1676,9 +1715,28 @@ class CoordinatorService : Service() {
             return JSONObject().put("ok", true).put("skipped", true).put("reason", skipMsg).put("sentKnb", 0).put("sentItems", 0)
         }
         val isMain = acc.role == "MAIN"
+        val captainOf = findCaptainProxyGroup(acc)
+        val humanize = acc.transferConfig.humanizeTransfer
+        val isAutoHuman = !manual && humanize
+        if (!manual && captainOf != null) {
+            if (!acc.transferConfig.captainAutoForward) {
+                rt.lastTransferAt = System.currentTimeMillis()
+                return JSONObject().put("ok", true).put("skipped", true).put("reason", "captain_manual_only").put("sentKnb", 0).put("sentItems", 0)
+            }
+            if (rt.captainRelayHoldUntil > System.currentTimeMillis()) {
+                return JSONObject().put("ok", true).put("skipped", true).put("reason", "captain_relay_hold").put("sentKnb", 0).put("sentItems", 0)
+            }
+        }
         val targetChar = resolveTargetMainCharName(acc)
         if (!isMain && targetChar.isEmpty()) {
-            return JSONObject().put("ok", false).put("error", "Chưa xác định được tên nhân vật Chính (Main) nhận Thư")
+            return JSONObject().put("ok", false).put("error", "Chưa xác định được tên nhân vật nhận Thư (Main / Đội trưởng)")
+        }
+        if (isAutoHuman && targetChar.isNotEmpty()) {
+            val normRecip = normNameKey(targetChar)
+            val prevRecip = recipientLastMailAt[normRecip]
+            if (prevRecip != null && (System.currentTimeMillis() - prevRecip.first) < prevRecip.second) {
+                return JSONObject().put("ok", true).put("skipped", true).put("reason", "recipient_human_spacing").put("sentKnb", 0).put("sentItems", 0)
+            }
         }
 
         val messenger = slotConns[rt.slotIndex]?.serviceMessenger
@@ -1697,6 +1755,7 @@ class CoordinatorService : Service() {
                     putString(SlotProtocol.KEY_ACCOUNT_ID, accountId)
                     putString(SlotProtocol.KEY_TARGET_MAIN_CHAR, targetChar)
                     putString(SlotProtocol.KEY_TRANSFER_CONFIG, acc.transferConfig.toJson().toString())
+                    putBoolean(SlotProtocol.KEY_MANUAL, manual)
                 }
             }
             messenger.send(m)
@@ -1718,24 +1777,40 @@ class CoordinatorService : Service() {
             }
 
             val intervalMs = acc.transferConfig.intervalMinutes.coerceAtLeast(10) * 60_000L
+            val jitterMult = if (humanize) (0.7 + Math.random() * 0.6) else 1.0
             if (!ok && sentKnb == 0L && sentItems == 0) {
                 rt.lastTransferAt = System.currentTimeMillis() - (intervalMs - 300_000L).coerceAtLeast(0L)
+                rt.nextTransferAt = System.currentTimeMillis() + 300_000L
                 logMsg(accountId, "⚠️ Dồn Thư thất bại: ${resJson.optString("error", "không rõ")}", "warn")
             } else {
-                rt.lastTransferAt = System.currentTimeMillis()
+                val nowDone = System.currentTimeMillis()
+                rt.lastTransferAt = nowDone
+                rt.nextTransferAt = nowDone + (intervalMs * jitterMult).toLong()
                 if (sentKnb > 0L || sentItems > 0) {
+                    val gapMs = (180 + java.util.Random().nextInt(300)) * 1000L
+                    recipientLastMailAt[normNameKey(targetChar)] = nowDone to gapMs
+                    val targetAcc = store.listAccounts().find {
+                        val nm = it.charName.ifBlank { workers[it.id]?.charName ?: "" }
+                        nm.isNotEmpty() && normNameKey(nm) == normNameKey(targetChar)
+                    }
+                    if (targetAcc != null && findCaptainProxyGroup(targetAcc) != null) {
+                        val holdMin = 15 + java.util.Random().nextInt(31)
+                        runtimeFor(targetAcc.id).captainRelayHoldUntil = nowDone + holdMin * 60_000L
+                    }
                     store.recordTransferStats(accountId, knb = sentKnb, items = sentItems, vnDate = getVnClock().vnDate)
                     if (isMain) {
                         logMsg(accountId, "📦 Nick Chính đã dồn Thư đi [$targetChar]: $sentKnb KNB + $sentItems vật phẩm", "success")
                     } else {
                         logMsg(accountId, "📦 Đã gửi Thư về [$targetChar]: $sentKnb KNB không khóa + $sentItems vật phẩm", "success")
-                        val hasRunningMain = store.listAccounts().any {
-                            it.role == "MAIN" && workers[it.id]?.status == "RUNNING"
-                        }
-                        if (hasRunningMain) {
-                            claimAllOnMains()
-                        } else {
-                            pendingMainMailSweep = true
+                        if (!isAutoHuman) {
+                            val hasRunningMain = store.listAccounts().any {
+                                it.role == "MAIN" && workers[it.id]?.status == "RUNNING"
+                            }
+                            if (hasRunningMain) {
+                                claimAllOnMains()
+                            } else {
+                                pendingMainMailSweep = true
+                            }
                         }
                     }
                 } else if (claimed == 0) {
@@ -1945,8 +2020,14 @@ class CoordinatorService : Service() {
                 val canSendPeriodic = acc.role == "CLONE" || (acc.role == "MAIN" && resolveTargetMainCharName(acc).isNotEmpty())
                 if (canSendPeriodic && acc.transferConfig.enabled && rt.startedAt != null && (now - rt.startedAt!!) >= 30_000L) {
                     val intervalMs = acc.transferConfig.intervalMinutes.coerceAtLeast(10) * 60_000L
-                    val due = rt.lastTransferAt == null || (now - rt.lastTransferAt!!) >= intervalMs
+                    val humanize = acc.transferConfig.humanizeTransfer
+                    val due = if (rt.nextTransferAt > 0L) {
+                        now >= rt.nextTransferAt
+                    } else {
+                        rt.lastTransferAt == null || (now - rt.lastTransferAt!!) >= intervalMs
+                    }
                     if (due) {
+                        rt.nextTransferAt = now + (intervalMs * (if (humanize) (0.7 + Math.random() * 0.6) else 1.0)).toLong()
                         scope.launch {
                             try { runTransferForAccount(acc.id) } catch (_: Throwable) {}
                         }

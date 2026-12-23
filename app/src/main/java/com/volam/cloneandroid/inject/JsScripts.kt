@@ -850,27 +850,52 @@ object JsScripts {
         """.trimIndent()
     }
 
+    private val HUMAN_MAIL_NOTES = listOf(
+        "gửi đồ",
+        "cất hộ",
+        "gom đồ",
+        "nhờ giữ",
+        "trả đồ",
+        "gửi ít knb",
+        "đồ dư",
+        "đưa trước",
+        "gửi tạm",
+        "nhờ cầm"
+    )
+
+    fun pickHumanMailNote(rng: java.util.Random = java.util.Random()): String {
+        if (rng.nextDouble() < 0.4) return ""
+        return HUMAN_MAIL_NOTES[rng.nextInt(HUMAN_MAIL_NOTES.size)]
+    }
+
     fun buildCloneSendMailScript(
         targetMainCharName: String,
         keepKnb: Int = 0,
         sendKnbThreshold: Int = 1000,
         categories: List<String> = TransferConfig.DEFAULT_CATEGORIES,
-        note: String = "Auto Android DSTK"
+        note: String? = null,
+        humanize: Boolean = true,
+        maxItems: Int = 20
     ): String {
         val target = JSONObject.quote(targetMainCharName.trim())
         val cats = JSONArray(categories).toString()
-        val noteStr = JSONObject.quote(note.take(80))
+        val finalNote = note ?: pickHumanMailNote()
+        val noteStr = JSONObject.quote(finalNote.take(80))
         val keepNum = keepKnb.coerceAtLeast(0)
         val threshNum = sendKnbThreshold.coerceAtLeast(1)
+        val maxItemsNum = maxItems.coerceIn(1, 20)
+        val humFlag = if (humanize) "true" else "false"
         return """
 (async function () {
   var targetName = $target;
-  if (!targetName) return { ok: false, skipped: true, error: 'Chưa cấu hình tên nhân vật Main nhận thư' };
+  if (!targetName) return { ok: false, skipped: true, error: 'Chưa cấu hình tên nhân vật nhận thư' };
   if (window.localGameStorage && window.localGameStorage.frozen) {
     return { ok: false, skipped: true, error: 'Storage đang khóa (frozen)' };
   }
   var slot = Number(localStorage.getItem('jxidle_slot') || 0) || 0;
   var cats = $cats;
+  var humanize = $humFlag;
+  var maxItems = $maxItemsNum;
   var wantKnb = cats.indexOf('knb') >= 0;
   var wantGold = cats.indexOf('gold') >= 0 || cats.indexOf('bac') >= 0;
   var wantItems = cats.some(function (c) { return c !== 'knb' && c !== 'gold' && c !== 'bac'; });
@@ -888,8 +913,17 @@ object JsScripts {
     var charObj = ch.character || ch;
     var curKnb = Math.max(0, Number(charObj.knb) || 0);
     var curGold = Math.max(0, Number(charObj.gold) || 0);
-    var sendKnb = (wantKnb && curKnb - $keepNum >= $threshNum) ? Math.floor(curKnb - $keepNum) : 0;
-    var sendGold = (wantGold && curGold >= 100000) ? Math.floor(curGold) : 0;
+    var extraKeep = humanize ? (15 + Math.floor(Math.random() * 106)) : 0;
+    var sendKnb = 0;
+    if (wantKnb && curKnb - ($keepNum + extraKeep) >= $threshNum) {
+      var rawSend = Math.floor(curKnb - $keepNum - extraKeep);
+      sendKnb = (humanize && rawSend >= 100) ? Math.floor(rawSend / 10) * 10 : rawSend;
+    }
+    var sendGold = 0;
+    if (wantGold && curGold >= 100000) {
+      var rawGold = humanize ? Math.floor((curGold - (10000 + Math.floor(Math.random() * 40000))) / 1000) * 1000 : Math.floor(curGold);
+      sendGold = rawGold >= 100000 ? rawGold : 0;
+    }
     var itemUids = [];
     if (wantItems && Array.isArray(charObj.inventory)) {
       for (var i = 0; i < charObj.inventory.length; i++) {
@@ -899,7 +933,7 @@ object JsScripts {
         var key = String(it.k || it.key || '').toLowerCase();
         if (key === 'hb' || key === 'dhb' || /hồng bao/i.test(nm)) continue;
         if (typeof it.uid === 'number' || (typeof it.uid === 'string' && it.uid)) itemUids.push(it.uid);
-        if (itemUids.length >= 20) break;
+        if (itemUids.length >= maxItems) break;
       }
     }
     if (sendKnb <= 0 && sendGold <= 0 && itemUids.length === 0) {
@@ -918,10 +952,14 @@ object JsScripts {
         """.trimIndent()
     }
 
-    fun buildMainClaimMailScript(): String {
+    fun buildMainClaimMailScript(humanize: Boolean = true, maxPerCall: Int = 20): String {
+        val humFlag = if (humanize) "true" else "false"
+        val maxNum = maxPerCall.coerceIn(1, 50)
         return """
 (async function () {
   var slot = Number(localStorage.getItem('jxidle_slot') || 0) || 0;
+  var humanize = $humFlag;
+  var maxPerCall = $maxNum;
   async function apiJson(url, opts) {
     var res = await fetch(url, Object.assign({ credentials: 'same-origin', cache: 'no-store' }, opts || {}));
     var data = null;
@@ -929,14 +967,18 @@ object JsScripts {
     if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
     return data || {};
   }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   try {
     var box = await apiJson('/api/mail?slot=' + encodeURIComponent(slot));
     var inbox = box.inbox || box;
     var msgs = Array.isArray(inbox.messages) ? inbox.messages : (Array.isArray(box.messages) ? box.messages : []);
     var claimed = 0;
-    for (var i = 0; i < msgs.length; i++) {
+    for (var i = 0; i < msgs.length && claimed < maxPerCall; i++) {
       var m = msgs[i];
       if (!m || m.claimed || m.claimedAt || m.status === 'claimed') continue;
+      if (humanize && claimed > 0) {
+        await sleep(1200 + Math.floor(Math.random() * 2300));
+      }
       try {
         await apiJson('/api/mail/' + encodeURIComponent(m.id) + '/claim', {
           method: 'POST',

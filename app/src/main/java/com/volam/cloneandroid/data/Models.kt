@@ -76,6 +76,7 @@ data class AutoConfig(
     val autoFinishStuckDt: Boolean = false,
     val autoBuyKnbQty: Int = 0,
     val autoRewards: Boolean = true,
+    val autoClaimMail: Boolean = true,
     val farmAutoByLevel: Boolean = true,
     val farmSmartMap: Boolean = false,
     val towerKiteMode: String = "auto",
@@ -173,6 +174,7 @@ data class AutoConfig(
         put("autoFinishStuckDt", autoFinishStuckDt)
         put("autoBuyKnbQty", autoBuyKnbQty)
         put("autoRewards", autoRewards)
+        put("autoClaimMail", autoClaimMail)
         put("farmAutoByLevel", farmAutoByLevel)
         put("farmSmartMap", farmSmartMap)
         put("towerKiteMode", towerKiteMode)
@@ -310,6 +312,7 @@ data class AutoConfig(
             autoFinishStuckDt = if (patch.has("autoFinishStuckDt")) patch.optBoolean("autoFinishStuckDt", autoFinishStuckDt) else autoFinishStuckDt,
             autoBuyKnbQty = if (patch.has("autoBuyKnbQty")) patch.optInt("autoBuyKnbQty", autoBuyKnbQty).coerceIn(0, 1000) else autoBuyKnbQty,
             autoRewards = if (patch.has("autoRewards")) patch.optBoolean("autoRewards", autoRewards) else autoRewards,
+            autoClaimMail = if (patch.has("autoClaimMail")) patch.optBoolean("autoClaimMail", autoClaimMail) else autoClaimMail,
             farmAutoByLevel = nextFarmAutoByLevel,
             farmSmartMap = nextFarmSmartMap,
             towerKiteMode = if (patch.has("towerKiteMode")) patch.optString("towerKiteMode", towerKiteMode) else towerKiteMode,
@@ -401,6 +404,9 @@ data class AutoConfig(
 data class TransferConfig(
     val enabled: Boolean = true,
     val mode: String = "MAIL",
+    val routeMode: String = "DIRECT_MAIN",
+    val captainAutoForward: Boolean = false,
+    val humanizeTransfer: Boolean = true,
     val targetMainCharName: String = "",
     val keepKnb: Int = 0,
     val sendKnbThreshold: Int = 1000,
@@ -411,6 +417,9 @@ data class TransferConfig(
     fun toJson(): JSONObject = JSONObject().apply {
         put("enabled", enabled)
         put("mode", mode)
+        put("routeMode", routeMode)
+        put("captainAutoForward", captainAutoForward)
+        put("humanizeTransfer", humanizeTransfer)
         put("targetMainCharName", targetMainCharName)
         put("keepKnb", keepKnb)
         put("sendKnbThreshold", sendKnbThreshold)
@@ -426,9 +435,14 @@ data class TransferConfig(
                 (0 until arr.length()).mapNotNull { i -> arr.optString(i).trim().takeIf { it.isNotEmpty() } }
             } else categories
         } else categories
+        val rawRoute = if (patch.has("routeMode")) patch.optString("routeMode", routeMode) else routeMode
+        val nextRoute = if (rawRoute == "PROXY_CAPTAIN") "PROXY_CAPTAIN" else "DIRECT_MAIN"
         return copy(
             enabled = if (patch.has("enabled")) patch.optBoolean("enabled", enabled) else enabled,
             mode = if (patch.has("mode")) patch.optString("mode", mode) else mode,
+            routeMode = nextRoute,
+            captainAutoForward = if (patch.has("captainAutoForward")) patch.optBoolean("captainAutoForward", captainAutoForward) else captainAutoForward,
+            humanizeTransfer = if (patch.has("humanizeTransfer")) patch.optBoolean("humanizeTransfer", humanizeTransfer) else humanizeTransfer,
             targetMainCharName = if (patch.has("targetMainCharName")) patch.optString("targetMainCharName", targetMainCharName).trim() else targetMainCharName,
             keepKnb = if (patch.has("keepKnb")) patch.optInt("keepKnb", keepKnb).coerceAtLeast(0) else keepKnb,
             sendKnbThreshold = if (patch.has("sendKnbThreshold")) patch.optInt("sendKnbThreshold", sendKnbThreshold).coerceAtLeast(0) else sendKnbThreshold,
@@ -735,6 +749,7 @@ data class ProxyGroup(
     val password: String = "",
     val maxOnline: Int = MAX_ACCOUNTS_PER_IP,
     val autoPool: Boolean = false,
+    val captainAccountId: String = "",
     val notes: String = "",
     val socksBridged: Boolean = false,
     val lastError: String = ""
@@ -747,6 +762,7 @@ data class ProxyGroup(
         put("password", password)
         put("maxOnline", maxOnline)
         put("autoPool", autoPool)
+        put("captainAccountId", captainAccountId)
         put("notes", notes)
         put("socksBridged", socksBridged)
         put("lastError", lastError)
@@ -761,6 +777,7 @@ data class ProxyGroup(
             password = "",
             maxOnline = MAX_ACCOUNTS_PER_IP,
             autoPool = false,
+            captainAccountId = "",
             notes = "Mạng trực tiếp của máy Android (tối đa 8 acc online cùng lúc / IP)."
         )
 
@@ -774,6 +791,7 @@ data class ProxyGroup(
                 password = obj.optString("password", ""),
                 maxOnline = obj.optInt("maxOnline", MAX_ACCOUNTS_PER_IP).coerceIn(1, MAX_ACCOUNTS_PER_IP),
                 autoPool = id != "direct" && obj.optBoolean("autoPool", false),
+                captainAccountId = obj.optString("captainAccountId", "").trim(),
                 notes = obj.optString("notes", "").trim()
             )
         }
@@ -901,6 +919,9 @@ data class WorkerRuntimeState(
     var startedAt: Long? = null,
     var lastSeenAt: Long? = null,
     var lastTransferAt: Long? = null,
+    var nextTransferAt: Long = 0L,
+    var captainRelayHoldUntil: Long = 0L,
+    var lastMailClaimedAt: Long = 0L,
     var autoInstalled: Boolean = false,
     var launchGen: Int = 0,
     var mailSweepOnly: Boolean = false,
