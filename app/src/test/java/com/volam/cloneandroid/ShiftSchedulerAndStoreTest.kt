@@ -1500,6 +1500,17 @@ class ShiftSchedulerAndStoreTest {
             assertEquals(2, clampedAc.towerStuckCooldownMin)
             assertTrue(clampedAc.farmBenchmark)
 
+            // v1.0.30: InspectActivity reload-loop regression guard (must not clear sessionStorage jxidle_in on reload)
+            val inspSrc = listOf(
+                File("app/src/main/java/com/volam/cloneandroid/ui/InspectActivity.kt"),
+                File("src/main/java/com/volam/cloneandroid/ui/InspectActivity.kt")
+            ).first { it.exists() }.readText(Charsets.UTF_8)
+            assertFalse(inspSrc.contains("__pcInspectStoragePrimed"))
+            assertTrue(inspSrc.contains("storageSeeded"))
+            assertTrue(inspSrc.contains("__pc_inspect_seeded"))
+            assertTrue(inspSrc.contains("autoAdvanceRunnable"))
+            assertTrue(inspSrc.contains("baseAutoConfig.characterSlot"))
+
             val schedAc = AutoConfig(dt = false, daTauScheduleEnabled = true, daTauScheduleTime = "20:00")
             val beforeMs = java.time.Instant.parse("2026-12-20T12:59:00Z").toEpochMilli() // 19:59 VN
             val afterMs = java.time.Instant.parse("2026-12-20T13:00:00Z").toEpochMilli()  // 20:00 VN

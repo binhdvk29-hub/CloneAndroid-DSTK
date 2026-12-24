@@ -97,6 +97,8 @@ class InspectActivity : Activity() {
     private var closeFinalized: Boolean = false
     private var autoStepAttempt: Int = 0
     private var autoInjected: Boolean = false
+    private var storageSeeded: Boolean = false
+    private var autoAdvanceRunnable: Runnable? = null
     private var autoEnabled: Boolean = true
     private var baseAutoConfig: AutoConfig = AutoConfig()
     private var autoToggleBtn: Button? = null
@@ -432,7 +434,48 @@ class InspectActivity : Activity() {
 
         val accQuote = JSONObject.quote(accountId)
         val devIdQuote = JSONObject.quote(derivedDevId)
-        val injectStorageScript = """
+        val seedStorageOnceScript = """
+            (function(){try{
+              if (sessionStorage.getItem('__pc_inspect_seeded') === $accQuote) return;
+              function isStaleSaveKey(k) {
+                return /^jxidle(?:${'$'}|_[23](?:_bak)?${'$'}|_bak${'$'}|_slot${'$'}|_stash)|^vltk_reward_pending:|^volam-active-session:/.test(String(k || ''));
+              }
+              try { localStorage.clear(); } catch(eClrL) {}
+              try { sessionStorage.clear(); } catch(eClrS) {}
+              sessionStorage.setItem('__pc_inspect_seeded', $accQuote);
+              var dl = $localJson;
+              if (dl && typeof dl === 'object') {
+                for (var k in dl) if (Object.prototype.hasOwnProperty.call(dl, k) && typeof dl[k] === 'string') {
+                  if (isStaleSaveKey(k)) continue;
+                  var val = dl[k];
+                  if (k === 'jxidle_ui') {
+                    try { var u = JSON.parse(val); if (u && typeof u === 'object') { u.black = false; val = JSON.stringify(u); } } catch(eU) {}
+                  }
+                  localStorage.setItem(k, val);
+                }
+                if (dl.__sessionStorage && typeof dl.__sessionStorage === 'object') {
+                  for (var sk in dl.__sessionStorage) if (Object.prototype.hasOwnProperty.call(dl.__sessionStorage, sk) && typeof dl.__sessionStorage[sk] === 'string') {
+                    sessionStorage.setItem(sk, dl.__sessionStorage[sk]);
+                  }
+                }
+              }
+              var ds = $sessionJson;
+              if (ds && typeof ds === 'object') {
+                for (var s in ds) if (Object.prototype.hasOwnProperty.call(ds, s)) sessionStorage.setItem(s, ds[s]);
+              }
+              var devId = $devIdQuote;
+              if (devId) {
+                var curDev = localStorage.getItem('jxDev');
+                if (!curDev) {
+                  localStorage.setItem('jxDev', devId);
+                  curDev = devId;
+                }
+                document.cookie = 'jxdev=' + curDev + '; path=/; max-age=31536000; SameSite=Lax; Secure';
+              }
+            }catch(e){}})();
+        """.trimIndent()
+
+        val installInspectBridgeScript = """
             (function(){try{
               window.__pcVisibleInspect = true;
               window.__pcTabIndex = $tabIndex;
@@ -444,42 +487,14 @@ class InspectActivity : Activity() {
                   }
                 } catch(eEh) {}
               };
-              function isStaleSaveKey(k) {
-                return /^jxidle(?:${'$'}|_[23](?:_bak)?${'$'}|_bak${'$'}|_slot${'$'}|_stash)|^vltk_reward_pending:|^volam-active-session:/.test(String(k || ''));
-              }
-              if (!window.__pcInspectStoragePrimed) {
-                window.__pcInspectStoragePrimed = true;
-                try { localStorage.clear(); } catch(eClrL) {}
-                try { sessionStorage.clear(); } catch(eClrS) {}
-                var dl = $localJson;
-                if (dl && typeof dl === 'object') {
-                  for (var k in dl) if (Object.prototype.hasOwnProperty.call(dl, k) && typeof dl[k] === 'string') {
-                    if (isStaleSaveKey(k)) continue;
-                    var val = dl[k];
-                    if (k === 'jxidle_ui') {
-                      try { var u = JSON.parse(val); if (u && typeof u === 'object') { u.black = false; val = JSON.stringify(u); } } catch(eU) {}
-                    }
-                    localStorage.setItem(k, val);
-                  }
-                  if (dl.__sessionStorage && typeof dl.__sessionStorage === 'object') {
-                    for (var sk in dl.__sessionStorage) if (Object.prototype.hasOwnProperty.call(dl.__sessionStorage, sk) && typeof dl.__sessionStorage[sk] === 'string') {
-                      sessionStorage.setItem(sk, dl.__sessionStorage[sk]);
-                    }
-                  }
+              var devId = $devIdQuote;
+              if (devId) {
+                var curDev = localStorage.getItem('jxDev');
+                if (!curDev) {
+                  localStorage.setItem('jxDev', devId);
+                  curDev = devId;
                 }
-                var ds = $sessionJson;
-                if (ds && typeof ds === 'object') {
-                  for (var s in ds) if (Object.prototype.hasOwnProperty.call(ds, s)) sessionStorage.setItem(s, ds[s]);
-                }
-                var devId = $devIdQuote;
-                if (devId) {
-                  var curDev = localStorage.getItem('jxDev');
-                  if (!curDev) {
-                    localStorage.setItem('jxDev', devId);
-                    curDev = devId;
-                  }
-                  document.cookie = 'jxdev=' + curDev + '; path=/; max-age=31536000; SameSite=Lax; Secure';
-                }
+                document.cookie = 'jxdev=' + curDev + '; path=/; max-age=31536000; SameSite=Lax; Secure';
               }
               if (!window.__pcInspectMsgInstalled) {
                 window.__pcInspectMsgInstalled = true;
@@ -523,15 +538,25 @@ class InspectActivity : Activity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                autoAdvanceRunnable?.let { mainHandler.removeCallbacks(it) }
+                autoAdvanceRunnable = null
                 autoInjected = false
                 autoStepAttempt = 0
-                view?.evaluateJavascript(injectStorageScript, null)
+                if (!storageSeeded) {
+                    storageSeeded = true
+                    view?.evaluateJavascript(seedStorageOnceScript, null)
+                }
+                view?.evaluateJavascript(installInspectBridgeScript, null)
                 view?.evaluateJavascript(buildViewportFitScript(), null)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                view?.evaluateJavascript(injectStorageScript, null)
+                if (!storageSeeded) {
+                    storageSeeded = true
+                    view?.evaluateJavascript(seedStorageOnceScript, null)
+                }
+                view?.evaluateJavascript(installInspectBridgeScript, null)
                 view?.evaluateJavascript(buildViewportFitScript(), null)
                 mainHandler.postDelayed({ view?.evaluateJavascript(buildViewportFitScript(), null) }, 450L)
                 view?.evaluateJavascript("(function(){try{Object.defineProperty(Navigator.prototype,'webdriver',{configurable:true,get:function(){return false;}});}catch(e){}var n=0,t=setInterval(function(){if(++n>30){clearInterval(t);return;}try{var h=document.getElementById('ssHere');if(h&&h.offsetParent!==null){h.click();return;}var f=document.getElementById('fcOk');if(f&&f.offsetParent!==null){f.click();return;}}catch(e){}},500);})();", null)
@@ -601,11 +626,14 @@ class InspectActivity : Activity() {
     }
 
     private fun scheduleAutoAdvance(wv: WebView, username: String, password: String, charName: String) {
+        autoAdvanceRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoAdvanceRunnable = null
         if (autoStepAttempt >= 45 || isFinishing || closedNotified) return
         autoStepAttempt++
-        mainHandler.postDelayed({
-            if (isFinishing || closedNotified) return@postDelayed
-            val probe = JsScripts.buildLoginAndProbeScript(username, password, charName, baseAutoConfig.preferredServer).trim().removeSuffix(";")
+        val r = Runnable {
+            autoAdvanceRunnable = null
+            if (isFinishing || closedNotified) return@Runnable
+            val probe = JsScripts.buildLoginAndProbeScript(username, password, charName, baseAutoConfig.preferredServer, baseAutoConfig.characterSlot).trim().removeSuffix(";")
             val wrapped = "(function(){ Promise.resolve($probe).then(function(r){ if(r&&r.phase==='IN_GAME') window.__pcInspectInGame=true; }); })();"
             wv.evaluateJavascript(wrapped, null)
             wv.evaluateJavascript("(function(){return window.__pcInspectInGame?'1':'0';})();") { v ->
@@ -615,7 +643,9 @@ class InspectActivity : Activity() {
                     scheduleAutoAdvance(wv, username, password, charName)
                 }
             }
-        }, 1200L)
+        }
+        autoAdvanceRunnable = r
+        mainHandler.postDelayed(r, 1500L)
     }
 
     override fun onPause() {
@@ -654,7 +684,7 @@ class InspectActivity : Activity() {
         }
         mainHandler.postDelayed({ finishInspectClose("{}") }, 1500L)
         wv.evaluateJavascript(
-            "(function(){var o={};try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k)o[k]=localStorage.getItem(k);}}catch(e){}return JSON.stringify(o);})();"
+            "(function(){var o={};try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k)o[k]=localStorage.getItem(k);}var jxIn=sessionStorage.getItem('jxidle_in');if(jxIn!==null)o.__sessionStorage={jxidle_in:jxIn};}catch(e){}return JSON.stringify(o);})();"
         ) { raw ->
             val snap = try {
                 if (raw != null && raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else (raw ?: "{}")
