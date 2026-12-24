@@ -1728,7 +1728,15 @@
 
     const save = readSaveState()?.save || null;
     const live = readLiveGameState(save);
-    if (live?.inWb || live?.inDg || live?.aroundActive || (live?.inTower && ap.towerKiteMode !== 'off')) {
+    const inBossDom = Boolean(
+      document.querySelector('.world-boss-native-hud') ||
+      document.getElementById('worldBossArena')
+    );
+    if (
+      live?.inWb || live?.inDg || live?.aroundActive ||
+      live?.inWorldBossArena || live?.inBattlefield || inBossDom ||
+      (live?.inTower && ap.towerKiteMode !== 'off')
+    ) {
       resetAntiLagTracker();
       return;
     }
@@ -1750,6 +1758,10 @@
 
     const now = Date.now();
     if (now - state.lastHumanAt < 4000) {
+      state.antiLagStuckSince = now;
+      return;
+    }
+    if (live?.recentlyHit) {
       state.antiLagStuckSince = now;
       return;
     }

@@ -1005,10 +1005,18 @@ window.__VLM_GAME_STATE__ = {
       }
       return "";
     }, "");
+    const recentlyHit = safe(function () {
+      return Boolean(
+        typeof l !== "undefined" && l &&
+        Number(l.tgtHitT || 0) > 0 &&
+        (Number(l.clock || 0) - Number(l.tgtHitT || 0)) <= 4.5
+      );
+    }, false);
     return {
       mode: o.mode || "farm",
       sectName: sectName,
       mainSkill: mainSkill,
+      recentlyHit: recentlyHit,
       xp: xpNow,
       xpNext: xpNext,
       autoMap: o.autoMap !== false,

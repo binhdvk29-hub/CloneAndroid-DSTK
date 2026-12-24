@@ -1195,6 +1195,12 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(tpl.contains("sectName: (live && live.sectName)") && tpl.contains("mainSkill: (live && live.mainSkill)"))
         assertTrue(tpl.contains("checkRewardsAuto"))
         assertTrue(tpl.contains("checkAntiLagCorner"))
+        val gpFile = listOf(
+            File("app/src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt"),
+            File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt")
+        ).first { it.exists() }.readText(Charsets.UTF_8)
+        assertTrue(gpFile.contains("const recentlyHit = safe(") && gpFile.contains("recentlyHit: recentlyHit"))
+        assertTrue(tpl.contains("live?.inWorldBossArena") && tpl.contains("live?.inBattlefield") && tpl.contains("inBossDom") && tpl.contains("if (live?.recentlyHit)"))
         assertTrue(!uiHtml.contains("id=\"btnApply\""))
         assertTrue(uiHtml.contains("id=\"btnApplyAll\""))
         assertTrue(uiHtml.contains(".acc-char-link:hover"))
