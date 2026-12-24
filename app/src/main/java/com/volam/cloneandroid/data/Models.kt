@@ -79,7 +79,10 @@ data class AutoConfig(
     val autoClaimMail: Boolean = true,
     val farmAutoByLevel: Boolean = true,
     val farmSmartMap: Boolean = false,
+    val farmBenchmark: Boolean = false,
     val towerKiteMode: String = "auto",
+    val towerAntiStuck: Boolean = true,
+    val towerStuckCooldownMin: Int = 10,
     val autoSellTown: Boolean = false,
     val evChristmasCheckIn: Boolean = true,
     val evChristmasEscort: Boolean = true,
@@ -177,7 +180,10 @@ data class AutoConfig(
         put("autoClaimMail", autoClaimMail)
         put("farmAutoByLevel", farmAutoByLevel)
         put("farmSmartMap", farmSmartMap)
+        put("farmBenchmark", farmBenchmark)
         put("towerKiteMode", towerKiteMode)
+        put("towerAntiStuck", towerAntiStuck)
+        put("towerStuckCooldownMin", towerStuckCooldownMin)
         put("autoSellTown", autoSellTown)
         put("evChristmasCheckIn", evChristmasCheckIn)
         put("evChristmasEscort", evChristmasEscort)
@@ -315,7 +321,10 @@ data class AutoConfig(
             autoClaimMail = if (patch.has("autoClaimMail")) patch.optBoolean("autoClaimMail", autoClaimMail) else autoClaimMail,
             farmAutoByLevel = nextFarmAutoByLevel,
             farmSmartMap = nextFarmSmartMap,
+            farmBenchmark = if (patch.has("farmBenchmark")) patch.optBoolean("farmBenchmark", farmBenchmark) else farmBenchmark,
             towerKiteMode = if (patch.has("towerKiteMode")) patch.optString("towerKiteMode", towerKiteMode) else towerKiteMode,
+            towerAntiStuck = if (patch.has("towerAntiStuck")) patch.optBoolean("towerAntiStuck", towerAntiStuck) else towerAntiStuck,
+            towerStuckCooldownMin = if (patch.has("towerStuckCooldownMin")) patch.optInt("towerStuckCooldownMin", towerStuckCooldownMin).coerceIn(2, 180) else towerStuckCooldownMin,
             autoSellTown = false,
             evChristmasCheckIn = if (patch.has("evChristmasCheckIn")) patch.optBoolean("evChristmasCheckIn", evChristmasCheckIn) else evChristmasCheckIn,
             evChristmasEscort = if (patch.has("evChristmasEscort")) patch.optBoolean("evChristmasEscort", evChristmasEscort) else evChristmasEscort,
@@ -940,6 +949,10 @@ data class WorkerRuntimeState(
     var towerTrackDate: String = "",
     var towerLiveFpm: Double = -1.0,
     var towerSampleReady: Boolean = false,
+    var expPerHour: Long = 0L,
+    var goldPerMin: Long = 0L,
+    var stallAlert: String = "",
+    var proxyDead: Boolean = false,
     var lastTowerMetricPersistAt: Long = 0L,
     var lastRunMeterAt: Long = 0L,
     var effectiveProxyGroupId: String = "",

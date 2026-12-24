@@ -156,10 +156,13 @@
       afterDailyMode: 'farm', // 'farm' | 'tower'
       farmAutoByLevel: false, // Tự động chọn map luyện công chính theo cấp độ (cứ 10 cấp tăng 1 map 0..19)
       farmSmartMap: false,    // Chọn map thông minh: nhảy sớm lên map kế từ Lv.x7 (vẫn đủ EXP) + tự lùi nếu chết
+      farmBenchmark: false,   // Auto-Benchmark bãi (đo 3p/bãi, tự chốt bãi EXP/h cao nhất)
       farmZone: 0,
       farmAlt: 0,
       mainSkillName: '',      // Chọn skill 90/150 để nhận diện MELEE / RANGED
       towerKiteMode: 'auto',  // 'auto' | 'melee' | 'ranged' | 'corner' | 'off'
+      towerAntiStuck: true,   // Tự rút khỏi Tháp khi chết 3 lần hoặc 8p không qua tầng
+      towerStuckCooldownMin: 10, // Thời gian nghỉ ngoài Tháp (phút) trước khi thử lại
       autoSellTown: false,    // Tự bấm #bSellTown khi hành trang gần đầy
       autoRide: false,        // Tự lên/xuống ngựa khi cần
       ensureAutoCombat: true, // Đảm bảo #ctrlBtn luôn ở trạng thái Auto
@@ -254,10 +257,13 @@
         afterDailyMode: 'farm',
         farmAutoByLevel: false,
         farmSmartMap: false,
+        farmBenchmark: false,
         farmZone: 0,
         farmAlt: 0,
         mainSkillName: '',
         towerKiteMode: 'auto',
+        towerAntiStuck: true,
+        towerStuckCooldownMin: 10,
         autoSellTown: false,
         autoRide: false,
         ensureAutoCombat: true,
@@ -366,6 +372,18 @@
     smartMapFallbackUntil: 0,
     smartMapFallbackLvl: 0,
     smartMapLastDead: false,
+    perfPrev: null,
+    perfSamples: [],
+    expPerHour: 0,
+    goldPerMin: 0,
+    towerStuckFloor: 0,
+    towerStuckSince: 0,
+    towerStuckDeaths: 0,
+    towerLastDead: false,
+    towerStuckUntil: 0,
+    towerStuckLvl: 0,
+    towerStuckReason: '',
+    farmBench: null,
     lastMapCheckAt: 0,
     lastLeaveTownAt: 0,
     lastModeSwitchAt: 0,
@@ -976,7 +994,11 @@
       slot: saveWrap?.slot ?? state.config.characterSlot,
       autopilotEnabled: Boolean(state.config.autopilot.enabled),
       loginBlockedReason: state.loginBlockedReason,
-      lastActionText: state.lastActionText
+      lastActionText: state.lastActionText,
+      expPerHour: state.expPerHour || 0,
+      goldPerMin: state.goldPerMin || 0,
+      towerStuckUntil: state.towerStuckUntil || 0,
+      benchZone: state.farmBench && state.farmBench.phase === 'done' ? state.farmBench.winnerZone : null
     };
   }
 
@@ -1720,6 +1742,60 @@
     }
   }
 
+  function updatePerfMetrics(live, now) {
+    if (!live || !isInGame()) return;
+    const curLvl = Math.max(0, Number(live.lvl) || 0);
+    const curXp = Math.max(0, Number(live.xp) || 0);
+    const curXpNext = Math.max(0, Number(live.xpNext) || 0);
+    const curGold = Math.max(0, Number(live.gold) || 0);
+    if (!state.perfPrev) {
+      state.perfPrev = { ts: now, lvl: curLvl, xp: curXp, xpNext: curXpNext, gold: curGold };
+      return;
+    }
+    const dt = now - state.perfPrev.ts;
+    if (dt < 4000) return;
+    let dExp = 0;
+    let dGold = 0;
+    if (curLvl < state.perfPrev.lvl) {
+      state.perfSamples = [];
+    } else {
+      if (curLvl > state.perfPrev.lvl) {
+        const rem = state.perfPrev.xpNext > 0 ? Math.max(0, state.perfPrev.xpNext - state.perfPrev.xp) : 0;
+        dExp = rem + curXp;
+      } else {
+        dExp = Math.max(0, curXp - state.perfPrev.xp);
+      }
+      dGold = Math.max(0, curGold - state.perfPrev.gold);
+      state.perfSamples.push({ ts: now, dExp, dGold });
+      state.perfSamples = state.perfSamples.filter((s) => now - s.ts <= 300_000);
+      if (state.perfSamples.length >= 2) {
+        const spanMs = now - state.perfSamples[0].ts;
+        if (spanMs >= 15_000) {
+          let sumExp = 0;
+          let sumGold = 0;
+          for (let i = 1; i < state.perfSamples.length; i++) {
+            sumExp += state.perfSamples[i].dExp;
+            sumGold += state.perfSamples[i].dGold;
+          }
+          state.expPerHour = Math.round((sumExp / spanMs) * 3_600_000);
+          state.goldPerMin = Math.round((sumGold / spanMs) * 60_000);
+        }
+      }
+      if (state.farmBench && state.farmBench.phase === 'measuring' && !live.inTower && !live.inDg && !live.town) {
+        const b = state.farmBench;
+        const curZ = Number(live.zone);
+        if (curZ === b.zones[b.idx]) {
+          const elap = now - b.startedAt;
+          if (elap >= 20_000 && elap <= 200_000) {
+            b.expGain[b.idx] += dExp;
+            b.measuredMs[b.idx] += dt;
+          }
+        }
+      }
+    }
+    state.perfPrev = { ts: now, lvl: curLvl, xp: curXp, xpNext: curXpNext, gold: curGold };
+  }
+
   async function runAutoPilotTick() {
     if (document.querySelector('.world-boss-native-hud')) { return; }
     if (state.busy) return;
@@ -1736,6 +1812,7 @@
       const dtLimit = Number(live?.dtLimit) || 140;
       const now = Date.now();
       const overlayBusy = isUserBusyWithOverlay();
+      updatePerfMetrics(live, now);
 
       state.inWeeklyBoss = Boolean(live?.inWb);
       ensureAutoCombatEnabled();
@@ -2102,6 +2179,15 @@
           }
           return;
         }
+        if (live?.inTower && !live?.inDg && !live?.inWb && !overlayBusy && !isGameTxBusy()) {
+          if (now - state.lastModeSwitchAt > 5000) {
+            state.lastModeSwitchAt = now;
+            if (actions && typeof actions.exitTowerForWb === 'function') actions.exitTowerForWb();
+            else await withStealth(() => switchMode('farm'));
+          }
+          setAction('Rời Tháp để đi Sát Thủ / Thuyền');
+          return;
+        }
         const canDirectExtra =
           !live?.town &&
           !isInCombatInstance(live) &&
@@ -2232,14 +2318,57 @@
         }
       }
 
-      // 5. Sau khi xong hoạt động ngày -> Luyện công (39 map) hoặc Leo Tháp
-      if (ap.afterDailyMode === 'tower') {
+      // 5. Sau khi xong hoạt động ngày -> Luyện công (39 map) hoặc Leo Tháp (+ chống kẹt Tháp nghỉ ngoài 10p)
+      const curLvlMain = Math.max(1, Number(live?.lvl) || Number(save?.lvl) || 1);
+      if (state.towerStuckUntil > 0 && (curLvlMain > state.towerStuckLvl || now >= state.towerStuckUntil || ap.towerAntiStuck === false)) {
+        state.towerStuckUntil = 0;
+        state.towerStuckReason = '';
+        state.towerStuckDeaths = 0;
+        state.towerStuckSince = 0;
+        log('🗼 Hết thời gian nghỉ kẹt Tháp → quay lại thử Leo Tháp');
+      }
+      const inTowerCooldown = Boolean(ap.towerAntiStuck !== false && state.towerStuckUntil > now);
+      const towerCdRemMin = inTowerCooldown ? Math.max(1, Math.ceil((state.towerStuckUntil - now) / 60000)) : 0;
+
+      if (ap.afterDailyMode === 'tower' && !inTowerCooldown) {
         if (currentMode !== 'tower') {
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
             state.lastModeSwitchAt = now;
             await withStealth(() => switchMode('tower'));
           }
         } else {
+          if (ap.towerAntiStuck !== false && live?.inTower && !overlayBusy && !live?.inWorldBossArena) {
+            const curFl = Math.max(Number(live.towerCurFloor) || 0, Number(live.towerBest) || 0);
+            if (!state.towerStuckSince || curFl > state.towerStuckFloor) {
+              state.towerStuckFloor = curFl;
+              state.towerStuckSince = now;
+              state.towerStuckDeaths = 0;
+            }
+            const isDeadTower = Boolean(live.dead);
+            if (isDeadTower && !state.towerLastDead) state.towerStuckDeaths++;
+            state.towerLastDead = isDeadTower;
+            const stuckByDeaths = state.towerStuckDeaths >= 3;
+            const stuckByTime = state.towerStuckSince > 0 && (now - state.towerStuckSince >= 8 * 60 * 1000);
+            if (stuckByDeaths || stuckByTime) {
+              const cdMin = Math.max(2, Math.min(180, Number(ap.towerStuckCooldownMin) || 10));
+              state.towerStuckUntil = now + cdMin * 60 * 1000;
+              state.towerStuckLvl = curLvlMain;
+              state.towerStuckReason = stuckByDeaths
+                ? `chết ${state.towerStuckDeaths} lần ở tầng ${curFl}`
+                : `8p không qua tầng ${curFl}`;
+              state.towerStuckDeaths = 0;
+              state.towerStuckSince = 0;
+              log(`🛡️ Kẹt Tháp (${state.towerStuckReason}) → rút ra ngoài ${cdMin}p (Sát Thủ / Luyện công)`);
+              const actions = window.__VLM_GAME_ACTIONS__;
+              if (actions && typeof actions.exitTowerForWb === 'function') {
+                actions.exitTowerForWb();
+              } else {
+                await withStealth(() => switchMode('farm'));
+              }
+              setAction(`Rút khỏi Tháp (${state.towerStuckReason}) · nghỉ ${cdMin}p`);
+              return;
+            }
+          }
           const rangeType = resolveCombatRange();
           setAction(
             rangeType === 'OFF'
@@ -2250,6 +2379,27 @@
           );
         }
       } else {
+        if (ap.afterDailyMode === 'tower' && inTowerCooldown) {
+          if (live?.inTower) {
+            const actions = window.__VLM_GAME_ACTIONS__;
+            if (actions && typeof actions.exitTowerForWb === 'function') actions.exitTowerForWb();
+            else if (now - state.lastModeSwitchAt > 5000 && !overlayBusy) {
+              state.lastModeSwitchAt = now;
+              await withStealth(() => switchMode('farm'));
+            }
+            setAction(`Đang rút khỏi Tháp (tạm nghỉ ${towerCdRemMin}p)...`);
+            return;
+          }
+          if (ap.doAssassinBoat !== false && live?.lb > 0 && live?.lbOk && !live?.dead) {
+            if (currentMode !== 'quest' && now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
+              state.lastModeSwitchAt = now;
+              await withStealth(() => switchMode('quest'));
+            }
+            setAction(`Nghỉ kẹt Tháp (${towerCdRemMin}p) · xả Sát Thủ (LB:${live.lb})`);
+            return;
+          }
+        }
+        const cdSuffix = (ap.afterDailyMode === 'tower' && inTowerCooldown) ? ` · Nghỉ Tháp ${towerCdRemMin}p` : '';
         if (currentMode !== 'farm') {
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
             state.lastModeSwitchAt = now;
@@ -2295,6 +2445,88 @@
         const curLvl = Math.max(1, Number(live?.lvl) || Number(save?.lvl) || 1);
         const baseZone = Math.min(19, Math.floor(curLvl / 10));
         const isDeadNow = Boolean(live?.dead);
+
+        if (ap.farmBenchmark && (isSmartMap || isAutoLevel)) {
+          const smartCand = isSmartMap ? computeSmartFarmZone(curLvl) : baseZone;
+          const zA = baseZone;
+          const zB = (isSmartMap && smartCand !== baseZone) ? smartCand : Math.max(0, baseZone - 1);
+          if (zA !== zB) {
+            if (!state.farmBench || state.farmBench.lvl !== curLvl ||
+                (state.farmBench.phase === 'done' && now >= state.farmBench.expiresAt)) {
+              state.farmBench = {
+                lvl: curLvl,
+                zones: [zA, zB],
+                idx: 0,
+                phase: 'measuring',
+                startedAt: now,
+                expGain: [0, 0],
+                measuredMs: [0, 0],
+                dead: [false, false],
+                winnerZone: zA,
+                winnerExpH: 0,
+                expiresAt: 0
+              };
+            }
+            const b = state.farmBench;
+            if (b.phase === 'measuring') {
+              const curBenchZ = b.zones[b.idx];
+              const elap = now - b.startedAt;
+              if (isDeadNow && !state.smartMapLastDead && Number(live?.zone) === curBenchZ) {
+                b.dead[b.idx] = true;
+              }
+              state.smartMapLastDead = isDeadNow;
+              if (b.dead[b.idx] || elap >= 200_000) {
+                if (b.idx === 0) {
+                  b.idx = 1;
+                  b.startedAt = now;
+                  state.lastMapCheckAt = 0;
+                } else {
+                  const r0 = b.dead[0] ? -1 : (b.measuredMs[0] > 0 ? Math.round((b.expGain[0] / b.measuredMs[0]) * 3_600_000) : 0);
+                  const r1 = b.dead[1] ? -1 : (b.measuredMs[1] > 0 ? Math.round((b.expGain[1] / b.measuredMs[1]) * 3_600_000) : 0);
+                  const pick1 = !b.dead[1] && (b.dead[0] || r1 >= r0 * 1.10);
+                  b.winnerZone = pick1 ? b.zones[1] : b.zones[0];
+                  b.winnerExpH = pick1 ? r1 : r0;
+                  b.phase = 'done';
+                  b.expiresAt = now + 2 * 3600 * 1000;
+                  log(`📊 Chốt bãi tối ưu Map ${b.winnerZone} (Map ${b.zones[0]}: ${r0}/h vs Map ${b.zones[1]}: ${r1}/h)`);
+                }
+              } else if (Number(live?.zone) !== curBenchZ && now - state.lastMapCheckAt > 6000) {
+                state.lastMapCheckAt = now;
+                const actions = window.__VLM_GAME_ACTIONS__;
+                if (actions && typeof actions.selectZone === 'function') {
+                  actions.selectZone(curBenchZ, 0, false);
+                } else if (!overlayBusy) {
+                  await withStealth(() => selectFarmMap(curBenchZ, 0)).catch(() => {});
+                }
+              }
+              const remSec = Math.max(0, Math.round((200_000 - Math.min(200_000, now - b.startedAt)) / 1000));
+              setAction(`Đo bãi ${b.idx + 1}/2 (Map ${b.zones[b.idx]} · còn ${remSec}s)${cdSuffix}`);
+              return;
+            }
+            if (b.phase === 'done') {
+              if (isDeadNow && !state.smartMapLastDead && Number(live?.zone) === b.winnerZone) {
+                state.smartMapDeaths = (state.smartMapDeaths || []).filter((ts) => now - ts < 180_000);
+                state.smartMapDeaths.push(now);
+                if (state.smartMapDeaths.length >= 2) {
+                  state.smartMapDeaths = [];
+                  state.farmBench = null;
+                  b.winnerZone = baseZone;
+                }
+              }
+              state.smartMapLastDead = isDeadNow;
+              if (Number(live?.zone) !== b.winnerZone && now - state.lastMapCheckAt > 6000) {
+                state.lastMapCheckAt = now;
+                const actions = window.__VLM_GAME_ACTIONS__;
+                if (actions && typeof actions.selectZone === 'function') {
+                  actions.selectZone(b.winnerZone, 0, false);
+                }
+              }
+              setAction(`Đang Luyện công (Bãi tối ưu Map ${b.winnerZone} · Lv.${curLvl})${cdSuffix}`);
+              return;
+            }
+          }
+        }
+
         if (isSmartMap) {
           const curZone = Number(live?.zone);
           if (isDeadNow && !state.smartMapLastDead && Number.isFinite(curZone) && curZone > baseZone) {
@@ -2345,9 +2577,9 @@
           }
           const mapSuffix = live?.mapName ? ': ' + live.mapName : '';
           setAction(
-            inFallback
+            (inFallback
               ? `Đang Luyện công (Map thông minh · Lv.${curLvl} · tạm lùi an toàn${mapSuffix})`
-              : `Đang Luyện công (Map thông minh · Lv.${curLvl}${mapSuffix})`
+              : `Đang Luyện công (Map thông minh · Lv.${curLvl}${mapSuffix})`) + cdSuffix
           );
           return;
         }
@@ -2363,7 +2595,7 @@
               if (autoChk && !autoChk.checked) safeClick(autoChk);
             }
           }
-          setAction(`Đang Luyện công (Tự đổi theo cấp · Lv.${curLvl}${live?.mapName ? ': ' + live.mapName : ''})`);
+          setAction(`Đang Luyện công (Tự đổi theo cấp · Lv.${curLvl}${live?.mapName ? ': ' + live.mapName : ''})${cdSuffix}`);
           return;
         }
         const wantZone = Number(ap.farmZone) || 0;
@@ -2986,14 +3218,27 @@
       if (state.config.autopilot.enabled ||
           prevAp.farmAutoByLevel !== nextAp.farmAutoByLevel ||
           prevAp.farmSmartMap !== nextAp.farmSmartMap ||
+          prevAp.farmBenchmark !== nextAp.farmBenchmark ||
           prevAp.farmZone !== nextAp.farmZone ||
-          prevAp.farmAlt !== nextAp.farmAlt) {
+          prevAp.farmAlt !== nextAp.farmAlt ||
+          prevAp.towerAntiStuck !== nextAp.towerAntiStuck) {
         // Reset mốc map để áp dụng map mới ngay khi người dùng đổi cấu hình
         state.lastMapCheckAt = 0;
         state.autoLevelFallback = null;
         state.smartMapDeaths = [];
         state.smartMapFallbackUntil = 0;
         state.smartMapFallbackLvl = 0;
+        if (prevAp.farmBenchmark !== nextAp.farmBenchmark ||
+            prevAp.farmSmartMap !== nextAp.farmSmartMap ||
+            prevAp.farmAutoByLevel !== nextAp.farmAutoByLevel ||
+            prevAp.farmZone !== nextAp.farmZone) {
+          state.farmBench = null;
+        }
+        if (prevAp.towerAntiStuck !== nextAp.towerAntiStuck) {
+          state.towerStuckUntil = 0;
+          state.towerStuckDeaths = 0;
+          state.towerStuckSince = 0;
+        }
       }
     },
     getStatus() {
@@ -3009,6 +3254,21 @@
       else if (actionName === 'ctrl') safeClick(document.getElementById('ctrlBtn'));
       else if (actionName === 'compact') safeClick(document.getElementById('compactBtn'));
       else if (actionName === 'closeModal') closeAllOverlays();
+      else if (actionName === 'unstuck') {
+        closeAllOverlays();
+        state.lastMapCheckAt = 0;
+        state.lastModeSwitchAt = 0;
+        state.lastLeaveTownAt = 0;
+        try {
+          const live = readLiveGameState(null);
+          const actions = window.__VLM_GAME_ACTIONS__;
+          if (live && live.town && !live.dead && !(live.tpCd > 0)) {
+            if (actions && typeof actions.leaveTown === 'function') actions.leaveTown();
+            else safeClick(document.getElementById('bBack'));
+          }
+          ensureAutoCombatEnabled();
+        } catch (_) {}
+      }
     }
   };
 })();
@@ -3039,6 +3299,11 @@
       out.farmSmartMap = true;
       out.farmAutoByLevel = false;
       out.farmMap = '__SMART__';
+    }
+    if (typeof c.farmBenchmark === 'boolean') out.farmBenchmark = c.farmBenchmark;
+    if (typeof c.towerAntiStuck === 'boolean') out.towerAntiStuck = c.towerAntiStuck;
+    if (typeof c.towerStuckCooldownMin === 'number') {
+      out.towerStuckCooldownMin = Math.max(2, Math.min(180, Math.floor(c.towerStuckCooldownMin)));
     }
     if (typeof c.enabled === 'boolean') out.enabled = c.enabled;
     else if (typeof c.on === 'boolean') out.enabled = c.on;
@@ -3155,7 +3420,13 @@
           silverBells: xmasCache ? xmasCache.bells : null,
           christmasShop: xmasCache ? xmasCache.shop : null,
           treeContributed: xmasCache ? xmasCache.treeContributed : null,
-          treeMinimum: xmasCache ? xmasCache.treeMinimum : null
+          treeMinimum: xmasCache ? xmasCache.treeMinimum : null,
+          xp: live && typeof live.xp === 'number' ? live.xp : null,
+          xpNext: live && typeof live.xpNext === 'number' ? live.xpNext : null,
+          expPerHour: (st && typeof st.expPerHour === 'number') ? st.expPerHour : 0,
+          goldPerMin: (st && typeof st.goldPerMin === 'number') ? st.goldPerMin : 0,
+          towerStuckUntil: (st && typeof st.towerStuckUntil === 'number') ? st.towerStuckUntil : 0,
+          benchZone: (st && st.benchZone != null) ? st.benchZone : null
         });
         window.__pcEmitHost('gameState', {
           ten: charName,

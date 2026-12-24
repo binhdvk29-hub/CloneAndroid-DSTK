@@ -986,8 +986,16 @@ window.__VLM_GAME_STATE__ = {
         ? Math.max(0, Math.floor(Number(l.tower.floor)))
         : 0;
     }, 0);
+    const xpNow = Number(o.xp) || 0;
+    const xpNext = safe(function () {
+      return (typeof S !== "undefined" && S && Array.isArray(S.exp) && o.lvl > 0)
+        ? (Number(S.exp[o.lvl - 1]) || 0)
+        : 0;
+    }, 0);
     return {
       mode: o.mode || "farm",
+      xp: xpNow,
+      xpNext: xpNext,
       autoMap: o.autoMap !== false,
       tokens: tokensCount,
       eventDailyUsed: eventDailyUsed,

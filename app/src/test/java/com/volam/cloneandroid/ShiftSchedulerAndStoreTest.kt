@@ -1485,6 +1485,21 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(uiJsText.contains("id=\"tAutoClaimMail\"") && uiJsText.contains("data-act=\"reload-acc\""))
             assertEquals(11, com.volam.cloneandroid.worker.SlotProtocol.CMD_RELOAD)
 
+            // v1.0.29: EXP/h, Tower anti-stuck 10m, Auto-Benchmark, Stall Watchdog & Proxy Dead Guard
+            assertTrue(gpKtSrc.contains("xp: xpNow") && gpKtSrc.contains("xpNext: xpNext"))
+            assertTrue(apJsText.contains("towerAntiStuck: true") && apJsText.contains("towerStuckCooldownMin: 10"))
+            assertTrue(apJsText.contains("farmBenchmark: false") && apJsText.contains("function updatePerfMetrics(live, now)"))
+            assertTrue(apJsText.contains("actionName === 'unstuck'"))
+            assertTrue(uiJsText.contains("id=\"aFarmBenchmark\"") && uiJsText.contains("id=\"aTowerAntiStuck\"") && uiJsText.contains("id=\"aTowerStuckCooldown\""))
+            assertTrue(workerSrc.contains("ERROR_PROXY_AUTHENTICATION") && workerSrc.contains("triggerQuickAction('unstuck')"))
+            val defAc = AutoConfig()
+            assertTrue(defAc.towerAntiStuck)
+            assertEquals(10, defAc.towerStuckCooldownMin)
+            assertFalse(defAc.farmBenchmark)
+            val clampedAc = defAc.mergePatch(org.json.JSONObject().put("towerStuckCooldownMin", 1).put("farmBenchmark", true))
+            assertEquals(2, clampedAc.towerStuckCooldownMin)
+            assertTrue(clampedAc.farmBenchmark)
+
             val schedAc = AutoConfig(dt = false, daTauScheduleEnabled = true, daTauScheduleTime = "20:00")
             val beforeMs = java.time.Instant.parse("2026-12-20T12:59:00Z").toEpochMilli() // 19:59 VN
             val afterMs = java.time.Instant.parse("2026-12-20T13:00:00Z").toEpochMilli()  // 20:00 VN

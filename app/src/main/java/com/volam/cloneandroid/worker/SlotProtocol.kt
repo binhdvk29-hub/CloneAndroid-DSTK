@@ -58,6 +58,8 @@ object SlotProtocol {
     const val KEY_KNB = "knb"
     const val KEY_MAP_NAME = "mapName"
     const val KEY_ACTION_STATUS = "actionStatus"
+    const val KEY_PROXY_DEAD = "proxyDead"
+    const val KEY_STALL_ALERT = "stallAlert"
     const val KEY_HEAP_MB = "heapMb"
     const val KEY_AUTO_INSTALLED = "autoInstalled"
     const val KEY_PAYLOAD = "payload"

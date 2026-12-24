@@ -369,8 +369,15 @@ function buildActivitySummary(acc) {
   const wantsTower = Boolean(acc.autoConfig?.thapNeDon || (acc.autoConfig?.afterDailyEnabled && acc.autoConfig?.thap && !acc.autoConfig?.afterDailyFarm));
 
   const tags = [];
+  if (rt.proxyDead) tags.push(`<span class="badge-mini err" title="${esc(rt.error || 'Proxy lỗi — đã dừng để không rơi IP gốc')}">🚫 Proxy lỗi</span>`);
+  if (rt.stallAlert) tags.push(`<span class="badge-mini warn" title="${esc(rt.stallAlert)}">⏳ Gỡ kẹt</span>`);
   if (rt.status === 'STOPPED' && rt.manualPaused) tags.push(`<span class="badge-mini warn" title="Đã bấm Dừng thủ công — không tự đăng nhập lại cho tới khi bấm Chạy / Chạy tất cả">⏸ Dừng tay</span>`);
   if (isDoneToday) tags.push(`<span class="badge-mini ok">✓ Xong ngày</span>`);
+  const expH = Number(rt.expPerHour || tel.expPerHour || 0);
+  if (rt.status === 'RUNNING' && expH > 0) {
+    const expTxt = expH >= 1e6 ? `${(expH / 1e6).toFixed(1)}M/h` : (expH >= 1e3 ? `${(expH / 1e3).toFixed(1)}K/h` : `${expH}/h`);
+    tags.push(`<span class="badge-mini ok" title="Hiệu suất thực tế: ${expH.toLocaleString('vi-VN')} EXP/giờ">⚡ ${expTxt}</span>`);
+  }
   if (rt.status === 'RUNNING' && tel.blackScreenOn === true) {
     tags.push(`<span class="badge-mini info" title="Đang bật màn hình đen + giảm lowFx">🌑</span>`);
   }
@@ -641,6 +648,8 @@ function captureActiveTabIntoDraft() {
           if (foundMap) ac.farmMap = foundMap.name;
         }
       }
+      const fbEl = document.getElementById('aFarmBenchmark');
+      if (fbEl) ac.farmBenchmark = Boolean(fbEl.checked);
     } else if (activeTab === 'mail') {
       const el = (id) => document.getElementById(id);
       if (el('tAutoClaimMail')) ac.autoClaimMail = Boolean(el('tAutoClaimMail').checked);
@@ -662,6 +671,10 @@ function captureActiveTabIntoDraft() {
       const skillEl = document.getElementById('aMainSkill');
       if (modeEl) ac.towerKiteMode = ['auto', 'melee', 'ranged', 'corner', 'off'].includes(modeEl.value) ? modeEl.value : 'auto';
       if (skillEl) ac.mainSkillName = String(skillEl.value || '').trim();
+      const tasEl = document.getElementById('aTowerAntiStuck');
+      const tcdEl = document.getElementById('aTowerStuckCooldown');
+      if (tasEl) ac.towerAntiStuck = Boolean(tasEl.checked);
+      if (tcdEl) ac.towerStuckCooldownMin = Math.max(2, Math.min(180, Math.floor(Number(tcdEl.value) || 10)));
       if (draftSettings) {
         const bOn = document.getElementById('setBossHkOn');
         const bMode = document.getElementById('setBossHkMode');
@@ -907,6 +920,7 @@ function renderAutoTab(body, acc) {
           <div class="form-row"><span class="lbl">Map Luyện công (39):</span>
             <select id="aFarmMap" style="flex:1">${mapOptsHtml}</select>
           </div>
+          <label class="ck"><input type="checkbox" id="aFarmBenchmark" ${ac.farmBenchmark ? 'checked' : ''} /> 📊 Auto-Benchmark bãi (đo 3p/bãi, tự chốt bãi EXP/h cao nhất)</label>
         </div>
       </fieldset>
     </div>
@@ -979,6 +993,10 @@ function renderTowerTab(body, acc) {
         </div>
         <div class="form-row"><span class="lbl">Chiêu đánh chính (47):</span>
           <select id="aMainSkill" style="flex:1">${skillOptsHtml}</select>
+        </div>
+        <div class="form-row" style="margin-top:6px;">
+          <label class="ck" style="margin:0"><input type="checkbox" id="aTowerAntiStuck" ${ac.towerAntiStuck !== false ? 'checked' : ''} /> 🛡️ Chống kẹt Tháp (chết 3 lần / 8p) → ra ngoài:</label>
+          <input type="number" id="aTowerStuckCooldown" min="2" max="180" value="${ac.towerStuckCooldownMin ?? 10}" style="width:52px" /> phút
         </div>
         <div class="note" style="margin-top:6px;">Tháp trên <code>volamidle.vn</code> là vô tận; khi chọn <b>Sau xong HĐ ngày = Leo Tháp</b> ở tab Auto, nhân vật sẽ tự leo &amp; thả diều theo chiêu đã chọn.</div>
       </fieldset>

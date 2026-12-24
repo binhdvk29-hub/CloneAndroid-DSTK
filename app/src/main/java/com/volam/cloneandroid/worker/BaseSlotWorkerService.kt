@@ -19,6 +19,7 @@ import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
 import android.webkit.JsResult
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -86,6 +87,16 @@ open class BaseSlotWorkerService : Service() {
         var evalFailStreak: Int = 0
         var lastTelemetryAt: Long = 0L
         var lastStuckReloadAt: Long = 0L
+        var startedAt: Long = 0L
+        var progressSig: String = ""
+        var progressChangedAt: Long = 0L
+        var stallSoftFixedAt: Long = 0L
+        var lastStallReloadAt: Long = 0L
+        var stallAlert: String = ""
+        var proxyFailStreak: Int = 0
+        var lastProxyErrAt: Long = 0L
+        var proxyDead: Boolean = false
+        var activeProxyUrl: String = ""
         var isActive: Boolean = false
         var pollBusy: Boolean = false
         var transferBusy: Boolean = false
@@ -117,6 +128,30 @@ open class BaseSlotWorkerService : Service() {
         fun emit(payloadJson: String) {
             if (payloadJson.contains("\"telemetry\"") || payloadJson.contains("\"gameLog\"")) {
                 session.lastTelemetryAt = System.currentTimeMillis()
+            }
+            if (payloadJson.contains("\"telemetry\"")) {
+                try {
+                    val obj = JSONObject(payloadJson)
+                    if (obj.optString("type") == "telemetry") {
+                        val d = obj.optJSONObject("data")
+                        if (d != null) {
+                            val sig = listOf(
+                                d.opt("level")?.toString() ?: "",
+                                d.opt("xp")?.toString() ?: "",
+                                d.opt("goldNow")?.toString() ?: "",
+                                d.opt("towerFloor")?.toString() ?: "",
+                                d.optString("daTauQuest", ""),
+                                d.optString("pbSummary", "")
+                            ).joinToString("|")
+                            if (sig != session.progressSig) {
+                                session.progressSig = sig
+                                session.progressChangedAt = System.currentTimeMillis()
+                                session.stallSoftFixedAt = 0L
+                                session.stallAlert = ""
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {}
             }
             mainHandler.post {
                 if (!session.isActive) return@post
@@ -273,6 +308,10 @@ open class BaseSlotWorkerService : Service() {
     }
 
     private fun applyProxyAndLaunch(sess: AccountSession, targetProxyUrl: String) {
+        sess.activeProxyUrl = targetProxyUrl
+        sess.proxyFailStreak = 0
+        sess.proxyDead = false
+        sess.startedAt = System.currentTimeMillis()
         val afterProxy = Runnable {
             appliedProxyUrl = targetProxyUrl
             if (!sess.isActive) return@Runnable
@@ -402,6 +441,48 @@ open class BaseSlotWorkerService : Service() {
                 view?.evaluateJavascript(preload, null)
             }
 
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                val desc = error?.description?.toString().orEmpty()
+                val errCode = error?.errorCode ?: 0
+                val isProxyErr = errCode == ERROR_PROXY_AUTHENTICATION ||
+                    Regex("ERR_PROXY_|ERR_TUNNEL_CONNECTION_FAILED|ERR_SOCKS_CONNECTION_FAILED", RegexOption.IGNORE_CASE).containsMatchIn(desc)
+                val reqUrl = request?.url?.toString().orEmpty()
+                val relevant = request?.isForMainFrame == true || reqUrl.contains("volamidle.vn")
+                if (isProxyErr && relevant && sess.activeProxyUrl.isNotBlank() && sess.isActive) {
+                    val nowErr = System.currentTimeMillis()
+                    val isAuth = errCode == ERROR_PROXY_AUTHENTICATION || desc.contains("ERR_PROXY_AUTH", ignoreCase = true)
+                    if (!isAuth && nowErr - sess.lastProxyErrAt < 3000L) return
+                    sess.lastProxyErrAt = nowErr
+                    sess.proxyFailStreak += if (isAuth) 3 else 1
+                    val isMainDoc = request?.isForMainFrame == true
+                    if (!isAuth && isMainDoc && sess.proxyFailStreak == 1) {
+                        sendBridgeLog(sess, "⚠️ [${sess.username}] Lỗi proxy main-frame ($desc) — thử kiểm tra lại 1 nhịp...")
+                        mainHandler.postDelayed({ if (sess.isActive) try { view?.reload() } catch (_: Throwable) {} }, 2500L)
+                        return
+                    }
+                    if (sess.proxyFailStreak >= (if (isMainDoc) 2 else 3)) {
+                        val errMsg = "🚫 Proxy lỗi ($desc) — đã dừng để không rơi IP gốc"
+                        sess.proxyDead = true
+                        sess.isActive = false
+                        sess.currentStatus = "ERROR"
+                        try { view?.stopLoading() } catch (_: Throwable) {}
+                        sendBridgeLog(sess, "[${sess.username}] $errMsg")
+                        sendEvent(SlotProtocol.EVT_STATUS, Bundle().apply {
+                            putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                            putString(SlotProtocol.KEY_STATUS, "ERROR")
+                            putString(SlotProtocol.KEY_PHASE, "OFFLINE")
+                            putString(SlotProtocol.KEY_ERROR, errMsg)
+                            putBoolean(SlotProtocol.KEY_PROXY_DEAD, true)
+                        })
+                    }
+                }
+            }
+
             override fun onReceivedHttpAuthRequest(
                 view: WebView?,
                 handler: HttpAuthHandler?,
@@ -513,7 +594,34 @@ open class BaseSlotWorkerService : Service() {
                     sess.loadingSince = 0L
                     sess.lastLoadingAction = ""
                     sess.retryingSince = 0L
+                    sess.proxyFailStreak = 0
+                    sess.proxyDead = false
                     if (sess.lastTelemetryAt == 0L) sess.lastTelemetryAt = now
+
+                    // Progress Stall Watchdog: 10p không tăng EXP/Vạn/Tầng -> gỡ kẹt nhẹ; +3p nữa -> reload
+                    if (sess.startedAt > 0L && now - sess.startedAt >= 10 * 60_000L && sess.progressChangedAt > 0L) {
+                        val stalledFor = now - sess.progressChangedAt
+                        if (stalledFor >= 10 * 60_000L) {
+                            if (sess.stallSoftFixedAt == 0L) {
+                                sess.stallSoftFixedAt = now
+                                sess.stallAlert = "Đứng tiến trình 10p — đã thử gỡ kẹt"
+                                wv.evaluateJavascript("window.__VLM_PC_BRIDGE__&&window.__VLM_PC_BRIDGE__.triggerQuickAction('unstuck')", null)
+                                sendBridgeLog(sess, "⚠️ [${sess.username}] 10p không tăng EXP/Vạn/Tầng → thử gỡ kẹt tự động")
+                            } else if (now - sess.stallSoftFixedAt >= 180_000L && now - sess.lastStuckReloadAt >= 15 * 60_000L) {
+                                sess.lastStuckReloadAt = now
+                                sess.progressChangedAt = now
+                                sess.stallSoftFixedAt = 0L
+                                sess.stallAlert = "Vừa tự Reload do đứng tiến trình"
+                                sess.autoInstalled = false
+                                sendBridgeLog(sess, "🔄 [${sess.username}] Vẫn đứng tiến trình sau gỡ kẹt (+3p) → tự tải lại tab!")
+                                evalAsyncJs(sess, "window.__pcQueryGame ? window.__pcQueryGame('luu', null, 3000) : null", 3500L) {
+                                    wv.clearCache(false)
+                                    wv.reload()
+                                }
+                                return@evalAsyncJs
+                            }
+                        }
+                    }
 
                     val wantsTower = sess.autoConfig.thapNeDon || (sess.autoConfig.afterDailyEnabled && sess.autoConfig.thap && !sess.autoConfig.afterDailyFarm)
                     if (wantsTower && sess.lastTelemetryAt > 0L &&
@@ -613,6 +721,8 @@ open class BaseSlotWorkerService : Service() {
                         if (phase != "IN_GAME" && action.isNotEmpty()) {
                             putString(SlotProtocol.KEY_ACTION_STATUS, action)
                         }
+                        putBoolean(SlotProtocol.KEY_PROXY_DEAD, sess.proxyDead)
+                        putString(SlotProtocol.KEY_STALL_ALERT, sess.stallAlert)
                         putDouble(SlotProtocol.KEY_HEAP_MB, heapFinal)
                         putBoolean(SlotProtocol.KEY_AUTO_INSTALLED, sess.autoInstalled)
                     })

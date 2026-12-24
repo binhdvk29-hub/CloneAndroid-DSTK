@@ -624,10 +624,17 @@ class CoordinatorService : Service() {
                     rt.error = ""
                     rt.ipFullStreak = 0
                     rt.kickRecoverStreak = 0
+                    rt.proxyDead = false
                 } else if (nextPhase != "IP_FULL" && err.isEmpty()) {
                     rt.error = ""
                 } else if (err.isNotEmpty()) {
                     rt.error = err
+                }
+                if (b.containsKey(SlotProtocol.KEY_PROXY_DEAD)) {
+                    rt.proxyDead = b.getBoolean(SlotProtocol.KEY_PROXY_DEAD, rt.proxyDead)
+                }
+                if (b.containsKey(SlotProtocol.KEY_STALL_ALERT)) {
+                    rt.stallAlert = b.getString(SlotProtocol.KEY_STALL_ALERT, rt.stallAlert)
                 }
                 if (nextPhase != "IP_FULL") {
                     rt.ipFullStreak = 0
@@ -811,6 +818,12 @@ class CoordinatorService : Service() {
             "telemetry" -> {
                 val d = msg.optJSONObject("data") ?: return
                 rt.telemetry = d
+                if (d.has("expPerHour") && !d.isNull("expPerHour")) {
+                    rt.expPerHour = d.optLong("expPerHour", 0L).coerceAtLeast(0L)
+                }
+                if (d.has("goldPerMin") && !d.isNull("goldPerMin")) {
+                    rt.goldPerMin = d.optLong("goldPerMin", 0L).coerceAtLeast(0L)
+                }
                 val act = d.optString("actionStatus", "")
                 if (act.isNotEmpty()) rt.actionStatus = act
                 val telChar = d.optString("charName", "").trim()
@@ -2665,6 +2678,10 @@ class CoordinatorService : Service() {
                 put("towerAbsFloor", rt.towerAbsFloor)
                 put("towerStartFloorToday", rt.towerStartFloorToday)
                 put("towerSampleReady", rt.towerSampleReady)
+                put("expPerHour", rt.expPerHour)
+                put("goldPerMin", rt.goldPerMin)
+                put("stallAlert", rt.stallAlert)
+                put("proxyDead", rt.proxyDead)
                 put("heapMb", rt.heapMb)
                 put("startedAt", rt.startedAt ?: JSONObject.NULL)
                 put("lastSeenAt", rt.lastSeenAt ?: JSONObject.NULL)
