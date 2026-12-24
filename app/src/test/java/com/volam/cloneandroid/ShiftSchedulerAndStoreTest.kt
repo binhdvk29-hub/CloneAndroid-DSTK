@@ -1511,6 +1511,25 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(inspSrc.contains("autoAdvanceRunnable"))
             assertTrue(inspSrc.contains("baseAutoConfig.characterSlot"))
 
+            // v1.0.31: 1000 KNB single-shot buy, direct reward/mail APIs, KEEP_ALL spam fix & Gold Rebalancer
+            assertTrue(gpKtSrc.contains("inHardCombat: function ()"))
+            assertTrue(gpKtSrc.contains("claimMail: async function (mailId)"))
+            assertTrue(gpKtSrc.contains("sendMail: async function (payload)"))
+            assertTrue(gpKtSrc.contains("claimDailyLogin: async function ()"))
+            assertTrue(apJsText.contains("const batch = Math.min(remain, canAfford);"))
+            assertFalse(apJsText.contains("Math.min(remain, canAfford, 20)"))
+            assertTrue(apJsText.contains("bridge.claimMail(unclaimed[i].id)"))
+            assertTrue(uiJsText.contains("id=\"setGoldRebalOn\"") && uiJsText.contains("id=\"setGoldMinKeep\""))
+            assertEquals(12, com.volam.cloneandroid.worker.SlotProtocol.CMD_SEND_GOLD_MAIL)
+            val sDef = com.volam.cloneandroid.data.AppSettings()
+            assertFalse(sDef.goldRebalanceEnabled)
+            assertEquals(12000, sDef.goldMinKeepVan)
+            assertEquals(18000, sDef.goldTargetTopupVan)
+            assertEquals(25000, sDef.goldDonorReserveVan)
+            val sUpd = sDef.mergePatch(org.json.JSONObject().put("goldRebalanceEnabled", true).put("goldMinKeepVan", 15000).put("goldTargetTopupVan", 14000))
+            assertTrue(sUpd.goldRebalanceEnabled)
+            assertEquals(16000, sUpd.goldTargetTopupVan)
+
             val schedAc = AutoConfig(dt = false, daTauScheduleEnabled = true, daTauScheduleTime = "20:00")
             val beforeMs = java.time.Instant.parse("2026-12-20T12:59:00Z").toEpochMilli() // 19:59 VN
             val afterMs = java.time.Instant.parse("2026-12-20T13:00:00Z").toEpochMilli()  // 20:00 VN

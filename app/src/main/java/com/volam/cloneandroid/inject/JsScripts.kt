@@ -939,11 +939,17 @@ object JsScripts {
     if (sendKnb <= 0 && sendGold <= 0 && itemUids.length === 0) {
       return { ok: true, skipped: true, knbAfter: curKnb, sentKnb: 0, sentItems: 0 };
     }
-    await apiJson('/api/mail/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ slot: slot, toName: targetName, itemUids: itemUids, gold: sendGold, knb: sendKnb, note: $noteStr })
-    });
+    if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.sendMail === 'function') {
+      var sr = await window.__VLM_EXTRAS__.sendMail({ toName: targetName, itemUids: itemUids, gold: sendGold, knb: sendKnb, note: $noteStr });
+      if (!sr || !sr.ok) throw new Error((sr && (sr.error || sr.reason)) || 'send_mail_failed');
+    } else {
+      var sReqId = (window.crypto && typeof window.crypto.randomUUID === 'function') ? window.crypto.randomUUID() : ('s-' + Date.now());
+      await apiJson('/api/mail/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slot: slot, requestId: sReqId, toName: targetName, itemUids: itemUids, gold: sendGold, knb: sendKnb, note: $noteStr })
+      });
+    }
     return { ok: true, skipped: false, knbAfter: Math.max(0, curKnb - sendKnb), sentKnb: sendKnb, sentGold: sendGold, sentItems: itemUids.length };
   } catch (err) {
     return { ok: false, skipped: false, error: String((err && err.message) || err) };
@@ -980,12 +986,18 @@ object JsScripts {
         await sleep(1200 + Math.floor(Math.random() * 2300));
       }
       try {
-        await apiJson('/api/mail/' + encodeURIComponent(m.id) + '/claim', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ slot: slot })
-        });
-        claimed++;
+        if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimMail === 'function') {
+          var cr = await window.__VLM_EXTRAS__.claimMail(m.id);
+          if (cr && cr.ok) claimed++;
+        } else {
+          var cReqId = (window.crypto && typeof window.crypto.randomUUID === 'function') ? window.crypto.randomUUID() : ('c-' + Date.now() + '-' + i);
+          await apiJson('/api/mail/' + encodeURIComponent(m.id) + '/claim', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slot: slot, requestId: cReqId, includeStorage: true })
+          });
+          claimed++;
+        }
       } catch (_) {}
     }
     return { ok: true, claimed: claimed };

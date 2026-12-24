@@ -666,6 +666,18 @@ function captureActiveTabIntoDraft() {
       if (catBoxes.length > 0) {
         tc.categories = Array.from(catBoxes).filter((c) => c.checked).map((c) => c.value);
       }
+      if (!draftSettings) resetDraftSettings();
+      if (draftSettings) {
+        const gOn = el('setGoldRebalOn');
+        const gMin = el('setGoldMinKeep');
+        const gTop = el('setGoldTargetTopup');
+        const gDon = el('setGoldDonorReserve');
+        if (gOn) draftSettings.goldRebalanceEnabled = Boolean(gOn.checked);
+        if (gMin) draftSettings.goldMinKeepVan = Math.max(1000, Math.min(500000, Math.floor(Number(gMin.value) || 12000)));
+        if (gTop) draftSettings.goldTargetTopupVan = Math.max((draftSettings.goldMinKeepVan || 12000) + 1000, Math.min(1000000, Math.floor(Number(gTop.value) || 18000)));
+        if (gDon) draftSettings.goldDonorReserveVan = Math.max(5000, Math.min(2000000, Math.floor(Number(gDon.value) || 25000)));
+        dirtySettings = true;
+      }
     } else if (activeTab === 'tower') {
       const modeEl = document.getElementById('aTowerKiteMode');
       const skillEl = document.getElementById('aMainSkill');
@@ -934,6 +946,8 @@ function renderAutoTab(body, acc) {
 }
 
 function renderMailTab(body, acc) {
+  if (!draftSettings) resetDraftSettings();
+  const s = draftSettings || state.settings || {};
   if (!acc || !draftAcc) {
     body.innerHTML = `<div class="note" style="padding:14px;">Chọn hoặc thêm tài khoản để cấu hình dồn Thư.</div>`;
     return;
@@ -964,6 +978,19 @@ function renderMailTab(body, acc) {
           <label class="ck"><input type="checkbox" class="tCat" value="gold" ${cats.has('gold') || cats.has('bac') ? 'checked' : ''} /> Bạc (từ 100.000 trở lên)</label>
           <label class="ck"><input type="checkbox" class="tCat" value="items" ${cats.has('items') || cats.has('dophotim') ? 'checked' : ''} /> Trang bị &amp; vật phẩm không khóa trong rương</label>
           <div class="note" style="margin-top:6px;">Dùng API Hòm Thư trực tiếp (<code>/api/mail/send</code> &amp; <code>/api/mail/&lt;id&gt;/claim</code>), tự bỏ qua đồ khóa &amp; Hồng Bao.</div>
+        </div>
+      </div>
+    </fieldset>
+    <fieldset style="margin-top:8px;"><legend>💰 Tự động luân chuyển tiền Vạn toàn dàn (mua KNB &amp; máu)</legend>
+      <label class="ck"><input type="checkbox" id="setGoldRebalOn" ${s.goldRebalanceEnabled ? 'checked' : ''} /> Bật tự luân chuyển tiền Vạn giữa các acc đang chạy (qua Thư)</label>
+      <div class="grid-2" style="margin-top:4px;">
+        <div>
+          <div class="form-row"><span class="lbl">Tối thiểu cần giữ (vạn):</span><input type="number" id="setGoldMinKeep" min="1000" max="500000" step="500" value="${s.goldMinKeepVan ?? 12000}" style="width:88px" /> <span class="note" style="margin:0">(KN: 12.000)</span></div>
+          <div class="form-row"><span class="lbl">Bơm lên mục tiêu (vạn):</span><input type="number" id="setGoldTargetTopup" min="2000" max="1000000" step="500" value="${s.goldTargetTopupVan ?? 18000}" style="width:88px" /> <span class="note" style="margin:0">(KN: 18.000)</span></div>
+        </div>
+        <div>
+          <div class="form-row"><span class="lbl">Acc bơm giữ lại (vạn):</span><input type="number" id="setGoldDonorReserve" min="5000" max="2000000" step="500" value="${s.goldDonorReserveVan ?? 25000}" style="width:88px" /> <span class="note" style="margin:0">(KN: 25.000)</span></div>
+          <div class="note" style="margin-top:4px;">KN = mốc khuyến nghị (10.000 vạn mua đủ 1.000 KNB + 2.000 vạn mua máu). Giãn cách gửi 1h/acc, nhận 4h/acc.</div>
         </div>
       </div>
     </fieldset>

@@ -1461,10 +1461,50 @@
   }
 
   async function runDailyGifts() {
-    const giftBtn = document.getElementById('giftBtn');
-    if (!giftBtn) return;
     const liveNow = readLiveGameState(null);
     if (isGameTxBusy()) return;
+
+    const bridge = window.__VLM_EXTRAS__;
+    if (bridge && typeof bridge.getRewardInfo === 'function' && typeof bridge.claimDailyLogin === 'function') {
+      if (typeof bridge.inHardCombat === 'function' && bridge.inHardCombat()) return;
+      if (typeof bridge.busy === 'function' && bridge.busy()) return;
+      const doneNotes = [];
+      await runWithTxLock(async () => {
+        const info = await bridge.getRewardInfo().catch(() => null);
+        if (!info || !info.ok) return;
+        if (info.loginClaimable) {
+          const r = await bridge.claimDailyLogin().catch(() => null);
+          if (r && r.ok) doneNotes.push('Điểm danh');
+          await sleep(1000);
+        }
+        if (info.levelClaimable > 0 && typeof bridge.claimLevelMilestones === 'function') {
+          const r = await bridge.claimLevelMilestones().catch(() => null);
+          if (r && r.ok) doneNotes.push(`Mốc cấp (${info.levelClaimable})`);
+          await sleep(1000);
+        }
+        if (info.chestOpenable && typeof bridge.openPhucDuyenChest === 'function') {
+          let opened = 0;
+          const cost = Math.max(1, Number(info.fdCost) || 100);
+          const maxTry = Math.min(5, Math.floor((Number(info.fd) || 0) / cost));
+          for (let i = 0; i < maxTry; i++) {
+            if (isGameTxBusy() || (typeof bridge.inHardCombat === 'function' && bridge.inHardCombat())) break;
+            const r = await bridge.openPhucDuyenChest().catch(() => null);
+            if (!r || !r.ok) break;
+            opened++;
+            if (i + 1 < maxTry) await sleep(2200);
+          }
+          if (opened > 0) doneNotes.push(`Phúc Duyên x${opened}`);
+        }
+      }, 2500);
+      state.lastDailyGiftAt = Date.now();
+      if (doneNotes.length > 0) {
+        setAction(`Đã nhận: ${doneNotes.join(' · ')}`);
+      }
+      return;
+    }
+
+    const giftBtn = document.getElementById('giftBtn');
+    if (!giftBtn) return;
 
     await runWithTxLock(async () => {
       await withStealth(async () => {
@@ -2007,11 +2047,24 @@
         return;
       }
 
-      // 1b. Tự đổi KNB hàng ngày từ Bạc (100k lượng / KNB)
+      // 1b. Tự đổi KNB hàng ngày từ Bạc (100k lượng / KNB) — mua thẳng 1 lần đủ hạn mức (tối đa 1000)
       const wantKnbCap = Math.min(1000, Math.max(0, Math.floor(Number(ap.autoBuyKnbQty) || 0)));
-      if (wantKnbCap > 0 && now - state.lastKnbAt > 60000 && !isInCombatInstance(live) && !live?.dead && !overlayBusy && !isGameTxBusy()) {
+      if (wantKnbCap > 0 && now - state.lastKnbAt > 60000 && !live?.dead && !overlayBusy && !isGameTxBusy()) {
         const actions = window.__VLM_GAME_ACTIONS__;
-        if (actions && typeof actions.getKnbStatus === 'function' && typeof actions.buyKnbBatch === 'function') {
+        if (live?.inTower && !live?.inDg && !live?.inWb) {
+          const estRemain = wantKnbCap - (Number(live.knbBoughtToday) || 0);
+          const estAfford = Math.floor((Number(live.gold) || 0) / 100000);
+          if (estRemain > 0 && estAfford >= Math.min(estRemain, 100)) {
+            if (now - state.lastModeSwitchAt > 5000) {
+              state.lastModeSwitchAt = now;
+              if (actions && typeof actions.exitTowerForWb === 'function') actions.exitTowerForWb();
+              else await withStealth(() => switchMode('farm'));
+            }
+            setAction(`Rời Tháp để đổi ${Math.min(estRemain, estAfford)} KNB (1 lần)`);
+            return;
+          }
+        }
+        if (!isInCombatInstance(live) && actions && typeof actions.getKnbStatus === 'function' && typeof actions.buyKnbBatch === 'function') {
           state.lastKnbAt = now;
           const br = await runWithTxLock(async () => {
             const knbSt = await actions.getKnbStatus().catch(() => null);
@@ -2019,7 +2072,7 @@
             const target = Math.min(wantKnbCap, knbSt.limit || 1000);
             const remain = target - (knbSt.used || 0);
             const canAfford = Math.floor((knbSt.gold || 0) / (knbSt.price || 100000));
-            const batch = Math.min(remain, canAfford, 20);
+            const batch = Math.min(remain, canAfford);
             if (batch <= 0) return null;
             const res = await actions.buyKnbBatch(batch).catch(() => null);
             return res && res.ok ? { ...res, target, baseUsed: knbSt.used || 0 } : null;
@@ -2990,7 +3043,8 @@
     if (nowWall < state.rewardsNextAt) return;
     const bridge = window.__VLM_EXTRAS__;
     if (!bridge || typeof bridge.getRewardInfo !== 'function') return;
-    if (typeof bridge.inCombatInstance === 'function' && bridge.inCombatInstance()) {
+    const hardBusy = typeof bridge.inHardCombat === 'function' ? bridge.inHardCombat() : bridge.inCombatInstance();
+    if (hardBusy) {
       state.rewardsNextAt = nowWall + 30000;
       return;
     }
@@ -3005,6 +3059,22 @@
       if (!info || !info.ok) {
         state.rewardsNextAt = Date.now() + 5 * 60 * 1000;
         return;
+      }
+      if (ap.doDailyGifts && info.loginClaimable && typeof bridge.claimDailyLogin === 'function') {
+        const r = await bridge.claimDailyLogin();
+        if (r && r.ok) {
+          setAction('Điểm danh ngày');
+          state.rewardsNextAt = Date.now() + 4000;
+          return;
+        }
+      }
+      if (ap.doDailyGifts && info.levelClaimable > 0 && typeof bridge.claimLevelMilestones === 'function') {
+        const r = await bridge.claimLevelMilestones();
+        if (r && r.ok) {
+          setAction(`Nhận Mốc cấp (${info.levelClaimable})`);
+          state.rewardsNextAt = Date.now() + 4000;
+          return;
+        }
       }
       if (info.dhbOpenable) {
         const r = await bridge.openWallet('dhb');
@@ -3030,7 +3100,15 @@
           return;
         }
       }
-      state.rewardsNextAt = Date.now() + 30 * 60 * 1000;
+      if (ap.doDailyGifts && info.chestOpenable && typeof bridge.openPhucDuyenChest === 'function') {
+        const r = await bridge.openPhucDuyenChest();
+        if (r && r.ok) {
+          setAction('Mở Rương Phúc Duyên');
+          state.rewardsNextAt = Date.now() + 4000;
+          return;
+        }
+      }
+      state.rewardsNextAt = Date.now() + 15 * 60 * 1000;
     } finally {
       state.rewardsBusy = false;
       state.txBusy = false;
@@ -3046,7 +3124,8 @@
     const nowWall = Date.now();
     if (nowWall < state.mailClaimNextAt) return;
     const bridge = window.__VLM_EXTRAS__;
-    if (bridge && typeof bridge.inCombatInstance === 'function' && bridge.inCombatInstance()) {
+    const mailHardBusy = bridge && (typeof bridge.inHardCombat === 'function' ? bridge.inHardCombat() : (typeof bridge.inCombatInstance === 'function' && bridge.inCombatInstance()));
+    if (mailHardBusy) {
       state.mailClaimNextAt = nowWall + 45000;
       return;
     }
@@ -3075,19 +3154,34 @@
         return;
       }
       let claimed = 0;
+      let lastClaimErr = '';
       const maxBatch = Math.min(6, unclaimed.length);
       for (let i = 0; i < maxBatch; i++) {
         if (state.exitingGame || (window.localGameStorage && window.localGameStorage.frozen)) break;
         if (i > 0) await new Promise((r) => setTimeout(r, 1200 + Math.floor(Math.random() * 2300)));
         try {
-          const cr = await fetch('/api/mail/' + encodeURIComponent(unclaimed[i].id) + '/claim', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ slot })
-          });
-          if (cr.ok) claimed++;
-        } catch (_) {}
+          if (bridge && typeof bridge.claimMail === 'function') {
+            const cr = await bridge.claimMail(unclaimed[i].id);
+            if (cr && cr.ok) claimed++;
+            else lastClaimErr = String((cr && (cr.error || cr.reason)) || 'claim_failed');
+          } else {
+            const reqId = (window.crypto && typeof window.crypto.randomUUID === 'function') ? window.crypto.randomUUID() : ('m-' + Date.now() + '-' + i);
+            const cr = await fetch('/api/mail/' + encodeURIComponent(unclaimed[i].id) + '/claim', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ slot, requestId: reqId, includeStorage: true })
+            });
+            if (cr.ok) claimed++;
+            else lastClaimErr = 'HTTP ' + cr.status;
+          }
+        } catch (err) {
+          lastClaimErr = String((err && err.message) || err);
+        }
+      }
+      if (claimed === 0 && lastClaimErr && (!state.lastMailErrLogAt || Date.now() - state.lastMailErrLogAt > 120000)) {
+        state.lastMailErrLogAt = Date.now();
+        log(`⚠️ Tự nhận thư lỗi: ${lastClaimErr}`);
       }
       if (claimed > 0) {
         setAction(`Nhận ${claimed} thư`);

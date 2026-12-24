@@ -235,6 +235,32 @@ open class BaseSlotWorkerService : Service() {
                 sess.webView?.reload()
                 sendBridgeLog(sess, "🔄 [${sess.username}] Đã tải lại tab theo yêu cầu")
             }
+            SlotProtocol.CMD_SEND_GOLD_MAIL -> {
+                val sess = resolveSession(accId) ?: return
+                val toName = b.getString(SlotProtocol.KEY_TARGET_MAIN_CHAR, "").trim()
+                val goldLuong = b.getLong(SlotProtocol.KEY_GOLD, 0L)
+                val note = b.getString(SlotProtocol.KEY_MAIL_NOTE, "gui it bac")
+                if (toName.isNotEmpty() && goldLuong >= 100_000L && sess.webView != null) {
+                    val payloadStr = JSONObject()
+                        .put("toName", toName)
+                        .put("itemUids", org.json.JSONArray())
+                        .put("gold", goldLuong)
+                        .put("knb", 0)
+                        .put("note", note)
+                        .toString()
+                    val js = "(async function(){try{if(!window.__VLM_EXTRAS__||!window.__VLM_EXTRAS__.sendMail)return {ok:false,error:'no_bridge'};return await window.__VLM_EXTRAS__.sendMail($payloadStr);}catch(e){return {ok:false,error:String(e)};}})();"
+                    evalAsyncJs(sess, js, 20_000L) { wrap ->
+                        val res = wrap?.optJSONObject("result")
+                        val ok = res?.optBoolean("ok", false) == true
+                        val van = goldLuong / 10_000L
+                        if (ok) {
+                            sendBridgeLog(sess, "💰 [Luân chuyển Vạn] Đã gửi +$van vạn tới $toName")
+                        } else {
+                            sendBridgeLog(sess, "⚠️ [Luân chuyển Vạn] Gửi tới $toName thất bại: ${res?.optString("error") ?: "unknown"}")
+                        }
+                    }
+                }
+            }
             SlotProtocol.CMD_KILL_PROCESS -> {
                 mainHandler.removeCallbacksAndMessages(null)
                 pendingAsync.clear()

@@ -13,6 +13,7 @@ object SlotProtocol {
     const val CMD_EXPORT_INSPECT_SESSION = 9
     const val CMD_KILL_PROCESS = 10
     const val CMD_RELOAD = 11
+    const val CMD_SEND_GOLD_MAIL = 12
 
     // SlotWorker -> Coordinator
     const val EVT_STATUS = 101
@@ -50,6 +51,7 @@ object SlotProtocol {
     const val KEY_UY_THAC_STARTED = "uyThacStarted"
     const val KEY_REQUEST_ID = "requestId"
     const val KEY_TARGET_MAIN_CHAR = "targetMainChar"
+    const val KEY_MAIL_NOTE = "mailNote"
 
     const val KEY_STATUS = "status"
     const val KEY_PHASE = "phase"

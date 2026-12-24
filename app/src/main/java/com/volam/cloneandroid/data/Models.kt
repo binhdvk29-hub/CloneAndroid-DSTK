@@ -819,6 +819,10 @@ data class AppSettings(
     val fpsHeadlessMs: Int = 150,
     val staggerLoginMs: Int = 5000,
     val softReloadMinutes: Int = 60,
+    val goldRebalanceEnabled: Boolean = false,
+    val goldMinKeepVan: Int = 12000,
+    val goldTargetTopupVan: Int = 18000,
+    val goldDonorReserveVan: Int = 25000,
     val maxAccountsPerIp: Int = MAX_ACCOUNTS_PER_IP,
     val shiftRotationEnabled: Boolean = true,
     val shiftDurationMinutes: Int = 90,
@@ -848,6 +852,10 @@ data class AppSettings(
         put("fpsHeadlessMs", fpsHeadlessMs)
         put("staggerLoginMs", staggerLoginMs)
         put("softReloadMinutes", softReloadMinutes)
+        put("goldRebalanceEnabled", goldRebalanceEnabled)
+        put("goldMinKeepVan", goldMinKeepVan)
+        put("goldTargetTopupVan", goldTargetTopupVan)
+        put("goldDonorReserveVan", goldDonorReserveVan)
         put("maxAccountsPerIp", maxAccountsPerIp)
         put("shiftRotationEnabled", shiftRotationEnabled)
         put("shiftDurationMinutes", shiftDurationMinutes)
@@ -869,6 +877,9 @@ data class AppSettings(
     fun mergePatch(patch: JSONObject): AppSettings {
         val rawMode = if (patch.has("schedulerMode")) patch.optString("schedulerMode", schedulerMode) else schedulerMode
         val rawBossMode = if (patch.has("bossHkMode")) patch.optString("bossHkMode", bossHkMode) else bossHkMode
+        val nextMinKeep = (if (patch.has("goldMinKeepVan")) patch.optInt("goldMinKeepVan", goldMinKeepVan) else goldMinKeepVan).coerceIn(1000, 500000)
+        val nextTargetTopup = (if (patch.has("goldTargetTopupVan")) patch.optInt("goldTargetTopupVan", goldTargetTopupVan) else goldTargetTopupVan).coerceIn(nextMinKeep + 1000, 1000000)
+        val nextDonorReserve = (if (patch.has("goldDonorReserveVan")) patch.optInt("goldDonorReserveVan", goldDonorReserveVan) else goldDonorReserveVan).coerceIn(5000, 2000000)
         return copy(
             port = (if (patch.has("port")) patch.optInt("port", port) else port).coerceIn(1024, 65535),
             gameUrl = (if (patch.has("gameUrl")) patch.optString("gameUrl", gameUrl) else gameUrl).trim().ifBlank { DEFAULT_GAME_URL },
@@ -881,6 +892,10 @@ data class AppSettings(
             fpsHeadlessMs = (if (patch.has("fpsHeadlessMs")) patch.optInt("fpsHeadlessMs", fpsHeadlessMs) else fpsHeadlessMs).coerceIn(50, 500),
             staggerLoginMs = (if (patch.has("staggerLoginMs")) patch.optInt("staggerLoginMs", staggerLoginMs) else staggerLoginMs).coerceIn(1000, 30000),
             softReloadMinutes = (if (patch.has("softReloadMinutes")) patch.optInt("softReloadMinutes", softReloadMinutes) else softReloadMinutes).coerceIn(30, 1440),
+            goldRebalanceEnabled = if (patch.has("goldRebalanceEnabled")) patch.optBoolean("goldRebalanceEnabled", goldRebalanceEnabled) else goldRebalanceEnabled,
+            goldMinKeepVan = nextMinKeep,
+            goldTargetTopupVan = nextTargetTopup,
+            goldDonorReserveVan = nextDonorReserve,
             maxAccountsPerIp = (if (patch.has("maxAccountsPerIp")) patch.optInt("maxAccountsPerIp", maxAccountsPerIp) else maxAccountsPerIp).coerceIn(1, MAX_ACCOUNTS_PER_IP),
             shiftRotationEnabled = if (patch.has("shiftRotationEnabled")) patch.optBoolean("shiftRotationEnabled", shiftRotationEnabled) else shiftRotationEnabled,
             shiftDurationMinutes = (if (patch.has("shiftDurationMinutes")) patch.optInt("shiftDurationMinutes", shiftDurationMinutes) else shiftDurationMinutes).coerceIn(10, 720),
@@ -953,6 +968,7 @@ data class WorkerRuntimeState(
     var goldPerMin: Long = 0L,
     var stallAlert: String = "",
     var proxyDead: Boolean = false,
+    var keepAllDoneLoggedDate: String = "",
     var lastTowerMetricPersistAt: Long = 0L,
     var lastRunMeterAt: Long = 0L,
     var effectiveProxyGroupId: String = "",

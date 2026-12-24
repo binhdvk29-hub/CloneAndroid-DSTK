@@ -135,6 +135,11 @@ class CoordinatorService : Service() {
     private val towerSlowCooldownUntil = ConcurrentHashMap<String, Long>()
     private val ipCooldownUntil = ConcurrentHashMap<String, Long>()
     private val lastKickAlertAt = ConcurrentHashMap<String, Long>()
+    private val goldRebalanceRecvAt = ConcurrentHashMap<String, Long>()
+    private val goldRebalanceSentAt = ConcurrentHashMap<String, Long>()
+
+    @Volatile
+    private var lastGoldRebalanceAt: Long = 0L
 
     @Volatile
     private var sharedDirectCapHint: Pair<Int, Long>? = null
@@ -2104,15 +2109,85 @@ class CoordinatorService : Service() {
             rt.towerTrackDate = vnDate
             rt.towerLatestFloor = -1
             rt.towerMeasureStartFloor = -1
+            rt.keepAllDoneLoggedDate = ""
         }
         logMsg(null, "🌅 Sang ngày mới ($vnDate · 00:00 VN) — Đã tự động reset toàn bộ thống kê ngày, KNB dồn ngày & Boss HK!", "success")
         emitState()
+    }
+
+    private fun maybeRunGoldRebalance(settings: AppSettings) {
+        if (!settings.goldRebalanceEnabled) return
+        val now = System.currentTimeMillis()
+        if (now < lastGoldRebalanceAt) return
+        val nextGapMs = (20 + kotlin.random.Random.nextInt(16)) * 60_000L
+        lastGoldRebalanceAt = now + nextGapMs
+
+        val minKeep = settings.goldMinKeepVan.coerceAtLeast(1000).toLong()
+        val targetTopup = settings.goldTargetTopupVan.coerceAtLeast((minKeep + 1000L).toInt()).toLong()
+        val donorReserve = settings.goldDonorReserveVan.coerceAtLeast(5000).toLong()
+
+        val running = store.listAccounts()
+            .filter { it.enabled }
+            .mapNotNull { acc ->
+                val rt = workers[acc.id]
+                val name = rt?.charName?.ifBlank { acc.charName } ?: acc.charName
+                if (rt != null && rt.status == "RUNNING" && rt.slotIndex > 0 && rt.gold > 0L && name.isNotBlank()) {
+                    Triple(acc, rt, name.trim())
+                } else null
+            }
+        if (running.size < 2) return
+
+        val recipient = running.firstOrNull { (acc, rt, _) ->
+            rt.gold < minKeep && now - (goldRebalanceRecvAt[acc.id] ?: 0L) >= 4 * 3600_000L
+        } ?: return
+        val recGroup = recipient.second.effectiveProxyGroupId.ifBlank { recipient.first.proxyGroupId.ifBlank { "direct" } }
+
+        val donor = running
+            .filter { (acc, rt, _) ->
+                acc.id != recipient.first.id &&
+                    rt.status != "TRANSFERRING" &&
+                    rt.gold > donorReserve &&
+                    now - (goldRebalanceSentAt[acc.id] ?: 0L) >= 3600_000L
+            }
+            .sortedWith(
+                compareByDescending<Triple<AccountRecord, WorkerRuntimeState, String>> {
+                    if (it.second.effectiveProxyGroupId.ifBlank { it.first.proxyGroupId.ifBlank { "direct" } } == recGroup) 1 else 0
+                }.thenByDescending { it.second.gold }
+            )
+            .firstOrNull() ?: return
+
+        val rawNeed = maxOf(1000L, targetTopup - recipient.second.gold)
+        val avail = maxOf(0L, donor.second.gold - donorReserve)
+        var sendVan = (minOf(rawNeed, avail) / 500L) * 500L
+        if (sendVan < 1000L) sendVan = minOf(rawNeed, avail)
+        if (sendVan < 1000L) return
+
+        val notes = listOf("gui it bac", "mua mau nhe", "cam tam it van", "do knb di")
+        val note = notes[kotlin.random.Random.nextInt(notes.size)]
+        val msg = Message.obtain(null, SlotProtocol.CMD_SEND_GOLD_MAIL).apply {
+            data = Bundle().apply {
+                putString(SlotProtocol.KEY_ACCOUNT_ID, donor.first.id)
+                putString(SlotProtocol.KEY_TARGET_MAIN_CHAR, recipient.third)
+                putLong(SlotProtocol.KEY_GOLD, sendVan * 10_000L)
+                putString(SlotProtocol.KEY_MAIL_NOTE, note)
+            }
+        }
+        try {
+            val conn = slotConns[donor.second.slotIndex]?.serviceMessenger
+            if (conn != null) {
+                conn.send(msg)
+                goldRebalanceRecvAt[recipient.first.id] = now
+                goldRebalanceSentAt[donor.first.id] = now
+                logMsg(donor.first.id, "💰 [Luân chuyển Vạn] ${donor.first.username} → ${recipient.first.username} (${recipient.third}): +$sendVan vạn", "success")
+            }
+        } catch (_: Throwable) {}
     }
 
     private suspend fun runSchedulerStep() {
         val vnClock = getVnClock()
         checkVnMidnightRollover(vnClock.vnDate)
         val settings = store.getSettings()
+        maybeRunGoldRebalance(settings)
         val topo = getEffectiveTopology()
         val accounts = topo.accounts
         val proxyGroups = topo.proxyGroups
@@ -2353,15 +2428,23 @@ class CoordinatorService : Service() {
             if (evalRes.done && dhbSettled) {
                 when (evalRes.reason) {
                     "DAILY_COMPLETE_DEFER_TOWER" -> {
+                        if (isKeepAllMode || acc.keepRunningAfterDaily) {
+                            if (rt.keepAllDoneLoggedDate == vnClock.vnDate) continue
+                            rt.keepAllDoneLoggedDate = vnClock.vnDate
+                            rt.finishingOut = true
+                            try {
+                                if (acc.transferConfig.enabled) runTransferForAccount(acc.id)
+                                store.markAccountFarmDone(acc.id, vnClock.vnDate)
+                                val kMsg = if (isKeepAllMode) "DUY TRÌ CHẠY tất cả!" else "GIỮ CHẠY tiếp!"
+                                logMsg(acc.id, "📌 [${acc.username}] Đã xong HĐ ngày & dồn Thư → $kMsg", "success")
+                            } finally {
+                                rt.finishingOut = false
+                            }
+                            continue
+                        }
                         rt.finishingOut = true
                         if (acc.transferConfig.enabled) runTransferForAccount(acc.id)
                         store.markAccountFarmDone(acc.id, vnClock.vnDate)
-                        if (isKeepAllMode || acc.keepRunningAfterDaily) {
-                            rt.finishingOut = false
-                            val kMsg = if (isKeepAllMode) "DUY TRÌ CHẠY tất cả!" else "GIỮ CHẠY tiếp!"
-                            logMsg(acc.id, "📌 [${acc.username}] Đã xong HĐ ngày & dồn Thư → $kMsg", "success")
-                            continue
-                        }
                         logMsg(acc.id, "✅ [${acc.username}] Xong HĐ ngày → nhường slot cho $pendingDailyCount acc còn HĐ ngày (sẽ Leo Tháp ở Pha 2)!", "success")
                         stopAccount(acc.id, gracefulLogout = true)
                     }
@@ -2387,6 +2470,8 @@ class CoordinatorService : Service() {
                     "TOWER_COMPLETE" -> {
                         store.markAccountTowerDone(acc.id, vnClock.vnDate)
                         if (isKeepAllMode || acc.keepRunningAfterDaily) {
+                            if (rt.keepAllDoneLoggedDate == vnClock.vnDate) continue
+                            rt.keepAllDoneLoggedDate = vnClock.vnDate
                             rt.finishingOut = true
                             try {
                                 if (acc.transferConfig.enabled) runTransferForAccount(acc.id)
@@ -2407,6 +2492,8 @@ class CoordinatorService : Service() {
                     }
                     else -> {
                         if (isKeepAllMode || acc.keepRunningAfterDaily) {
+                            if (rt.keepAllDoneLoggedDate == vnClock.vnDate) continue
+                            rt.keepAllDoneLoggedDate = vnClock.vnDate
                             rt.finishingOut = true
                             try {
                                 if (acc.transferConfig.enabled) runTransferForAccount(acc.id)

@@ -1603,6 +1603,13 @@ window.__VLM_EXTRAS__ = {
       return false;
     }
   },
+  inHardCombat: function () {
+    try {
+      return Boolean(typeof l !== "undefined" && l && (l.dg || l.sat || l.battlefield || l.deadT > 0 || l.trongThuong));
+    } catch (_) {
+      return false;
+    }
+  },
   getRewardInfo: async function () {
     if (!this.ready()) return { ok: false, reason: "not_ready" };
     try {
@@ -1611,27 +1618,46 @@ window.__VLM_EXTRAS__ = {
         await ka();
       }
     } catch (_) {}
+    const q = typeof Q === "function" ? Q() : null;
     const w = typeof oe !== "undefined" ? oe.wallet : null;
-    if (!w) return { ok: false, reason: "no_wallet" };
-    const limHb = (w.dailyLimits && w.dailyLimits.hb) ?? (w.dailyLimit ?? 20);
-    const limDhb = (w.dailyLimits && w.dailyLimits.dhb) ?? (w.dailyLimit ?? 20);
-    const usedHb = w.dailyUsed ? (w.dailyUsed.hb | 0) : 0;
-    const usedDhb = w.dailyUsed ? (w.dailyUsed.dhb | 0) : 0;
+    const limHb = w ? ((w.dailyLimits && w.dailyLimits.hb) ?? (w.dailyLimit ?? 20)) : 20;
+    const limDhb = w ? ((w.dailyLimits && w.dailyLimits.dhb) ?? (w.dailyLimit ?? 20)) : 20;
+    const usedHb = (w && w.dailyUsed) ? (w.dailyUsed.hb | 0) : 0;
+    const usedDhb = (w && w.dailyUsed) ? (w.dailyUsed.dhb | 0) : 0;
     let achReady = 0;
     try {
-      if (typeof localClaimableAchievements === "function") achReady = localClaimableAchievements(Q()).length;
+      if (q && typeof localClaimableAchievements === "function") achReady = localClaimableAchievements(q).length;
     } catch (_) {}
+    let levelClaimable = 0;
+    try {
+      if (typeof go === "function") {
+        const lvArr = go();
+        levelClaimable = Array.isArray(lvArr) ? lvArr.length : 0;
+      }
+    } catch (_) {}
+    const fd = Number(q && q.fd) || 0;
+    const fdCost = (typeof m1 === "number" && m1 > 0) ? m1 : 100;
+    const invCount = Array.isArray(o.inv) ? o.inv.length : 0;
+    const invMax = (typeof INV_MAX === "number") ? INV_MAX : 0;
+    const loginClaimable = Boolean(q && q.login && !q.login.claimed);
+    const chestOpenable = (fd >= fdCost) && (invMax <= 0 || invCount < invMax);
+    if (!w && !q) return { ok: false, reason: "no_wallet" };
     return {
       ok: true,
-      hb: w.hb | 0,
-      dhb: w.dhb | 0,
-      hbOpenable: (w.hb | 0) > 0 && usedHb < limHb,
-      dhbOpenable: (w.dhb | 0) > 0 && usedDhb < limDhb,
-      achReady: achReady
+      hb: w ? (w.hb | 0) : 0,
+      dhb: w ? (w.dhb | 0) : 0,
+      hbOpenable: Boolean(w && (w.hb | 0) > 0 && usedHb < limHb),
+      dhbOpenable: Boolean(w && (w.dhb | 0) > 0 && usedDhb < limDhb),
+      achReady: achReady,
+      loginClaimable: loginClaimable,
+      levelClaimable: levelClaimable,
+      fd: fd,
+      fdCost: fdCost,
+      chestOpenable: chestOpenable
     };
   },
   openWallet: async function (kind) {
-    if (!this.ready() || this.busy() || this.inCombatInstance()) return { ok: false, reason: "busy" };
+    if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy" };
     try {
       const r = await localRewardAction("/api/reward-wallet/open", { slot: m0, kind: kind, all: true });
       return { ok: Boolean(r && r.ok !== false) };
@@ -1640,13 +1666,114 @@ window.__VLM_EXTRAS__ = {
     }
   },
   claimAchievements: async function () {
-    if (!this.ready() || this.busy() || this.inCombatInstance()) return { ok: false, reason: "busy" };
+    if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy" };
     try {
       const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "achievement" });
       return { ok: Boolean(r && r.ok !== false) };
     } catch (err) {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }
+  },
+  claimDailyLogin: async function () {
+    if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy" };
+    try {
+      const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "login" });
+      return { ok: Boolean(r && r.ok !== false) };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  claimLevelMilestones: async function () {
+    if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy" };
+    try {
+      const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "level", level: "all" });
+      return { ok: Boolean(r && r.ok !== false) };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  openPhucDuyenChest: async function () {
+    if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy" };
+    try {
+      const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "chest", count: 1 });
+      return { ok: Boolean(r && r.ok !== false) };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  runMailMutation: async function (url, payload, includeStorage) {
+    if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy" };
+    const storage = window.localGameStorage, auth = window.localGameAuth;
+    if (!storage || !auth || typeof localTradeApi !== "function" || typeof bn !== "function" || typeof y8 !== "function" || typeof t1 !== "function") {
+      return { ok: false, reason: "no_mail_api" };
+    }
+    if (storage.frozen) return { ok: false, reason: "frozen" };
+    if (!window.crypto || typeof window.crypto.randomUUID !== "function") return { ok: false, reason: "no_crypto" };
+    const character = o, characterSlot = m0;
+    let frozen = false;
+    try {
+      localRewardBusy = true;
+      if (typeof ${'$'} === "function") ${'$'}();
+      const saved = bn(character), saveKey = y8();
+      if (localStorage.getItem(saveKey) !== saved) throw new Error("save_mismatch");
+      await storage.flush();
+      if (storage.frozen || storage.pending) throw new Error("save_pending");
+      if (o !== character || m0 !== characterSlot || storage !== window.localGameStorage || auth !== window.localGameAuth || bn(character) !== saved) {
+        throw new Error("character_changed");
+      }
+      storage.freeze();
+      frozen = true;
+      const reqId = window.crypto.randomUUID();
+      const bodyObj = Object.assign({}, payload || {}, { slot: characterSlot, requestId: reqId }, includeStorage ? { includeStorage: true } : {});
+      const result = await localTradeApi(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(bodyObj)
+      });
+      if (!result || result.ok !== true) {
+        return { ok: false, error: (result && result.error) || "mail_rejected" };
+      }
+      let snapshot = Object.prototype.hasOwnProperty.call(result, "storage") ? result.storage : await localTradeApi("/api/storage");
+      if (snapshot && snapshot.generation === storage.generation && snapshot.entries && typeof snapshot.entries[saveKey] === "string" &&
+          snapshot.tradeVersions && result.tradeVersions &&
+          Number.isSafeInteger(result.tradeVersions[saveKey]) &&
+          Number.isSafeInteger(snapshot.tradeVersions[saveKey]) &&
+          snapshot.tradeVersions[saveKey] >= result.tradeVersions[saveKey]) {
+        const updated = t1(snapshot.entries[saveKey]);
+        if (updated && updated.ok && updated.state && updated.state.name === character.name && updated.state.fac === character.fac && Array.isArray(updated.state.inv)) {
+          storage.adoptTradeVersions(snapshot.tradeVersions);
+          for (const key of ["jxidle", "jxidle_2", "jxidle_3"]) {
+            for (const sv of [key, key + "_bak"]) {
+              if (typeof snapshot.entries[sv] === "string") localStorage.setItem(sv, snapshot.entries[sv]);
+              else localStorage.removeItem(sv);
+            }
+          }
+          for (const key of Object.keys(character)) {
+            if (!Object.prototype.hasOwnProperty.call(updated.state, key)) delete character[key];
+          }
+          for (const [key, value] of Object.entries(updated.state)) {
+            if (JSON.stringify(character[key]) !== JSON.stringify(value)) character[key] = value;
+          }
+        }
+      }
+      if (typeof l !== "undefined" && l) l.dirty = true;
+      if (typeof R !== "undefined") R = true;
+      return { ok: true, result: result };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    } finally {
+      if (frozen) {
+        try { storage.unfreeze(); } catch (_) {}
+      }
+      localRewardBusy = false;
+    }
+  },
+  claimMail: async function (mailId) {
+    if (!mailId) return { ok: false, error: "missing_mail_id" };
+    return this.runMailMutation("/api/mail/" + encodeURIComponent(String(mailId)) + "/claim", {}, true);
+  },
+  sendMail: async function (payload) {
+    return this.runMailMutation("/api/mail/send", payload || {}, false);
   }
 };
 
