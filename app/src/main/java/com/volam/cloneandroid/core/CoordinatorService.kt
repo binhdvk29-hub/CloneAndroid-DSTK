@@ -1158,7 +1158,18 @@ class CoordinatorService : Service() {
 
     private fun onCharNameDetected(accountId: String, rawName: String): Boolean {
         val name = rawName.trim()
-        if (name.isEmpty() || name.equals("võ lâm idle", ignoreCase = true)) return false
+        val folded = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFD)
+            .replace(Regex("[\\u0300-\\u036f]"), "")
+            .replace("đ", "d").replace("Đ", "d")
+            .lowercase()
+            .replace(Regex("\\s+"), " ").trim()
+        val bogusNames = setOf(
+            "vo lam idle", "thieu lam phai", "thieu lam", "thien vuong bang", "thien vuong",
+            "duong mon", "ngu doc giao", "ngu doc", "nga mi phai", "nga mi",
+            "thuy yen mon", "thuy yen", "cai bang", "thien nhan giao", "thien nhan",
+            "vo dang phai", "vo dang", "con lon phai", "con lon"
+        )
+        if (name.isEmpty() || folded in bogusNames) return false
         val acc = store.getAccount(accountId) ?: return false
         val rt = runtimeFor(accountId)
         val isNew = acc.charName != name

@@ -971,7 +971,9 @@
     return {
       inGame,
       phase,
+      charName: String((live && live.name) || (s && s.name) || '').trim(),
       heroName: textOf('heroName'),
+      mainSkillName: String(state.config?.autopilot?.mainSkillName || '').trim(),
       level: s?.lvl ?? textOf('lv'),
       mode: live?.mode || s?.mode || 'farm',
       stage: textOf('stageLbl'),
@@ -3482,13 +3484,15 @@
         ? window.__VLM_GAME_STATE__.getLive()
         : null;
       if (st || live) {
-        var charName = String((st && st.heroName) || (live && live.name) || window.__pcCharName || '').trim();
+        var charName = String((live && live.name) || (st && st.charName) || window.__pcCharName || '').trim();
         var rawGold = live && typeof live.gold === 'number' ? live.gold : null;
         var goldVan = rawGold !== null ? Math.floor(rawGold / 10000) : null;
         var knbNum = live && typeof live.knb === 'number'
           ? live.knb
           : (st && typeof st.knb === 'number' ? st.knb : (st && st.knb != null && !isNaN(Number(String(st.knb).replace(/[^0-9.-]/g, ''))) ? Number(String(st.knb).replace(/[^0-9.-]/g, '')) : null));
-        var lvlNum = st && typeof st.level === 'number' ? st.level : (live && typeof live.lvl === 'number' ? live.lvl : null);
+        var lvlNum = (live && typeof live.lvl === 'number' && live.lvl > 0)
+          ? live.lvl
+          : (st && Number(st.level) > 0 ? Number(st.level) : null);
         var dtQuest = (st && typeof st.dtToday === 'number' && typeof st.dtLimit === 'number')
           ? (st.dtToday + '/' + st.dtLimit)
           : '';
@@ -3530,7 +3534,7 @@
           xp: live && typeof live.xp === 'number' ? live.xp : null,
           xpNext: live && typeof live.xpNext === 'number' ? live.xpNext : null,
           sectName: (live && live.sectName) ? String(live.sectName) : '',
-          mainSkill: (live && live.mainSkill) ? String(live.mainSkill) : String((state.config && state.config.autopilot && state.config.autopilot.mainSkillName) || ''),
+          mainSkill: (live && live.mainSkill) ? String(live.mainSkill) : String((st && st.mainSkillName) || ''),
           expPerHour: (st && typeof st.expPerHour === 'number') ? st.expPerHour : 0,
           goldPerMin: (st && typeof st.goldPerMin === 'number') ? st.goldPerMin : 0,
           towerStuckUntil: (st && typeof st.towerStuckUntil === 'number') ? st.towerStuckUntil : 0,

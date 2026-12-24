@@ -335,13 +335,27 @@ function abbrSkillName(name) {
   }).join('');
 }
 
+const BOGUS_CHAR_NAMES_VN = new Set([
+  'vo lam idle', 'thieu lam phai', 'thieu lam', 'thien vuong bang', 'thien vuong',
+  'duong mon', 'ngu doc giao', 'ngu doc', 'nga mi phai', 'nga mi',
+  'thuy yen mon', 'thuy yen', 'cai bang', 'thien nhan giao', 'thien nhan',
+  'vo dang phai', 'vo dang', 'con lon phai', 'con lon'
+]);
+
+function isBogusSectCharName(raw) {
+  const f = normDnl(raw).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  return !f || BOGUS_CHAR_NAMES_VN.has(f);
+}
+
 function formatVnSectBadge(acc, rt = {}) {
   const tel = rt.telemetry || {};
   const rawShort = String(rt.sectShort || acc?.sectShort || tel.sectShort || '').trim();
   const rawName = String(rt.sectName || acc?.sectName || tel.sectName || '').trim();
   const rawSkill = String(rt.mainSkill || acc?.mainSkill || tel.mainSkill || acc?.autoConfig?.mainSkillName || '').trim();
   const foldS = (x) => normDnl(x).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-  const meta = SECT_ABBR_VN[foldS(rawName)] || SECT_ABBR_VN[foldS(rawShort.split('-')[0] || '')] || null;
+  const fSect = foldS(rawName);
+  const fSectBase = fSect.replace(/\s+(phai|giao|bang|mon)$/, '').trim();
+  const meta = SECT_ABBR_VN[fSect] || SECT_ABBR_VN[fSectBase] || SECT_ABBR_VN[foldS(rawShort.split('-')[0] || '')] || null;
   const skillAbbr = abbrSkillName(rawSkill);
   let badge = rawShort;
   if (meta) {
@@ -599,7 +613,7 @@ function renderTableAndSummary() {
         rt.status === 'PAUSED_VISIBLE' ? 'vis' : '',
         rt.status === 'ERROR' || rt.error ? 'err' : ''
       ].filter(Boolean).join(' ');
-      const displayName = acc.charName || acc.username;
+      const displayName = (acc.charName && !isBogusSectCharName(acc.charName)) ? acc.charName : acc.username;
       const lvNum = Number(rt.telemetry?.level || rt.level || rt.cap || 0);
       const lvBadge = lvNum > 0
         ? ` <span class="tag-lv" style="background:#eef4ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:3px;padding:0 4px;font-size:10px;font-weight:600;margin-left:2px;">Lv.${lvNum}</span>`
