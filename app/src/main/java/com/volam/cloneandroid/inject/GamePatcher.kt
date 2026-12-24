@@ -992,8 +992,23 @@ window.__VLM_GAME_STATE__ = {
         ? (Number(S.exp[o.lvl - 1]) || 0)
         : 0;
     }, 0);
+    const sectName = safe(function () {
+      return String(o.fac || "").trim();
+    }, "");
+    const mainSkill = safe(function () {
+      const ms = typeof l !== "undefined" && l && l.P ? l.P.main : null;
+      if (ms) {
+        if (ms.name) return String(ms.name).trim();
+        if (ms.id != null && typeof T !== "undefined" && T && T[ms.id] && T[ms.id].name) {
+          return String(T[ms.id].name).trim();
+        }
+      }
+      return "";
+    }, "");
     return {
       mode: o.mode || "farm",
+      sectName: sectName,
+      mainSkill: mainSkill,
       xp: xpNow,
       xpNext: xpNext,
       autoMap: o.autoMap !== false,

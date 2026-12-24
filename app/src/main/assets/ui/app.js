@@ -322,17 +322,34 @@ const SECT_ABBR_VN = {
   'con luan': { abbr: 'CL', label: 'Côn Lôn', style: 'ranged' }
 };
 
+function abbrSkillName(name) {
+  const clean = String(name || '').trim();
+  if (!clean) return '';
+  const words = clean.split(/[\s\-_/·]+/).filter(Boolean);
+  if (!words.length) return '';
+  if (words.length === 1) return words[0].slice(0, 4).toUpperCase();
+  return words.map((w) => {
+    const ch = w[0] || '';
+    if (ch === 'đ' || ch === 'Đ') return 'Đ';
+    return ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  }).join('');
+}
+
 function formatVnSectBadge(acc, rt = {}) {
   const tel = rt.telemetry || {};
   const rawShort = String(rt.sectShort || acc?.sectShort || tel.sectShort || '').trim();
   const rawName = String(rt.sectName || acc?.sectName || tel.sectName || '').trim();
-  const rawSkill = String(rt.mainSkill || acc?.mainSkill || tel.mainSkill || '').trim();
+  const rawSkill = String(rt.mainSkill || acc?.mainSkill || tel.mainSkill || acc?.autoConfig?.mainSkillName || '').trim();
   const foldS = (x) => normDnl(x).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
   const meta = SECT_ABBR_VN[foldS(rawName)] || SECT_ABBR_VN[foldS(rawShort.split('-')[0] || '')] || null;
+  const skillAbbr = abbrSkillName(rawSkill);
   let badge = rawShort;
   if (meta) {
-    const skPart = rawShort.includes('-') ? rawShort.split('-').slice(1).join('-').trim() : '';
-    badge = skPart ? `${meta.abbr}-${skPart}` : meta.abbr;
+    const oldSkPart = rawShort.includes('-') ? rawShort.split('-').slice(1).join('-').trim() : '';
+    const finalSk = skillAbbr || oldSkPart;
+    badge = finalSk ? `${meta.abbr}-${finalSk}` : meta.abbr;
+  } else if (skillAbbr) {
+    badge = skillAbbr;
   }
   const fullSect = meta ? meta.label : rawName;
   let style = String(tel.towerCombatStyle || '').trim();
@@ -350,14 +367,123 @@ function formatVnSectBadge(acc, rt = {}) {
 }
 
 function statusMeta(st, rt = null) {
-  if (st === 'RUNNING') return { dot: 'g', cls: 'st-g', label: 'ngầm · đang chạy' };
-  if (st === 'PAUSED_VISIBLE') return { dot: 'p', cls: 'st-p', label: 'đang mở game' };
-  if (st === 'TRANSFERRING') return { dot: 'b', cls: 'st-b', label: 'đang dồn Thư' };
-  if (st === 'STARTING' || st === 'LOGGING_IN') return { dot: 'r', cls: 'st-r', label: 'đang vào game…' };
-  if (st === 'ERROR') return { dot: 'r', cls: 'st-r', label: 'lỗi' };
-  if (rt && rt.error) return { dot: 'r', cls: 'st-r', label: 'lỗi' };
-  if (rt && rt.manualPaused) return { dot: 'y', cls: 'st-y', label: '⏸ dừng tay' };
-  return { dot: '', cls: '', label: 'tạm dừng' };
+  if (st === 'RUNNING') return { dot: 'g', cls: 'st-g', label: 'Ẩn', fullLabel: 'Chạy ngầm · đang hoạt động' };
+  if (st === 'PAUSED_VISIBLE') return { dot: 'p', cls: 'st-p', label: 'Xem', fullLabel: 'Đang mở game' };
+  if (st === 'TRANSFERRING') return { dot: 'b', cls: 'st-b', label: 'Thư', fullLabel: 'Đang dồn Thư' };
+  if (st === 'STARTING' || st === 'LOGGING_IN') return { dot: 'r', cls: 'st-r', label: 'Vào…', fullLabel: 'Đang vào game…' };
+  if (st === 'ERROR') return { dot: 'r', cls: 'st-r', label: 'Lỗi', fullLabel: 'Lỗi' };
+  if (rt && rt.error) return { dot: 'r', cls: 'st-r', label: 'Lỗi', fullLabel: `Lỗi: ${rt.error}` };
+  if (rt && rt.manualPaused) return { dot: 'y', cls: 'st-y', label: '⏸ Tay', fullLabel: 'Dừng thủ công — bấm Chạy để tiếp tục' };
+  return { dot: '', cls: '', label: 'Dừng', fullLabel: 'Tạm dừng' };
+}
+
+function formatShortAction(rawAction, rt = {}, tel = {}) {
+  const raw = String(rawAction || '').trim();
+  const low = raw.toLowerCase();
+  const upper = raw.toUpperCase();
+  if (!raw) {
+    if (tel.inWorldBossArena) return 'HK';
+    if (tel.inTower) return 'LT';
+    if (rt.error) {
+      const err = String(rt.error).trim();
+      return `Lỗi: ${err.length > 26 ? `${err.slice(0, 25)}…` : err}`;
+    }
+    return '—';
+  }
+  if (upper === 'OFFLINE') return '—';
+  if (upper === 'QUEUED') return 'Chờ ca';
+  if (upper === 'LAUNCHING_TAB' || upper === 'NAVIGATING') return 'Tải…';
+  if (upper === 'VISIBLE_INSPECT') return 'Xem';
+  if (low.includes('tranh phiên')) return 'Tranh phiên';
+  if (low.includes('đang tải tài nguyên') || low.includes('tải tài nguyên') || low.includes('thử tải lại') || low.includes('lỗi tải game') || low.includes('bỏ qua file kẹt')) return 'Tải…';
+  if (low.includes('đang tự đăng nhập') || low.includes('đăng nhập lại') || low.includes('vào nhân vật') || low.includes('chờ tải lại phiên') || low.includes('phiên kết thúc') || low.includes('chờ thử lại đăng nhập') || low.includes('máy chủ bận')) return 'ĐN…';
+  if (low.includes('khóa giao dịch') || low.includes('chờ máy chủ xác nhận') || low.includes('chờ mở khóa lưu')) return 'Chờ GD';
+  if (low.includes('boss hoàng kim') || low.includes('thế giới') || tel.inWorldBossArena) return 'HK';
+  if (low.includes('ev noel') || low.includes('chuông') || low.includes('cây thông') || low.includes('tuyết ma') || low.includes('hộ tống')) {
+    if (low.includes('hộ tống')) return 'EV · Hộ tống';
+    if (low.includes('tuyết ma')) return 'EV · Tuyết Ma';
+    if (low.includes('cây thông')) return 'EV · Cây thông';
+    if (low.includes('đổi')) return 'EV · Đổi quà';
+    if (low.includes('điểm danh')) return 'EV · ĐD';
+    return 'EV';
+  }
+  if (low.includes('đo bãi')) {
+    const bm = raw.match(/Đo bãi\s*(\d+\/\d+)\s*\((Map\s*\d+)/i);
+    return bm ? `Đo ${bm[1]} (${bm[2]})` : 'Đo bãi';
+  }
+  if (low.includes('nghỉ kẹt tháp')) {
+    const mm = raw.match(/(\d+p)/i);
+    if (low.includes('sát thủ')) return `ST (Nghỉ LT${mm ? ` ${mm[1]}` : ''})`;
+    return `Nghỉ LT${mm ? ` (${mm[1]})` : ''}`;
+  }
+  if (low.includes('rút khỏi tháp') || low.includes('rời tháp')) {
+    if (low.includes('sát thủ')) return 'Rời LT → ST';
+    if (low.includes('boss tuần')) return 'Rời LT → BT';
+    if (low.includes('dã tẩu')) return 'Rời LT → DT';
+    if (low.includes('knb')) return 'Rời LT → KNB';
+    const mm = raw.match(/(\d+p)/i);
+    return mm ? `Rời LT (${mm[1]})` : 'Rời LT';
+  }
+  if (low.includes('leo tháp') || low.includes('trong tháp') || (low.includes('tháp') && !low.includes('nghỉ kẹt'))) return 'LT';
+  if (low.includes('boss tuần')) {
+    if (low.includes('rương')) return 'BT · Rương';
+    const bm = raw.match(/(\d+\/\d+)/);
+    return bm ? `BT ${bm[1]}` : 'BT';
+  }
+  if (low.includes('phó bản')) return 'PB';
+  if (low.includes('phong lăng độ') || low.includes('lên thuyền') || low.includes('đi thuyền')) {
+    const lm = raw.match(/còn\s*(\d+)/i);
+    return lm ? `PLD (${lm[1]})` : 'PLD';
+  }
+  if (low.includes('sát thủ')) {
+    const lb = raw.match(/(?:lệnh bài|lb)[:\s]*(\d+)/i);
+    return lb ? `ST (LB:${lb[1]})` : 'ST';
+  }
+  if (low.includes('chờ giờ dã tẩu')) {
+    const tm = raw.match(/(\d{1,2}:\d{2})/);
+    return tm ? `Chờ DT ${tm[1]}` : 'Chờ DT';
+  }
+  if (low.includes('lbdt') || low.includes('lệnh bài dã tẩu') || low.includes('lb hoàn thành')) {
+    if (low.includes('mua')) return 'Mua LBDT';
+    if (low.includes('dùng') || low.includes('chưa dùng')) return low.includes('chưa') ? 'Chờ LBDT' : 'Dùng LBDT';
+    return 'LBDT';
+  }
+  if (low.includes('dã tẩu')) {
+    const qm = raw.match(/(\d+\/\d+)/);
+    return qm ? `DT ${qm[1]}` : 'DT';
+  }
+  if (low.includes('luyện công') || low.includes('chọn map') || low.includes('quanh điểm')) {
+    const mapColon = raw.match(/:\s*([^)·]+)/);
+    if (mapColon && mapColon[1]) return `LC · ${mapColon[1].trim()}`;
+    const mapParen = raw.match(/\(([^)]+)\)/);
+    if (mapParen && mapParen[1]) {
+      const inside = mapParen[1].trim();
+      if (!/tự đổi|bãi tối ưu/i.test(inside)) return `LC · ${inside}`;
+      const mz = inside.match(/Map\s*\d+/i);
+      if (mz) return `LC · ${mz[0]}`;
+    }
+    return 'LC';
+  }
+  if (low.includes('knb') && low.includes('đổi')) {
+    const km = raw.match(/\+?\d+\s*KNB/i);
+    return km ? `KNB (${km[0]})` : 'KNB';
+  }
+  if ((low.includes('nhận') && low.includes('thư')) || low.includes('dồn thư')) return 'Thư';
+  if (low.includes('ở thành') || low.includes('rời thành')) {
+    if (low.includes('sát thủ')) return 'Thành → ST';
+    if (low.includes('bãi')) return 'Thành → LC';
+    return 'Thành';
+  }
+  if (low.includes('điểm danh') || low.includes('mốc cấp') || low.includes('hồng bao') || low.includes('phúc duyên') || low.includes('thành tựu') || low.includes('phần thưởng')) return 'Quà';
+  if (low.includes('sẵn sàng')) return 'Sẵn sàng';
+  if (tel.inTower) return 'LT';
+  if (raw.length > 26) return `${raw.slice(0, 25)}…`;
+  return raw;
+}
+
+function isPairDone(val) {
+  const m = String(val || '').match(/(\d+)\s*\/\s*(\d+)/);
+  return Boolean(m && Number(m[2]) > 0 && Number(m[1]) >= Number(m[2]));
 }
 
 function buildActivitySummary(acc) {
@@ -365,21 +491,20 @@ function buildActivitySummary(acc) {
   const tel = rt.telemetry || {};
   const vnDate = state.queueSummary?.vnDate || '';
   const isDoneToday = Boolean(vnDate && acc.dailyProgress?.farmDoneDate === vnDate);
-  const isTowerDone = Boolean(vnDate && acc.dailyProgress?.towerDoneDate === vnDate);
   const wantsTower = Boolean(acc.autoConfig?.thapNeDon || (acc.autoConfig?.afterDailyEnabled && acc.autoConfig?.thap && !acc.autoConfig?.afterDailyFarm));
 
   const tags = [];
-  if (rt.proxyDead) tags.push(`<span class="badge-mini err" title="${esc(rt.error || 'Proxy lỗi — đã dừng để không rơi IP gốc')}">🚫 Proxy lỗi</span>`);
-  if (rt.stallAlert) tags.push(`<span class="badge-mini warn" title="${esc(rt.stallAlert)}">⏳ Gỡ kẹt</span>`);
-  if (rt.status === 'STOPPED' && rt.manualPaused) tags.push(`<span class="badge-mini warn" title="Đã bấm Dừng thủ công — không tự đăng nhập lại cho tới khi bấm Chạy / Chạy tất cả">⏸ Dừng tay</span>`);
-  if (isDoneToday) tags.push(`<span class="badge-mini ok">✓ Xong ngày</span>`);
+  if (rt.proxyDead) tags.push(`<span class="badge-mini err">🚫 Proxy</span>`);
+  if (rt.stallAlert) tags.push(`<span class="badge-mini warn">⏳ Gỡ kẹt</span>`);
+  if (rt.status === 'STOPPED' && rt.manualPaused) tags.push(`<span class="badge-mini warn">⏸ Tay</span>`);
+  if (isDoneToday) tags.push(`<span class="badge-mini ok ok-dot">✓</span>`);
   const expH = Number(rt.expPerHour || tel.expPerHour || 0);
   if (rt.status === 'RUNNING' && expH > 0) {
     const expTxt = expH >= 1e6 ? `${(expH / 1e6).toFixed(1)}M/h` : (expH >= 1e3 ? `${(expH / 1e3).toFixed(1)}K/h` : `${expH}/h`);
-    tags.push(`<span class="badge-mini ok" title="Hiệu suất thực tế: ${expH.toLocaleString('vi-VN')} EXP/giờ">⚡ ${expTxt}</span>`);
+    tags.push(`<span class="badge-mini ok">⚡${expTxt}</span>`);
   }
   if (rt.status === 'RUNNING' && tel.blackScreenOn === true) {
-    tags.push(`<span class="badge-mini info" title="Đang bật màn hình đen + giảm lowFx">🌑</span>`);
+    tags.push(`<span class="badge-mini info">🌑</span>`);
   }
   const liveFpm = (typeof rt.towerLiveFpm === 'number' && rt.towerLiveFpm >= 0) ? rt.towerLiveFpm : Number(acc.dailyProgress?.towerSpeedFpm || 0);
   const absFloor = Math.max(
@@ -392,30 +517,39 @@ function buildActivitySummary(acc) {
     ? rt.towerLatestFloor
     : Number(acc.dailyProgress?.towerFloorToday || 0);
   const startFloor = Number(acc.dailyProgress?.towerStartFloorToday ?? rt.towerStartFloorToday ?? -1);
-  const towerTip = `Tháp thật trong game: Tầng ${absFloor} · Leo được hôm nay: +${todayFloor} tầng${startFloor >= 0 ? ` (mốc đầu ngày: Tầng ${startFloor})` : ''}${liveFpm > 0 ? ` · Tốc độ: ${liveFpm} tầng/phút` : ''} (tự reset 00:00)`;
   if (wantsTower || absFloor > 0 || todayFloor > 0) {
-    tags.push(`<span class="badge-mini info" title="${esc(towerTip)}">🗼 Tầng ${absFloor}${todayFloor > 0 ? ` (+${todayFloor})` : ''}${liveFpm > 0 ? ` · ${liveFpm}t/p` : ''}</span>`);
+    tags.push(`<span class="badge-mini info">🗼${absFloor}${todayFloor > 0 ? `(+${todayFloor})` : ''}</span>`);
   }
 
-  const parts = [];
-  if (rt.actionStatus || rt.phase) parts.push(rt.actionStatus || rt.phase);
-  if (tel.daTauQuest) parts.push(`DT:${tel.daTauQuest}`);
+  const rawAct = String(rt.actionStatus || rt.phase || '').trim();
+  const shortAct = formatShortAction(rawAct, rt, tel);
+  const tipLines = [];
+  if (rawAct) tipLines.push(`Đang chạy: ${rawAct}`);
+  if (rt.error) tipLines.push(`Lỗi: ${rt.error}`);
+  if (rt.stallAlert) tipLines.push(`Cảnh báo: ${rt.stallAlert}`);
+
+  const progressLines = [];
+  if (isDoneToday) progressLines.push('✓ Đã xong hoạt động ngày');
+  if (tel.daTauQuest) progressLines.push(`${isPairDone(tel.daTauQuest) ? '✓' : '•'} DT: ${tel.daTauQuest}`);
   const pbVal = tel.pbSummary || (typeof tel.pbDone === 'boolean' ? (tel.pbDone ? 'Xong' : 'Chưa') : '');
-  if (pbVal) parts.push(`PB:${pbVal}`);
-  if (tel.knbSummary) parts.push(`KNB:${tel.knbSummary}`);
-  if (tel.daiHongBao) parts.push(`ĐHB:${tel.daiHongBao}`);
-  if (acc.autoConfig?.doAssassinBoat && tel.stSummary) parts.push(`ST:${tel.stSummary}`);
-  if (acc.autoConfig?.wb && tel.wbSummary) parts.push(`BT:${tel.wbSummary}`);
-  if (tel.bossHoangKim) parts.push(`HK:${tel.bossHoangKim}`);
-
-  const plainText = parts.join(' · ') || (rt.error ? `Lỗi: ${rt.error}` : '—');
-  const titleParts = [...parts];
+  if (pbVal) progressLines.push(`${/xong/i.test(pbVal) ? '✓' : '•'} PB: ${pbVal}`);
+  if (tel.knbSummary) progressLines.push(`${isPairDone(tel.knbSummary) ? '✓' : '•'} KNB: ${tel.knbSummary}`);
+  if (tel.daiHongBao) progressLines.push(`• ĐHB: ${tel.daiHongBao}`);
+  if (acc.autoConfig?.doAssassinBoat && tel.stSummary) progressLines.push(`• ST: ${tel.stSummary}`);
+  if (acc.autoConfig?.wb && tel.wbSummary) progressLines.push(`• BT: ${tel.wbSummary}`);
+  if (tel.bossHoangKim) progressLines.push(`• HK: ${tel.bossHoangKim}`);
   if (absFloor > 0 || todayFloor > 0) {
-    titleParts.push(`Tháp: Tầng ${absFloor} (+${todayFloor} hôm nay)`);
+    progressLines.push(`• Tháp: Tầng ${absFloor}${todayFloor > 0 ? ` (+${todayFloor} hôm nay)` : ''}${startFloor >= 0 ? ` · mốc ${startFloor}` : ''}${liveFpm > 0 ? ` · ${liveFpm} t/p` : ''}`);
   }
+  if (expH > 0) progressLines.push(`• EXP/h: ${expH.toLocaleString('vi-VN')}`);
+  if (progressLines.length > 0) {
+    if (tipLines.length > 0) tipLines.push('— Tiến độ hôm nay —');
+    tipLines.push(...progressLines);
+  }
+  const tipText = tipLines.join('\n') || shortAct;
   return {
-    html: `${tags.join('')}${esc(plainText)}`,
-    title: titleParts.join(' | ') || plainText
+    html: `${tags.join('')}${esc(shortAct)}`,
+    title: tipText
   };
 }
 
@@ -470,29 +604,28 @@ function renderTableAndSummary() {
       const lvBadge = lvNum > 0
         ? ` <span class="tag-lv" style="background:#eef4ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:3px;padding:0 4px;font-size:10px;font-weight:600;margin-left:2px;">Lv.${lvNum}</span>`
         : '';
-      const subUser = acc.charName ? ` <span style="color:#666">(${esc(acc.username)})</span>` : '';
       const sectMetaVn = formatVnSectBadge(acc, rt);
       const sectShort = sectMetaVn.badge;
-      const sectFullTitle = [sectMetaVn.sectName, sectMetaVn.mainSkill].filter(Boolean).join(' · ');
-      const sectBadge = sectShort
-        ? `<span class="tag-sect" title="${esc(sectFullTitle || sectShort)}">${esc(sectShort)}</span>`
-        : '';
+      const sectFullTitle = [sectMetaVn.sectName, sectMetaVn.mainSkill].filter(Boolean).join(' - ');
+      const sectParen = sectShort ? ` <span class="tag-sect">(${esc(sectShort)})</span>` : '';
       const keepPin = acc.keepRunningAfterDaily ? ' 📌' : '';
-      const transferTarget = acc.transferConfig?.targetMainCharName ? ` · Dồn→${acc.transferConfig.targetMainCharName}` : '';
+      const transferTarget = acc.transferConfig?.targetMainCharName ? `Dồn → ${acc.transferConfig.targetMainCharName}` : '';
+      const nameTip = [`Tài khoản: ${acc.username}`, sectFullTitle ? `Phái/Chiêu: ${sectFullTitle}` : '', transferTarget, 'Chạm đúp vào tên để mở xem game'].filter(Boolean).join('\n');
 
       const knbTodayRow = acc.stats?.dailyDate === vnDate ? (Number(acc.stats?.knbSentToday) || 0) : 0;
       const itemsTodayRow = acc.stats?.dailyDate === vnDate ? (Number(acc.stats?.itemsSentToday) || 0) : 0;
       const isCaptain = (state.proxyGroups || []).some((g) => g.captainAccountId && g.captainAccountId === acc.id);
       const captainBadge = isCaptain ? '<span class="tag-sect" title="Đội trưởng nhóm Proxy (Trung gian nhận thư)">👑 ĐT</span>' : '';
+      const stTip = rt.error ? `Lỗi: ${rt.error}` : st.fullLabel;
       return `<tr class="${rowCls}" data-acc-id="${esc(acc.id)}">
         <td class="c"><input type="checkbox" data-act="toggle-enabled" data-id="${esc(acc.id)}" ${acc.enabled ? 'checked' : ''} title="Bật/tắt chạy tự động" /></td>
         <td><span class="drag-grip" title="Kéo thả để sắp xếp thứ tự">⋮⋮</span>${savedIdx + 1}</td>
-        <td class="col-name" title="${esc(acc.username)}${sectFullTitle ? ` · ${esc(sectFullTitle)}` : ''}${transferTarget}">${acc.role === 'MAIN' ? '<span class="tag-main">MAIN</span>' : ''}${captainBadge}<span class="dot ${st.dot}"></span><span class="acc-char-link" title="Chạm đúp vào tên nhân vật để mở xem game thực tế">${esc(displayName)}</span>${lvBadge}${sectBadge}${subUser}</td>
+        <td class="col-name" data-tip="${esc(nameTip)}">${acc.role === 'MAIN' ? '<span class="tag-main">MAIN</span>' : ''}${captainBadge}<span class="dot ${st.dot}"></span><span class="acc-char-link">${esc(displayName)}</span>${sectParen}${lvBadge}</td>
         <td title="${esc(ipName)}">${esc(ipName)}${slotTag}${keepPin}</td>
-        <td class="${rt.error ? 'st-r' : st.cls}" title="${esc(rt.error || st.label)}">${rt.error ? `lỗi: ${esc(rt.error)}` : esc(st.label)} <button type="button" class="sm" data-act="reload-acc" data-id="${esc(acc.id)}" title="Reload nhân vật này" style="padding:1px 4px;margin-left:3px;font-size:10px;line-height:1.1;">🔄</button></td>
+        <td class="${rt.error ? 'st-r' : st.cls}" data-tip="${esc(stTip)}">${rt.error ? 'Lỗi' : esc(st.label)} <button type="button" class="sm" data-act="reload-acc" data-id="${esc(acc.id)}" title="Reload nhân vật này" style="padding:1px 4px;margin-left:3px;font-size:10px;line-height:1.1;">🔄</button></td>
         <td class="n">${fmtNum(rt.knb)}</td>
         <td class="n">${rt.gold ? `${fmtNum(rt.gold)}v` : '0'}</td>
-        <td title="${esc(actInfo.title)}">${actInfo.html}</td>
+        <td data-tip="${esc(actInfo.title)}">${actInfo.html}</td>
         <td class="n" title="Hôm nay: ${fmtNum(knbTodayRow)} KNB (+${itemsTodayRow} đồ) · Tổng tích lũy: ${fmtNum(acc.stats?.totalKnbSent || 0)} KNB (${acc.stats?.totalItemsSent || 0} đồ · ${acc.stats?.totalTransfers || 0} lần)">${knbTodayRow > 0 ? fmtNum(knbTodayRow) : '–'}</td>
         <td class="n">${rt.heapMb ? `${rt.heapMb} MB` : '–'}</td>
       </tr>`;
@@ -2511,4 +2644,72 @@ bootInitialState();
       setSleepMode(false);
     }
   });
+})();
+
+(function initCellPopover() {
+  const tbody = document.getElementById('accountsTbody');
+  const pop = document.getElementById('cellPopover');
+  if (!tbody || !pop) return;
+  let holdTimer = null;
+  let startX = 0;
+  let startY = 0;
+  let activeEl = null;
+
+  const hide = () => {
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    activeEl = null;
+    pop.classList.add('hidden');
+  };
+
+  const showAt = (el, x, y) => {
+    const tip = el && el.getAttribute ? el.getAttribute('data-tip') : '';
+    if (!tip) { hide(); return; }
+    activeEl = el;
+    pop.textContent = tip;
+    pop.classList.remove('hidden');
+    const vw = window.innerWidth || 1200;
+    const vh = window.innerHeight || 800;
+    const rect = pop.getBoundingClientRect ? pop.getBoundingClientRect() : { width: 220, height: 60 };
+    const left = Math.max(8, Math.min(vw - rect.width - 8, x + 12));
+    const top = (y + 16 + rect.height > vh - 8) ? Math.max(8, y - rect.height - 10) : Math.max(8, y + 14);
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  };
+
+  tbody.addEventListener('mouseover', (ev) => {
+    const el = ev.target && ev.target.closest ? ev.target.closest('[data-tip]') : null;
+    if (!el || ev.target.closest('button,input')) return;
+    if (el === activeEl) return;
+    showAt(el, ev.clientX || 0, ev.clientY || 0);
+  });
+  tbody.addEventListener('mouseout', (ev) => {
+    const el = ev.target && ev.target.closest ? ev.target.closest('[data-tip]') : null;
+    if (!el) return;
+    const rel = ev.relatedTarget;
+    if (rel && el.contains && el.contains(rel)) return;
+    hide();
+  });
+  tbody.addEventListener('touchstart', (ev) => {
+    if (!ev.touches || ev.touches.length !== 1) return;
+    if (ev.target && ev.target.closest && ev.target.closest('button,input,.drag-grip')) return;
+    const el = ev.target && ev.target.closest ? ev.target.closest('[data-tip]') : null;
+    if (!el) { hide(); return; }
+    const t = ev.touches[0];
+    startX = t.clientX;
+    startY = t.clientY;
+    if (holdTimer) clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => { showAt(el, startX, startY); holdTimer = null; }, 350);
+  }, { passive: true });
+  tbody.addEventListener('touchmove', (ev) => {
+    if (!ev.touches || !ev.touches[0]) return;
+    if (Math.hypot(ev.touches[0].clientX - startX, ev.touches[0].clientY - startY) > 10) hide();
+  }, { passive: true });
+  tbody.addEventListener('touchend', () => { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } }, { passive: true });
+  tbody.addEventListener('touchcancel', hide, { passive: true });
+  document.addEventListener('touchstart', (ev) => {
+    if (!pop.classList.contains('hidden') && (!ev.target || !tbody.contains(ev.target))) hide();
+  }, { passive: true });
+  window.addEventListener('scroll', hide, { passive: true });
+  const listWrap = document.getElementById('listWrap');
+  if (listWrap && listWrap.addEventListener) listWrap.addEventListener('scroll', hide, { passive: true });
 })();

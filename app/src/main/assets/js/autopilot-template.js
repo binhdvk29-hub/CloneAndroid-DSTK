@@ -3517,6 +3517,8 @@
           treeMinimum: xmasCache ? xmasCache.treeMinimum : null,
           xp: live && typeof live.xp === 'number' ? live.xp : null,
           xpNext: live && typeof live.xpNext === 'number' ? live.xpNext : null,
+          sectName: (live && live.sectName) ? String(live.sectName) : '',
+          mainSkill: (live && live.mainSkill) ? String(live.mainSkill) : String((state.config && state.config.autopilot && state.config.autopilot.mainSkillName) || ''),
           expPerHour: (st && typeof st.expPerHour === 'number') ? st.expPerHour : 0,
           goldPerMin: (st && typeof st.goldPerMin === 'number') ? st.goldPerMin : 0,
           towerStuckUntil: (st && typeof st.towerStuckUntil === 'number') ? st.towerStuckUntil : 0,

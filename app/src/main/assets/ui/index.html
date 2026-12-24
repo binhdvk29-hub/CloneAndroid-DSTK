@@ -276,6 +276,23 @@
     .badge-mini.info { border-color: #9ec5ea; background: #eef6ff; color: #0b5cad; }
     .badge-mini.warn { border-color: #e3c168; background: #fff9e6; color: #8c5a00; }
     .badge-mini.err { border-color: #e0a09a; background: #fff0ef; color: #b42318; }
+    .badge-mini.ok-dot { font-weight: 700; padding: 0 3px; line-height: 1.2; }
+    .cell-popover {
+      position: fixed;
+      z-index: 9999;
+      max-width: 300px;
+      padding: 6px 9px;
+      background: #1f2937;
+      color: #f9fafb;
+      border: 1px solid #374151;
+      border-radius: 6px;
+      font-size: 11px;
+      line-height: 1.45;
+      white-space: pre-line;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+      pointer-events: none;
+    }
+    .cell-popover.hidden { display: none; }
 
     /* Thanh công cụ + dải trạng thái */
     #toolbar {
@@ -688,6 +705,7 @@
   }, 8000);
 })();
 </script>
+<div id="cellPopover" class="cell-popover hidden" role="tooltip"></div>
 <script src="/app.js"></script>
 </body>
 </html>
