@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p35"
+    private const val PATCHER_CACHE_VER = "p36"
 
     private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
 
@@ -340,7 +340,7 @@ var __vlmTowerKiteStep = function (dt) {
   const kiteMode = window.__VLM_TOWER_KITE__ || "auto";
   if (kiteMode === "off" || !l.tower || l.town || l.dg || l.battlefield || l.deadT > 0 || l.stunT > 0) {
     window.__vlmOrbitTowerActive = false;
-    __vlmClearOwnMoveTarget();
+    if (!l.__vlmVaState) __vlmClearOwnMoveTarget();
     l.__vlmKiteGoal = null;
     return;
   }
@@ -1664,20 +1664,73 @@ function __vlmVuotAiMeta() {
   }
 }
 
+function __vlmPickSafeReflectSkill() {
+  try {
+    const P = (typeof l !== "undefined" && l && l.P) ? l.P : null;
+    const mounted = Boolean(typeof l !== "undefined" && l && l.mounted);
+    const leechVal = (P ? Number(P.leech) : 0) || 0;
+    const actives = (P && Array.isArray(P.actives)) ? P.actives : [];
+    const tier1 = [];
+    const tier2 = [];
+    const fallbackAll = [];
+
+    for (const sk of actives) {
+      if (!sk || sk.id == null || sk.id === "basic") continue;
+      const meta = (typeof T !== "undefined" && T) ? T[sk.id] : null;
+      if (meta && typeof E3 === "function" && !E3(meta, mounted)) continue;
+      const geo = sk.geo || (meta && meta.geo) || null;
+      const isHeavyAoe = Boolean(
+        sk.around ||
+        (geo && (geo.pierce || geo.k === "self" || geo.k === "spot" || geo.k === "wall"))
+      );
+      const rawTargets = Math.max(1, Number(sk.targets) || 1, Number(sk.nMis) || 1);
+      const estTargets = isHeavyAoe ? 6 : (rawTargets * (sk.ev ? 2 : 1));
+      const isPoison = Number((sk.parts && sk.parts.poison) || (meta && meta.parts && meta.parts.poison) || 0) > 0;
+      const hasLeech = Boolean((sk.wpn || sk.basic || (meta && meta.wpn)) && leechVal >= 3);
+      const dps = Number(sk.dps) || 0;
+      const cand = { id: sk.id, estTargets, isPoison, hasLeech, dps };
+      fallbackAll.push(cand);
+      if (estTargets === 1 && !isPoison) {
+        if (hasLeech) tier1.push(cand);
+        else tier2.push(cand);
+      }
+    }
+
+    tier1.sort((a, b) => b.dps - a.dps);
+    if (tier1.length) return tier1[0];
+    tier2.sort((a, b) => b.dps - a.dps);
+    if (tier2.length) return tier2[0];
+    if (P && P.basic) {
+      return { id: "basic", estTargets: 1, isPoison: false, hasLeech: leechVal >= 3, dps: Number(P.basic.dps) || 0 };
+    }
+    if (fallbackAll.length) {
+      fallbackAll.sort((a, b) => (a.estTargets - b.estTargets) || (Number(a.isPoison) - Number(b.isPoison)) || (b.dps - a.dps));
+      return fallbackAll[0];
+    }
+    return { id: "basic", estTargets: 1, isPoison: false, hasLeech: leechVal >= 3, dps: 0 };
+  } catch {
+    return { id: "basic", estTargets: 1, isPoison: false, hasLeech: false, dps: 0 };
+  }
+}
+
 function __vlmVuotAiCombatStep(dt) {
   try {
     if (typeof o === "undefined" || !o || typeof l === "undefined" || !l) return;
     const cfg = window.__VLM_VUOT_AI_CFG__ || {};
     const autoAntiReflect = cfg.autoAntiReflect !== false;
-    const targetPotHp = Math.max(50, Math.min(99, Number(cfg.potHpPct) || 95));
+    const followLeader = cfg.followLeader !== false;
+    const targetPotHp = Math.max(50, Math.min(95, Number(cfg.potHpPct) || 95));
     const meta = __vlmVuotAiMeta();
     let st = l.__vlmVaState || null;
 
     if (!meta.inVa) {
       if (st) {
         if (st.origPotHp !== undefined) o.potHp = st.origPotHp;
-        if (o.auraOff && st.savedAura69Off !== undefined) {
-          o.auraOff[69] = st.savedAura69Off;
+        if (st.origPotOff !== undefined) o.potOff = st.origPotOff;
+        if (st.origPotBuy !== undefined) o.potBuy = st.origPotBuy;
+        if (st.origAutoBuff !== undefined) o.autoBuff = st.origAutoBuff;
+        if (o.auraOff && st.savedAuraOff) {
+          for (const k of Object.keys(st.savedAuraOff)) o.auraOff[k] = st.savedAuraOff[k];
           l.dirty = true;
         }
         if (o.auraOff && st.savedNmAura) {
@@ -1687,8 +1740,10 @@ function __vlmVuotAiCombatStep(dt) {
         if (st.reflectSwitched) {
           o.main = st.origMain;
           o.mainLock = st.origMainLock;
+          o.rot = st.origRot;
           l.dirty = true;
         }
+        if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
         l.__vlmVaState = null;
       }
       return;
@@ -1697,19 +1752,27 @@ function __vlmVuotAiCombatStep(dt) {
     if (!st) {
       st = {
         origPotHp: o.potHp,
-        savedAura69Off: undefined,
+        origPotOff: o.potOff,
+        origPotBuy: o.potBuy,
+        origAutoBuff: o.autoBuff,
+        savedAuraOff: null,
         savedNmAura: null,
         reflectSwitched: false,
         origMain: o.main,
         origMainLock: o.mainLock,
+        origRot: o.rot,
+        pickedReflect: null,
         vaHold: false,
         lastPulseAt: 0
       };
       l.__vlmVaState = st;
     }
 
+    o.potOff = false;
+    o.potBuy = true;
+    o.autoBuff = true;
     if ((Number(o.potHp) || 0) < targetPotHp) {
-      o.potHp = targetPotHp;
+      o.potHp = Math.max(Number(st.origPotHp) || 0, targetPotHp);
     }
 
     const isEmei = o.fac === 4 || o.fac === "emei" || o.fac === "nm";
@@ -1731,65 +1794,139 @@ function __vlmVuotAiCombatStep(dt) {
       }
     }
 
+    const hpMax = Math.max(1, Number((l.P && (l.P.life || l.P.lifeMax)) || l.maxLife || l.hpMax || o.maxLife || 1));
+    const hpNow = Number(l.life != null ? l.life : (l.hp != null ? l.hp : hpMax));
+    const hpRatio = hpNow / hpMax;
     const isReflect = meta.mode === "reflect" || meta.stage === 27;
-    if (autoAntiReflect && isReflect) {
-      if (o.sk && (o.sk[69] | 0) > 0) {
-        o.auraOff = o.auraOff || {};
-        if (!o.auraOff[69]) {
-          if (st.savedAura69Off === undefined) st.savedAura69Off = false;
-          o.auraOff[69] = true;
-          l.dirty = true;
+
+    if (followLeader && typeof v !== "undefined" && v && !(l.deadT > 0) && !(l.stunT > 0)) {
+      const userMoving = (typeof Y !== "undefined" && Y && Y.active && Y.moved) ||
+        (typeof T1 !== "undefined" && T1 && T1.v && (T1.v[0] || T1.v[1]));
+      const isRoomLeader = Boolean(meta.room && meta.room.leader);
+      if (!userMoving && !isRoomLeader && meta.room && Array.isArray(meta.room.members) &&
+          typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.mates === "function") {
+        const leaderMember = meta.room.members.find((m) => m && m.leader);
+        const leaderName = leaderMember ? String(leaderMember.name || "").trim() : "";
+        if (leaderName) {
+          const matesList = vuotAi.mates() || [];
+          const leaderMate = matesList.find((mt) => {
+            if (!mt || mt.dead || !Number.isFinite(mt.x) || !Number.isFinite(mt.y)) return false;
+            const mn = String(mt.n || "");
+            return mn.split(" · ")[0] === leaderName || mn.startsWith(leaderName + " ·");
+          });
+          if (leaderMate) {
+            let gx = leaderMate.x;
+            let gy = leaderMate.y;
+            const enemies = Array.isArray(l.enemies) ? l.enemies.filter((e) => e && !e.dead && Number.isFinite(e.x) && Number.isFinite(e.y)) : [];
+            if (enemies.length > 0) {
+              let sx = 0, sy = 0;
+              for (const e of enemies) { sx += e.x; sy += e.y; }
+              const mx = sx / enemies.length, my = sy / enemies.length;
+              const dx = leaderMate.x - mx, dy = leaderMate.y - my;
+              const dLen = Math.hypot(dx, dy) || 1;
+              const backPx = (isReflect && hpRatio < 0.65) ? 85 : 55;
+              let candX = leaderMate.x + (dx / dLen) * backPx;
+              let candY = leaderMate.y + (dy / dLen) * backPx;
+              if (typeof X0 === "function") {
+                const clamped = X0(candX, candY);
+                if (clamped && Number.isFinite(clamped[0]) && Number.isFinite(clamped[1])) {
+                  candX = clamped[0];
+                  candY = clamped[1];
+                }
+              }
+              if (typeof wt !== "function" || wt(candX, candY)) {
+                gx = candX;
+                gy = candY;
+              }
+            }
+            const distHero = Math.hypot(gx - v.x, gy - v.y);
+            const engageDist = (isReflect && hpRatio < 0.65) ? 65 : 135;
+            if (distHero > engageDist) {
+              if (typeof __vlmSetAuthMoveTarget === "function") __vlmSetAuthMoveTarget(gx, gy);
+            } else if (distHero <= 75 && !(isReflect && hpRatio < 0.65)) {
+              if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
+            }
+          }
         }
       }
-      const hpMax = Math.max(1, Number((l.P && l.P.lifeMax) || l.maxLife || l.hpMax || o.maxLife || 1));
-      const hpNow = Number(l.life != null ? l.life : (l.hp != null ? l.hp : hpMax));
-      const hpRatio = hpNow / hpMax;
-      const curSkillId = Number(o.main) || 0;
-      const ms = (typeof T !== "undefined" && T && curSkillId) ? T[curSkillId] : null;
-      const hasStrongLeech = Boolean(ms && (ms.wpn || ms.basic) && (Number(l.P && l.P.leech) || 0) >= 4);
-      const holdBelow = hasStrongLeech ? 0.62 : 0.78;
-      const releaseAt = hasStrongLeech ? 0.82 : 0.90;
+    }
+
+    if (autoAntiReflect && isReflect) {
+      const ynKeys = (typeof Yn !== "undefined" && Yn) ? Object.keys(Yn) : ["69"];
+      for (const k of ynKeys) {
+        if (o.sk && (o.sk[k] | 0) > 0) {
+          o.auraOff = o.auraOff || {};
+          if (!o.auraOff[k]) {
+            if (!st.savedAuraOff) st.savedAuraOff = {};
+            if (st.savedAuraOff[k] === undefined) st.savedAuraOff[k] = false;
+            o.auraOff[k] = true;
+            l.dirty = true;
+          }
+        }
+      }
+
+      if (!st.reflectSwitched) {
+        st.origMain = o.main;
+        st.origMainLock = o.mainLock;
+        st.origRot = o.rot;
+        st.pickedReflect = __vlmPickSafeReflectSkill();
+        st.reflectSwitched = true;
+        o.rot = false;
+        o.main = st.pickedReflect.id;
+        o.mainLock = true;
+        l.dirty = true;
+      } else {
+        if (o.rot !== false) { o.rot = false; l.dirty = true; }
+        if (o.mainLock !== true) { o.mainLock = true; l.dirty = true; }
+      }
+
+      if (hpRatio < 0.65) {
+        if (o.main !== "basic") {
+          o.main = "basic";
+          o.mainLock = true;
+          st.pickedReflect = { id: "basic", estTargets: 1, isPoison: false, hasLeech: Boolean(l.P && Number(l.P.leech) >= 3) };
+          l.dirty = true;
+        }
+        st.vaHold = true;
+      }
+
+      const picked = st.pickedReflect || { id: o.main, estTargets: 1, hasLeech: false };
+      const singleClean = (Number(picked.estTargets) || 1) === 1;
+      const holdBelow = (singleClean && picked.hasLeech) ? 0.72 : 0.82;
+      const releaseAt = (singleClean && picked.hasLeech) ? 0.88 : 0.92;
+      const potWaiting = Boolean(l.potCd && l.potCd.life > 0.05 && hpRatio < 0.90);
+
       if (hpRatio < holdBelow) st.vaHold = true;
       else if (hpRatio >= releaseAt) st.vaHold = false;
 
-      if (st.vaHold) {
+      if (st.vaHold || potWaiting) {
         l.atkT = Math.max(Number(l.atkT) || 0, 0.35);
-      } else if (!hasStrongLeech) {
+      } else {
+        const minGapMs = (Number(picked.estTargets) || 1) > 1
+          ? Number(picked.estTargets) * 450
+          : (picked.hasLeech ? 420 : 650);
         const nowMs = Date.now();
         if ((Number(l.atkT) || 0) <= 0.05) {
           const gap = nowMs - (st.lastPulseAt || 0);
-          if (gap < 450) {
-            l.atkT = Math.max(Number(l.atkT) || 0, (450 - gap) / 1000);
+          if (gap < minGapMs) {
+            l.atkT = Math.max(Number(l.atkT) || 0, (minGapMs - gap) / 1000);
           } else {
             st.lastPulseAt = nowMs;
           }
         }
       }
-
-      if (hpRatio < 0.55 && !st.reflectSwitched && o.sk) {
-        const fallbacks = [155, 153, 88, 85, 65, 63];
-        for (const sid of fallbacks) {
-          if ((o.sk[sid] | 0) > 0 && sid !== curSkillId) {
-            st.origMain = o.main;
-            st.origMainLock = o.mainLock;
-            st.reflectSwitched = true;
-            o.main = sid;
-            o.mainLock = true;
-            l.dirty = true;
-            break;
-          }
-        }
-      }
     } else if (meta.stage > 0 && meta.stage !== 27 && meta.mode !== "reflect") {
       st.vaHold = false;
-      if (o.auraOff && st.savedAura69Off !== undefined) {
-        o.auraOff[69] = st.savedAura69Off;
-        st.savedAura69Off = undefined;
+      st.pickedReflect = null;
+      if (o.auraOff && st.savedAuraOff) {
+        for (const k of Object.keys(st.savedAuraOff)) o.auraOff[k] = st.savedAuraOff[k];
+        st.savedAuraOff = null;
         l.dirty = true;
       }
       if (st.reflectSwitched) {
         o.main = st.origMain;
         o.mainLock = st.origMainLock;
+        o.rot = st.origRot;
         st.reflectSwitched = false;
         l.dirty = true;
       }
@@ -1804,31 +1941,60 @@ window.__VLM_VUOT_AI__ = {
   },
   _ids: function () {
     const slot = (typeof m0 === "number" ? m0 : (window.localGameSlot | 0));
-    const cid = String((typeof o !== "undefined" && o && (o.id || o.characterId || o.name)) || "");
-    return { slot: slot, characterId: cid };
+    const cid = String((typeof o !== "undefined" && o && (o.characterId || o.id || o.name)) || "");
+    const accountId = String((window.localGameAuth && window.localGameAuth.user && window.localGameAuth.user.id) || "");
+    const generation = String((window.localGameStorage && window.localGameStorage.generation) || "");
+    return { accountId: accountId, generation: generation, slot: slot, characterId: cid };
   },
   _reqId: function () {
     try { return (typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : ("va-" + Date.now() + "-" + Math.random().toString(16).slice(2)); }
     catch { return "va-" + Date.now() + "-" + Math.random().toString(16).slice(2); }
   },
+  refreshNative: async function () {
+    try {
+      if (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.refresh === "function") {
+        await vuotAi.refresh();
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
   _post: async function (url, body, useReward) {
     try {
       const ids = this._ids();
-      const payload = Object.assign({ slot: ids.slot, characterId: ids.characterId }, body || {});
       if (useReward && typeof window.localRewardAction === "function") {
-        return { ok: true, data: await window.localRewardAction(url, payload) };
+        const rwPayload = Object.assign({ slot: ids.slot, characterId: ids.characterId }, body || {});
+        const data = await window.localRewardAction(url, rwPayload);
+        await this.refreshNative();
+        return { ok: true, data: data };
       }
       if (!useReward && typeof window.localTradePost === "function") {
-        payload.requestId = payload.requestId || this._reqId();
-        return { ok: true, data: await window.localTradePost(url, payload) };
+        const trPayload = Object.assign({
+          accountId: ids.accountId,
+          generation: ids.generation,
+          slot: ids.slot,
+          requestId: this._reqId()
+        }, body || {});
+        const data = await window.localTradePost(url, trPayload);
+        await this.refreshNative();
+        return { ok: true, data: data };
       }
+      const fallbackPayload = Object.assign({
+        accountId: ids.accountId,
+        generation: ids.generation,
+        slot: ids.slot,
+        characterId: ids.characterId,
+        requestId: this._reqId()
+      }, body || {});
       const res = await fetch(url, {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(fallbackPayload)
       });
       const json = await res.json().catch(() => ({}));
+      if (res.ok) await this.refreshNative();
       return { ok: res.ok, status: res.status, data: json, error: res.ok ? "" : String(json.error || json.message || res.status) };
     } catch (err) {
       return { ok: false, error: String(err && err.message ? err.message : err) };
@@ -1836,6 +2002,7 @@ window.__VLM_VUOT_AI__ = {
   },
   getSnapshot: async function () {
     try {
+      const ids = this._ids();
       const meta = __vlmVuotAiMeta();
       let vac = 0, vak = 0;
       if (typeof o !== "undefined" && o && Array.isArray(o.inv)) {
@@ -1848,14 +2015,26 @@ window.__VLM_VUOT_AI__ = {
       }
       let srv = null;
       try {
-        const r = await fetch("/api/vuot-ai/state", { credentials: "same-origin" });
-        if (r.ok) srv = await r.json().catch(() => null);
+        const qs = new URLSearchParams({ slot: String(ids.slot) }).toString();
+        if (typeof window.localTradeApi === "function") {
+          srv = await window.localTradeApi("/api/vuot-ai/state?" + qs);
+        } else {
+          const r = await fetch("/api/vuot-ai/state?" + qs, { credentials: "same-origin" });
+          if (r.ok) srv = await r.json().catch(() => null);
+        }
       } catch {}
       const room = (srv && srv.room) || meta.room || null;
-      const hpMax = Math.max(1, Number((typeof l !== "undefined" && l && ((l.P && l.P.lifeMax) || l.maxLife || l.hpMax)) || 1));
+      const runs = (srv && srv.runs) || null;
+      const freeLeft = runs
+        ? Math.max(0, (Number(runs.freeLimit ?? 2) || 2) - (Number(runs.free) || 0))
+        : (srv && typeof srv.freeLeft === "number" ? srv.freeLeft : null);
+      const paidLeft = runs
+        ? Math.max(0, (Number(runs.paidLimit ?? 2) || 2) - (Number(runs.paid) || 0))
+        : (srv && typeof srv.paidLeft === "number" ? srv.paidLeft : null);
+      const hpMax = Math.max(1, Number((typeof l !== "undefined" && l && ((l.P && (l.P.life || l.P.lifeMax)) || l.maxLife || l.hpMax)) || 1));
       const hpNow = Number((typeof l !== "undefined" && l && (l.life != null ? l.life : l.hp)) || hpMax);
-      const curSkillId = (typeof o !== "undefined" && o) ? (Number(o.main) || 0) : 0;
-      const ms = (typeof T !== "undefined" && T && curSkillId) ? T[curSkillId] : null;
+      const curSkillId = (typeof o !== "undefined" && o) ? o.main : 0;
+      const ms = (typeof T !== "undefined" && T && curSkillId && curSkillId !== "basic") ? T[curSkillId] : null;
       const leechVal = (typeof l !== "undefined" && l && l.P) ? (Number(l.P.leech) || 0) : 0;
       return {
         ok: true,
@@ -1865,18 +2044,19 @@ window.__VLM_VUOT_AI__ = {
         stage: meta.stage || Number((room && room.stage) || 0) || 0,
         mode: meta.mode || String((room && room.mode) || ""),
         members: (room && Array.isArray(room.members)) ? room.members : [],
-        freeLeft: srv && typeof srv.freeLeft === "number" ? srv.freeLeft : (srv && typeof srv.freeRemaining === "number" ? srv.freeRemaining : null),
-        paidLeft: srv && typeof srv.paidLeft === "number" ? srv.paidLeft : (srv && typeof srv.paidRemaining === "number" ? srv.paidRemaining : null),
+        freeLeft: freeLeft,
+        paidLeft: paidLeft,
         chests: vac,
         keys: vak,
         goldVan: (typeof o !== "undefined" && o) ? Math.floor((Number(o.gold) || 0) / 10000) : 0,
         knb: (typeof Q === "function" && Q() && Q().stat) ? (Number(Q().stat.knb) || 0) : ((typeof o !== "undefined" && o) ? (Number(o.knb) || 0) : 0),
         level: (typeof o !== "undefined" && o) ? (Number(o.lvl) || 0) : 0,
         hpPct: Math.round((hpNow / hpMax) * 100),
-        hasStrongLeech: Boolean(ms && (ms.wpn || ms.basic) && leechVal >= 4),
+        hasStrongLeech: Boolean((curSkillId === "basic" || (ms && (ms.wpn || ms.basic))) && leechVal >= 3),
         leechPct: leechVal,
         potHpPct: (typeof o !== "undefined" && o) ? (Number(o.potHp) || 0) : 0,
-        antiReflectActive: Boolean(typeof l !== "undefined" && l && l.__vlmVaState && (meta.mode === "reflect" || meta.stage === 27)),
+        antiReflectActive: Boolean(typeof l !== "undefined" && l && l.__vlmVaState && l.__vlmVaState.reflectSwitched && (meta.mode === "reflect" || meta.stage === 27)),
+        mainSkillNow: String(curSkillId || ""),
         serverState: srv
       };
     } catch (err) {

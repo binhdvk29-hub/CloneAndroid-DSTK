@@ -1592,6 +1592,7 @@ function renderVuotAiTab(body) {
       <div class="group-title">⚙️ Tự động & Chống phản dame (Ải 27)</div>
       <div class="note" style="margin:0 0 6px;color:#0f766e;">🛡️ <b>Mặc định BẬT tự động:</b> Khi vào Ải 27, Auto tự phân tích phái/chiêu/hút máu từng acc — tắt Vô Hình Độc (Ngũ Độc), giãn nhịp đánh & đổi skill 1x khẩn cấp khi tụt máu. Tự khôi phục ở Ải 28+. Nga Mi &lt;120 tự đổi aura [282] (Ải 10) / [332].</div>
       <div class="inline-fields" style="flex-wrap:wrap;gap:8px;">
+        <label><input type="checkbox" id="vaFollowLeader" ${vaCfg.followLeader !== false ? 'checked' : ''}> 👥 Tự bám theo Đội trưởng (gom quái &amp; giữ đội hình)</label>
         <label><input type="checkbox" id="vaAutoAntiReflect" ${vaCfg.autoAntiReflect !== false ? 'checked' : ''}> Tự chống phản dame Ải 27</label>
         <label>Bơm Cửu Chuyển &lt; <input type="number" id="vaPotHpPct" min="50" max="99" value="${Number(vaCfg.potHpPct) || 95}" style="width:52px;">%</label>
       </div>
@@ -1637,6 +1638,7 @@ function renderVuotAiTab(body) {
       paidRunsLimit: Number(document.getElementById('vaPaidLimit')?.value) || 0,
       paidRequireClear29: Boolean(document.getElementById('vaPaidReq29')?.checked),
       potHpPct: Number(document.getElementById('vaPotHpPct')?.value) || 95,
+      followLeader: Boolean(document.getElementById('vaFollowLeader')?.checked),
       autoAntiReflect: Boolean(document.getElementById('vaAutoAntiReflect')?.checked),
       autoClaimXpAndMail: Boolean(document.getElementById('vaAutoClaim')?.checked),
       autoOpenChests: Boolean(document.getElementById('vaAutoChest')?.checked)

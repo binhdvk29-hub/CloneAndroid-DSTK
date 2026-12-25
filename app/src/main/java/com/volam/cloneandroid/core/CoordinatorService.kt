@@ -3161,7 +3161,7 @@ class CoordinatorService : Service() {
     suspend fun refreshVuotAiState(): JSONObject {
         val cfg = store.getSettings().vuotAi
         val (leaderId, memberIds) = getVuotAiTeam(cfg)
-        val cfgJson = JSONObject().put("autoAntiReflect", cfg.autoAntiReflect).put("potHpPct", cfg.potHpPct)
+        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
         var maxStage = vuotAiStage
         var activeMode = ""
         var activePhase = "idle"
@@ -3275,7 +3275,7 @@ class CoordinatorService : Service() {
         if (leaderId.isEmpty() || memberIds.isEmpty()) {
             return JSONObject().put("ok", false).put("error", "Chưa cấu hình Đội trưởng/Thành viên Vượt Ải.")
         }
-        val cfgJson = JSONObject().put("autoAntiReflect", cfg.autoAntiReflect).put("potHpPct", cfg.potHpPct)
+        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
         for (id in memberIds) {
             sendVuotAiOp(id, "setCfg", cfgJson, 5_000L)
             sendVuotAiOp(id, "leaveInstances", JSONObject(), 8_000L)
@@ -3326,6 +3326,9 @@ class CoordinatorService : Service() {
             return JSONObject().put("ok", false).put("error", vuotAiLastError)
         }
         vuotAiPhase = "active"
+        for (id in memberIds) {
+            sendVuotAiOp(id, "refreshNative", JSONObject(), 10_000L)
+        }
         startVuotAiMonitor()
         emitState()
         return JSONObject().put("ok", true).put("code", code).put("pay", pay)

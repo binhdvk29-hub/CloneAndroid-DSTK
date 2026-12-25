@@ -816,6 +816,7 @@ data class VuotAiSettings(
     val paidRunsLimit: Int = 0,
     val paidRequireClear29: Boolean = true,
     val potHpPct: Int = 95,
+    val followLeader: Boolean = true,
     val autoAntiReflect: Boolean = true,
     val autoClaimXpAndMail: Boolean = true,
     val autoOpenChests: Boolean = false,
@@ -831,6 +832,7 @@ data class VuotAiSettings(
         put("paidRunsLimit", paidRunsLimit)
         put("paidRequireClear29", paidRequireClear29)
         put("potHpPct", potHpPct)
+        put("followLeader", followLeader)
         put("autoAntiReflect", autoAntiReflect)
         put("autoClaimXpAndMail", autoClaimXpAndMail)
         put("autoOpenChests", autoOpenChests)
@@ -856,6 +858,7 @@ data class VuotAiSettings(
             paidRunsLimit = (if (patch.has("paidRunsLimit")) patch.optInt("paidRunsLimit", paidRunsLimit) else paidRunsLimit).coerceIn(0, 2),
             paidRequireClear29 = if (patch.has("paidRequireClear29")) patch.optBoolean("paidRequireClear29", paidRequireClear29) else paidRequireClear29,
             potHpPct = (if (patch.has("potHpPct")) patch.optInt("potHpPct", potHpPct) else potHpPct).coerceIn(50, 99),
+            followLeader = if (patch.has("followLeader")) patch.optBoolean("followLeader", followLeader) else followLeader,
             autoAntiReflect = if (patch.has("autoAntiReflect")) patch.optBoolean("autoAntiReflect", autoAntiReflect) else autoAntiReflect,
             autoClaimXpAndMail = if (patch.has("autoClaimXpAndMail")) patch.optBoolean("autoClaimXpAndMail", autoClaimXpAndMail) else autoClaimXpAndMail,
             autoOpenChests = if (patch.has("autoOpenChests")) patch.optBoolean("autoOpenChests", autoOpenChests) else autoOpenChests,
