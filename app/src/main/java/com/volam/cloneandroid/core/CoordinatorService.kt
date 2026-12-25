@@ -1658,8 +1658,9 @@ class CoordinatorService : Service() {
             emitState()
 
             val intent = Intent(this, InspectActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
                 putExtra(InspectActivity.EXTRA_ACCOUNT_ID, acc.id)
+                putExtra(InspectActivity.EXTRA_DASHBOARD_PORT, settings.port)
                 putExtra(InspectActivity.EXTRA_USERNAME, acc.username)
                 putExtra(InspectActivity.EXTRA_PASSWORD, acc.password)
                 putExtra(InspectActivity.EXTRA_CHAR_NAME, acc.charName)

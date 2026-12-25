@@ -9,6 +9,20 @@ let state = {
 
 let selId = null;
 let activeTab = 'auto';
+try {
+  const _params = new URLSearchParams(window.location.search || '');
+  const _inspectAcc = (_params.get('inspectAcc') || '').trim();
+  const _compact = _params.get('compactSettings') === '1';
+  if (_compact && document.body) {
+    document.body.classList.add('compact-settings');
+  } else if (_compact) {
+    document.addEventListener('DOMContentLoaded', () => document.body && document.body.classList.add('compact-settings'));
+  }
+  if (_inspectAcc) {
+    selId = _inspectAcc;
+    activeTab = 'auto';
+  }
+} catch {}
 let logFilter = 'ALL'; // 'ALL' | 'SELECTED'
 let pinRunningTop = false;
 try { pinRunningTop = localStorage.getItem('vlm_pin_running_top') === '1'; } catch {}

@@ -39,7 +39,8 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:exported="false"
             android:process=":inspect"
-            android:resizeableActivity="true" />
+            android:resizeableActivity="true"
+            android:taskAffinity=":inspect" />
 
         <service
             android:name=".core.CoordinatorService"

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +28,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -66,6 +68,7 @@ class InspectActivity : Activity() {
         const val EXTRA_UPDATED_LOCAL_JSON = "updatedLocalJson"
         const val EXTRA_BRIDGE_PAYLOAD = "bridgePayload"
         const val EXTRA_DEVICE_SEED = "deviceSeed"
+        const val EXTRA_DASHBOARD_PORT = "dashboardPort"
 
         private val processKillHandler = Handler(Looper.getMainLooper())
         private var pendingKillRunnable: Runnable? = null
@@ -106,6 +109,13 @@ class InspectActivity : Activity() {
     private var rootRef: LinearLayout? = null
     private var topBarRef: LinearLayout? = null
     private var fullBtnRef: Button? = null
+    private var dashboardPort: Int = 8797
+    private var settingsOverlay: FrameLayout? = null
+    private var settingsSheet: LinearLayout? = null
+    private var settingsWebHost: LinearLayout? = null
+    private var settingsWebView: WebView? = null
+    private var settingsWebLoaded: Boolean = false
+    private var settingsBtnRef: Button? = null
     private var lastInsetTop: Int = 0
     private var lastInsetBottom: Int = 0
     private var lastInsetLeft: Int = 0
@@ -284,6 +294,7 @@ class InspectActivity : Activity() {
         val localJson = intent.getStringExtra(EXTRA_LOCAL_JSON) ?: "{}"
         val sessionJson = intent.getStringExtra(EXTRA_SESSION_JSON) ?: "{}"
         val deviceSeed = intent.getStringExtra(EXTRA_DEVICE_SEED) ?: ""
+        dashboardPort = intent.getIntExtra(EXTRA_DASHBOARD_PORT, 8797).coerceIn(1024, 65535)
         val autoCfgStr = intent.getStringExtra(EXTRA_AUTO_CONFIG_JSON)
         baseAutoConfig = try {
             if (!autoCfgStr.isNullOrBlank()) AutoConfig.fromJson(JSONObject(autoCfgStr)) else AutoConfig()
@@ -339,6 +350,12 @@ class InspectActivity : Activity() {
         autoToggleBtn = toggleBtn
         updateAutoToggleVisual()
 
+        val settingsBtn = makeCompactBarButton("⚙") { toggleSettingsOverlay() }.apply {
+            setBackgroundColor(Color.parseColor("#374151"))
+            setTextColor(Color.parseColor("#e5e7eb"))
+        }
+        settingsBtnRef = settingsBtn
+
         val reloadBtn = makeCompactBarButton("🔄") { webView?.reload() }
 
         val fullBtn = makeCompactBarButton("⛶") { applyFullscreenBars(!isFullscreen) }
@@ -348,12 +365,16 @@ class InspectActivity : Activity() {
 
         bar.addView(titleTv)
         bar.addView(toggleBtn)
+        bar.addView(settingsBtn)
         bar.addView(reloadBtn)
         bar.addView(fullBtn)
         bar.addView(backBtn)
 
         val wv = WebView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             setBackgroundColor(Color.parseColor("#0b101b"))
@@ -365,8 +386,68 @@ class InspectActivity : Activity() {
         }
         webView = wv
 
+        val contentFrame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        contentFrame.addView(wv)
+
+        val overlay = FrameLayout(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#99000000"))
+            isClickable = true
+            isFocusable = true
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setOnClickListener { setSettingsOverlayVisible(false) }
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#111827"))
+            isClickable = true
+            isFocusable = true
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.BOTTOM
+            ).apply {
+                topMargin = dp(64)
+            }
+        }
+        val sheetHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#1f2937"))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        val sheetTitle = TextView(this).apply {
+            text = "⚙ Cài đặt Manager · ${charName.ifBlank { username }}"
+            setTextColor(Color.parseColor("#f3f4f6"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val sheetCloseBtn = makeCompactBarButton("✕ Ẩn cài đặt") { setSettingsOverlayVisible(false) }
+        sheetHeader.addView(sheetTitle)
+        sheetHeader.addView(sheetCloseBtn)
+
+        val webHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        sheet.addView(sheetHeader)
+        sheet.addView(webHost)
+        overlay.addView(sheet)
+        contentFrame.addView(overlay)
+
+        settingsOverlay = overlay
+        settingsSheet = sheet
+        settingsWebHost = webHost
+
         root.addView(bar)
-        root.addView(wv)
+        root.addView(contentFrame)
         setContentView(root)
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
@@ -662,12 +743,50 @@ class InspectActivity : Activity() {
         scheduleSharedProcessKill(delayMs)
     }
 
+    private fun toggleSettingsOverlay() {
+        val show = settingsOverlay?.visibility != View.VISIBLE
+        setSettingsOverlayVisible(show)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setSettingsOverlayVisible(show: Boolean) {
+        val overlay = settingsOverlay ?: return
+        if (show) {
+            if (!settingsWebLoaded) {
+                val host = settingsWebHost ?: return
+                val swv = WebView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+                    webViewClient = WebViewClient()
+                    webChromeClient = WebChromeClient()
+                }
+                host.removeAllViews()
+                host.addView(swv)
+                settingsWebView = swv
+                settingsWebLoaded = true
+                // Safe: 127.0.0.1 is bypassed in ProxyController so proxy traffic is untouched.
+                val url = "http://127.0.0.1:$dashboardPort/?inspectAcc=${Uri.encode(accountId)}&compactSettings=1"
+                swv.loadUrl(url)
+            }
+            overlay.visibility = View.VISIBLE
+            settingsBtnRef?.setBackgroundColor(Color.parseColor("#1d4ed8"))
+        } else {
+            overlay.visibility = View.GONE
+            settingsBtnRef?.setBackgroundColor(Color.parseColor("#374151"))
+        }
+    }
+
     private fun finishInspectClose(snap: String) {
         if (closeFinalized) return
         closeFinalized = true
         cleanupInspectStorage()
         notifyClosed(snap)
-        finish()
+        finishAndRemoveTask()
         scheduleKillProcess(1000L)
     }
 
@@ -715,6 +834,10 @@ class InspectActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (settingsOverlay?.visibility == View.VISIBLE) {
+            setSettingsOverlayVisible(false)
+            return
+        }
         closeAndReturnToHeadless()
     }
 
@@ -726,6 +849,16 @@ class InspectActivity : Activity() {
         }
         try { unregisterReceiver(pushCfgReceiver) } catch (_: Throwable) {}
         mainHandler.removeCallbacksAndMessages(null)
+        settingsWebView?.let { swv ->
+            try {
+                swv.stopLoading()
+                swv.loadUrl("about:blank")
+                swv.removeAllViews()
+                swv.destroy()
+            } catch (_: Throwable) {}
+        }
+        settingsWebView = null
+        settingsWebLoaded = false
         webView?.let { wv ->
             try {
                 wv.removeJavascriptInterface("AndroidBridge")

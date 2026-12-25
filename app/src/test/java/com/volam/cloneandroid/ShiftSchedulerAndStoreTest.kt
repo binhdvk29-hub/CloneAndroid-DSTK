@@ -1732,4 +1732,24 @@ class ShiftSchedulerAndStoreTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun inspectActivitySupportsSeparateWindowAndToggleableManagerSettings() {
+        val base = listOf(File("app/src/main"), File("src/main")).first { it.exists() }
+        val manifest = File(base, "AndroidManifest.xml").readText(Charsets.UTF_8)
+        val inspectKt = File(base, "java/com/volam/cloneandroid/ui/InspectActivity.kt").readText(Charsets.UTF_8)
+        val coordKt = File(base, "java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
+        val uiHtml = File(base, "assets/ui/index.html").readText(Charsets.UTF_8)
+        val uiJs = File(base, "assets/ui/app.js").readText(Charsets.UTF_8)
+
+        assertTrue(manifest.contains("android:taskAffinity=\":inspect\""))
+        assertTrue(coordKt.contains("Intent.FLAG_ACTIVITY_NEW_DOCUMENT"))
+        assertTrue(coordKt.contains("InspectActivity.EXTRA_DASHBOARD_PORT"))
+        assertTrue(inspectKt.contains("const val EXTRA_DASHBOARD_PORT"))
+        assertTrue(inspectKt.contains("fun toggleSettingsOverlay()"))
+        assertTrue(inspectKt.contains("finishAndRemoveTask()"))
+        assertTrue(inspectKt.contains("compactSettings=1"))
+        assertTrue(uiHtml.contains("body.compact-settings #listWrap"))
+        assertTrue(uiJs.contains("compactSettings") && uiJs.contains("inspectAcc"))
+    }
 }
