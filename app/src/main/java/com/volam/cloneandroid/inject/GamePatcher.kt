@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p38"
+    private const val PATCHER_CACHE_VER = "p39"
 
     private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
 
@@ -978,7 +978,13 @@ window.__VLM_GAME_STATE__ = {
     }, null);
     const ldtMua = safe(function () { return typeof C4 === "function" ? (C4().n | 0) : 0; }, 0);
     const ldtMax = safe(function () { return typeof T4 === "number" ? (T4 | 0) : 100; }, 100);
-    const knbBoughtToday = safe(function () { return typeof Ji === "function" ? (Ji().n | 0) : 0; }, 0);
+    const knbBoughtToday = safe(function () {
+      const localUsed = typeof Ji === "function" ? (Ji().n | 0) : 0;
+      const c = window.__VLM_KNB_CACHE__;
+      const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+      if (c && c.day === day && typeof c.used === "number") return Math.max(localUsed, c.used | 0);
+      return localUsed;
+    }, 0);
     const knbDailyLimit = safe(function () { return typeof q7 === "number" ? (q7 | 0) : 1000; }, 1000);
     const goldNow = safe(function () { return Number(o.gold) || 0; }, 0);
     const knbNow = safe(function () { return Number(o.knb) || 0; }, 0);
@@ -1538,6 +1544,8 @@ window.__VLM_GAME_ACTIONS__ = {
           if (typeof res.balance === "number") knb = res.balance;
           if (typeof res.used === "number") used = res.used | 0;
           if (typeof res.limit === "number") limit = res.limit | 0;
+          const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+          window.__VLM_KNB_CACHE__ = { day: day, used: used, limit: limit };
         }
       } catch (_) {}
     }
@@ -1571,6 +1579,10 @@ window.__VLM_GAME_ACTIONS__ = {
       const gold = (res && typeof res.gold === "number") ? res.gold : (Number(o.gold) || 0);
       const knb = (res && typeof res.balance === "number") ? res.balance : (Number(o.knb) || 0);
       const bought = (res && typeof res.amount === "number") ? (res.amount | 0) : Math.max(0, Math.min(amt, used - beforeUsed || knb - beforeKnb || amt));
+      if (bought > 0) {
+        const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+        window.__VLM_KNB_CACHE__ = { day: day, used: used, limit: srvLimit };
+      }
       return { ok: bought > 0, bought: bought, used: used, limit: srvLimit, gold: gold, knb: knb };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err), bought: 0 };

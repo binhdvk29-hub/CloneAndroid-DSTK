@@ -321,6 +321,7 @@
     dtTaskSince: 0,
     lastDtFinishAt: 0,
     lastKnbAt: 0,
+    knbDoneDate: '',
     worldBossNextAt: 0,
     worldBossNoticeCheckAt: 0,
     adHocWorldBoss: null,
@@ -2070,35 +2071,36 @@
         return;
       }
 
-      // 1b. Tự đổi KNB hàng ngày từ Bạc (100k lượng / KNB) — mua thẳng 1 lần đủ hạn mức (tối đa 1000)
+      // 1b. Tự đổi KNB hàng ngày từ Bạc (100k lượng / KNB) — chạy ngầm trực tiếp NGAY TRONG THÁP, không thoát Tháp
       const wantKnbCap = Math.min(1000, Math.max(0, Math.floor(Number(ap.autoBuyKnbQty) || 0)));
-      if (wantKnbCap > 0 && now - state.lastKnbAt > 60000 && !live?.dead && !overlayBusy && !isGameTxBusy()) {
+      const vnDayKnb = new Date(now + 7 * 3600000).toISOString().slice(0, 10);
+      const canRunKnbHere = !live?.inDg && !live?.inSat && !live?.inBattlefield && !live?.inVuotAi && !live?.inWorldBossArena;
+      if (wantKnbCap > 0 && state.knbDoneDate !== vnDayKnb && canRunKnbHere &&
+          now - state.lastKnbAt > 60000 && !live?.dead && !overlayBusy && !isGameTxBusy()) {
         const actions = window.__VLM_GAME_ACTIONS__;
-        if (live?.inTower && !live?.inDg && !live?.inWb) {
-          const estRemain = wantKnbCap - (Number(live.knbBoughtToday) || 0);
-          const estAfford = Math.floor((Number(live.gold) || 0) / 100000);
-          if (estRemain > 0 && estAfford >= Math.min(estRemain, 100)) {
-            if (now - state.lastModeSwitchAt > 5000) {
-              state.lastModeSwitchAt = now;
-              if (actions && typeof actions.exitTowerForWb === 'function') actions.exitTowerForWb();
-              else await withStealth(() => switchMode('farm'));
-            }
-            setAction(`Rời Tháp để đổi ${Math.min(estRemain, estAfford)} KNB (1 lần)`);
-            return;
-          }
-        }
-        if (!isInCombatInstance(live) && actions && typeof actions.getKnbStatus === 'function' && typeof actions.buyKnbBatch === 'function') {
+        if (actions && typeof actions.getKnbStatus === 'function' && typeof actions.buyKnbBatch === 'function') {
           state.lastKnbAt = now;
           const br = await runWithTxLock(async () => {
             const knbSt = await actions.getKnbStatus().catch(() => null);
             if (!knbSt || !knbSt.ok) return null;
             const target = Math.min(wantKnbCap, knbSt.limit || 1000);
             const remain = target - (knbSt.used || 0);
+            if (remain <= 0) {
+              state.knbDoneDate = vnDayKnb;
+              return null;
+            }
             const canAfford = Math.floor((knbSt.gold || 0) / (knbSt.price || 100000));
             const batch = Math.min(remain, canAfford);
-            if (batch <= 0) return null;
+            if (batch <= 0) {
+              state.lastKnbAt = now + 9 * 60 * 1000;
+              return null;
+            }
             const res = await actions.buyKnbBatch(batch).catch(() => null);
-            return res && res.ok ? { ...res, target, baseUsed: knbSt.used || 0 } : null;
+            if (res && res.ok) {
+              if ((knbSt.used || 0) + (res.bought || batch) >= target) state.knbDoneDate = vnDayKnb;
+              return { ...res, target, baseUsed: knbSt.used || 0 };
+            }
+            return null;
           }, 3000);
           if (br && br.ok) {
             setAction(`Tự đổi +${br.bought} KNB (${br.baseUsed + br.bought}/${br.target})`);
@@ -2427,7 +2429,9 @@
             const hpPct = (typeof live.towerEnemyHpPct === 'number' && Number.isFinite(live.towerEnemyHpPct))
               ? live.towerEnemyHpPct
               : -1;
-            if (hpPct >= 0 && (state.towerMinEnemyHpPct > 100 || hpPct <= state.towerMinEnemyHpPct - 2)) {
+            if (live.enemyCount <= 0 || live.dead || live.inTransition) {
+              state.towerNoDmgSince = now;
+            } else if (hpPct >= 0 && (state.towerMinEnemyHpPct > 100 || hpPct <= state.towerMinEnemyHpPct - 2)) {
               state.towerMinEnemyHpPct = hpPct;
               state.towerNoDmgSince = now;
             }
