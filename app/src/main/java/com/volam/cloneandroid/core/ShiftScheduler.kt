@@ -15,6 +15,12 @@ import java.util.TimeZone
 val BOSS_HK_SLOTS_MIN = intArrayOf(12 * 60, 20 * 60)
 const val BOSS_HK_DURATION_MIN = 30
 const val TOWER_SAMPLE_MS = 3 * 60_000L
+
+fun getTowerSampleMs(absFloor: Int = 0): Long = when {
+    absFloor >= 3000 -> 10 * 60_000L
+    absFloor >= 1000 -> 6 * 60_000L
+    else -> TOWER_SAMPLE_MS
+}
 const val TOWER_EVAL_MIN_AGE_MS = 24 * 60 * 60 * 1000L
 const val TOWER_MIN_SPEED_GAIN_RATIO = 1.15
 const val TOWER_MIN_SPEED_GAIN_ABS = 0.5
@@ -960,6 +966,9 @@ fun selectTowerSpeedSwapPlan(
         if (rt.status != "RUNNING" || rt.finishingOut) continue
         if (!rt.towerSampleReady || rt.towerLiveFpm < 0.0) continue
         if (rt.towerLatestFloor >= TOWER_PROTECT_FLOOR) continue
+        val tFloor = rt.telemetry.optInt("towerFloor", rt.towerAbsFloor).coerceAtLeast(rt.towerAbsFloor)
+        val tHpPct = rt.telemetry.optInt("towerEnemyHpPct", -1)
+        if (rt.telemetry.optBoolean("inTower", false) && tFloor >= 1000 && tHpPct in 1..79) continue
         val pid = if (groupsById.containsKey(acc.proxyGroupId)) acc.proxyGroupId else "direct"
         slowRunning.add(SlowRunner(acc, rt, rt.towerLiveFpm, pid))
     }

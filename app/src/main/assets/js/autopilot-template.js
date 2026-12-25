@@ -379,6 +379,8 @@
     towerStuckFloor: 0,
     towerStuckSince: 0,
     towerStuckDeaths: 0,
+    towerMinEnemyHpPct: 101,
+    towerNoDmgSince: 0,
     towerLastDead: false,
     towerStuckUntil: 0,
     towerStuckLvl: 0,
@@ -2399,6 +2401,8 @@
         state.towerStuckReason = '';
         state.towerStuckDeaths = 0;
         state.towerStuckSince = 0;
+        state.towerMinEnemyHpPct = 101;
+        state.towerNoDmgSince = 0;
         log('🗼 Hết thời gian nghỉ kẹt Tháp → quay lại thử Leo Tháp');
       }
       const inTowerCooldown = Boolean(ap.towerAntiStuck !== false && state.towerStuckUntil > now);
@@ -2412,26 +2416,40 @@
           }
         } else {
           if (ap.towerAntiStuck !== false && live?.inTower && !overlayBusy && !live?.inWorldBossArena && !live?.inVuotAi) {
-            const curFl = Math.max(Number(live.towerCurFloor) || 0, Number(live.towerBest) || 0);
-            if (!state.towerStuckSince || curFl > state.towerStuckFloor) {
+            const curFl = (Number(live.towerCurFloor) || 0) > 0 ? Number(live.towerCurFloor) : (Number(live.towerBest) || 0);
+            if (!state.towerStuckSince || curFl !== state.towerStuckFloor) {
               state.towerStuckFloor = curFl;
               state.towerStuckSince = now;
               state.towerStuckDeaths = 0;
+              state.towerMinEnemyHpPct = 101;
+              state.towerNoDmgSince = now;
+            }
+            const hpPct = (typeof live.towerEnemyHpPct === 'number' && Number.isFinite(live.towerEnemyHpPct))
+              ? live.towerEnemyHpPct
+              : -1;
+            if (hpPct >= 0 && (state.towerMinEnemyHpPct > 100 || hpPct <= state.towerMinEnemyHpPct - 2)) {
+              state.towerMinEnemyHpPct = hpPct;
+              state.towerNoDmgSince = now;
             }
             const isDeadTower = Boolean(live.dead);
             if (isDeadTower && !state.towerLastDead) state.towerStuckDeaths++;
             state.towerLastDead = isDeadTower;
+            const maxFloorMin = curFl >= 6000 ? 35 : (curFl >= 3000 ? 25 : (curFl >= 1000 ? 15 : 8));
             const stuckByDeaths = state.towerStuckDeaths >= 3;
-            const stuckByTime = state.towerStuckSince > 0 && (now - state.towerStuckSince >= 8 * 60 * 1000);
-            if (stuckByDeaths || stuckByTime) {
+            const stuckByNoDmg = hpPct >= 0 && state.towerNoDmgSince > 0 && (now - state.towerNoDmgSince >= 3 * 60 * 1000);
+            const bossAlmostDeadActive = hpPct >= 0 && hpPct < 20 && (now - (state.towerNoDmgSince || 0) < 90 * 1000);
+            const stuckByTime = state.towerStuckSince > 0 && (now - state.towerStuckSince >= maxFloorMin * 60 * 1000) && !bossAlmostDeadActive;
+            if (stuckByDeaths || stuckByNoDmg || stuckByTime) {
               const cdMin = Math.max(2, Math.min(180, Number(ap.towerStuckCooldownMin) || 10));
               state.towerStuckUntil = now + cdMin * 60 * 1000;
               state.towerStuckLvl = curLvlMain;
               state.towerStuckReason = stuckByDeaths
                 ? `chết ${state.towerStuckDeaths} lần ở tầng ${curFl}`
-                : `8p không qua tầng ${curFl}`;
+                : (stuckByNoDmg ? `3p không giảm HP quái tầng ${curFl}` : `${maxFloorMin}p không qua tầng ${curFl}`);
               state.towerStuckDeaths = 0;
               state.towerStuckSince = 0;
+              state.towerMinEnemyHpPct = 101;
+              state.towerNoDmgSince = 0;
               log(`🛡️ Kẹt Tháp (${state.towerStuckReason}) → rút ra ngoài ${cdMin}p (Sát Thủ / Luyện công)`);
               const actions = window.__VLM_GAME_ACTIONS__;
               if (actions && typeof actions.exitTowerForWb === 'function') {
@@ -3531,6 +3549,7 @@
           towerCurFloor: tCur,
           towerFloor: tFloor,
           towerMax: tMax,
+          towerEnemyHpPct: (live && typeof live.towerEnemyHpPct === 'number') ? live.towerEnemyHpPct : -1,
           tokens: live && typeof live.tokens === 'number' ? live.tokens : null,
           inWorldBossArena: Boolean(live && live.inWorldBossArena),
           inVuotAi: Boolean(live && live.inVuotAi),

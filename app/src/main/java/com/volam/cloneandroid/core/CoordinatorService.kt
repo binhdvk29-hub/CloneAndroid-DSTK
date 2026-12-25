@@ -1079,8 +1079,9 @@ class CoordinatorService : Service() {
         }
 
         val elapsedMs = now - rt.towerMeasureStartAt
-        if (elapsedMs >= TOWER_SAMPLE_MS) {
-            val gained = (effectiveToday - rt.towerMeasureStartFloor.coerceAtLeast(0)).coerceAtLeast(0)
+        val gained = (effectiveToday - rt.towerMeasureStartFloor.coerceAtLeast(0)).coerceAtLeast(0)
+        val sampleMs = getTowerSampleMs(rawAbs)
+        if (elapsedMs >= sampleMs || (gained >= 1 && elapsedMs >= TOWER_SAMPLE_MS)) {
             val fpm = (kotlin.math.round((gained.toDouble() / (elapsedMs.toDouble() / 60_000.0)) * 100.0) / 100.0).coerceAtMost(120.0)
             rt.towerLiveFpm = fpm
             rt.towerSampleReady = true

@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p37"
+    private const val PATCHER_CACHE_VER = "p38"
 
     private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
 
@@ -1060,6 +1060,19 @@ window.__VLM_GAME_STATE__ = {
       towerBest: towerBest,
       towerCurFloor: towerCurFloor,
       towerFloor: towerCurFloor > 0 ? towerCurFloor : towerBest,
+      towerEnemyHpPct: safe(function () {
+        if (typeof l === "undefined" || !l || !l.tower || !Array.isArray(l.enemies)) return -1;
+        let hpSum = 0, maxSum = 0;
+        for (const e of l.enemies) {
+          if (!e || e.dead) continue;
+          const mx = Number(e.max) || Number(e.hpMax) || 0;
+          if (mx > 0) {
+            maxSum += mx;
+            hpSum += Math.max(0, Number(e.hp) || 0);
+          }
+        }
+        return maxSum > 0 ? Math.max(0, Math.min(100, Math.round((hpSum / maxSum) * 100))) : -1;
+      }, -1),
       zone: curZone,
       alt: curAlt,
       town: Boolean(typeof l !== "undefined" && l && l.town),

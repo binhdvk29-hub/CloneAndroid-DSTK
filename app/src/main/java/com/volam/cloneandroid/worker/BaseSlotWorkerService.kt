@@ -94,6 +94,8 @@ open class BaseSlotWorkerService : Service() {
         var lastStallReloadAt: Long = 0L
         var stallAlert: String = ""
         var inVuotAi: Boolean = false
+        var inTowerMidBoss: Boolean = false
+        var softReloadDeferredUntil: Long = 0L
         var proxyFailStreak: Int = 0
         var lastProxyErrAt: Long = 0L
         var proxyDead: Boolean = false
@@ -137,11 +139,17 @@ open class BaseSlotWorkerService : Service() {
                         val d = obj.optJSONObject("data")
                         if (d != null) {
                             session.inVuotAi = d.optBoolean("inVuotAi", false)
+                            val inTowerTel = d.optBoolean("inTower", false)
+                            val tFloorTel = d.optInt("towerFloor", 0)
+                            val tHpTel = d.optInt("towerEnemyHpPct", -1)
+                            session.inTowerMidBoss = inTowerTel && tFloorTel >= 1000 && tHpTel in 1..85
+                            val towerHpBucket = if (inTowerTel && tHpTel >= 0) (tHpTel / 2).toString() else ""
                             val sig = listOf(
                                 d.opt("level")?.toString() ?: "",
                                 d.opt("xp")?.toString() ?: "",
                                 d.opt("goldNow")?.toString() ?: "",
                                 d.opt("towerFloor")?.toString() ?: "",
+                                towerHpBucket,
                                 d.optString("daTauQuest", ""),
                                 d.optString("pbSummary", "")
                             ).joinToString("|")
@@ -760,6 +768,13 @@ open class BaseSlotWorkerService : Service() {
                 // Soft reload guard to reset accumulated Chromium caches safely via __pcQueryGame('f5'/'luu')
                 val reloadMs = sess.softReloadMin * 60_000L
                 if (!sess.inVuotAi && sess.lastReloadAt > 0L && (now - sess.lastReloadAt) >= reloadMs) {
+                    val deferCap = if (sess.softReloadDeferredUntil > 0L) sess.softReloadDeferredUntil else (now + 15 * 60_000L)
+                    if (sess.inTowerMidBoss && now < deferCap) {
+                        if (sess.softReloadDeferredUntil == 0L) sess.softReloadDeferredUntil = now + 15 * 60_000L
+                        sess.lastReloadAt = now - (reloadMs - 2 * 60_000L).coerceAtLeast(0L)
+                        return@evalAsyncJs
+                    }
+                    sess.softReloadDeferredUntil = 0L
                     evalAsyncJs(sess, "window.__pcQueryGame ? window.__pcQueryGame('f5', null, 3000) : null", 4000L) { f5Wrap ->
                         val f5Obj = f5Wrap?.optJSONObject("result")
                         if (f5Obj != null && !f5Obj.optBoolean("ok", true)) {
