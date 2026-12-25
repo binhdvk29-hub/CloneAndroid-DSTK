@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p41"
+    private const val PATCHER_CACHE_VER = "p42"
 
     private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
 
@@ -2092,6 +2092,13 @@ window.__VLM_VUOT_AI__ = {
         potHpPct: (typeof o !== "undefined" && o) ? (Number(o.potHp) || 0) : 0,
         antiReflectActive: Boolean(typeof l !== "undefined" && l && l.__vlmVaState && l.__vlmVaState.reflectSwitched && (meta.mode === "reflect" || meta.stage === 27)),
         mainSkillNow: String(curSkillId || ""),
+        inTown: Boolean(typeof l !== "undefined" && l && l.town),
+        mapName: String((typeof l !== "undefined" && l && l.town) ? "Biện Kinh" : ((typeof l !== "undefined" && l && l.zone && l.zone.n) || (typeof document !== "undefined" && document.getElementById("zoneName") && document.getElementById("zoneName").textContent) || "")),
+        inTower: Boolean(typeof l !== "undefined" && l && l.tower),
+        inDungeon: Boolean(typeof l !== "undefined" && l && l.dg),
+        isDead: Boolean(typeof l !== "undefined" && l && (l.deadT > 0 || (l.life != null && l.life <= 0))),
+        roomJoined: Boolean(room && (room.phase === "lobby" || room.phase === "active")),
+        memberCount: (room && Array.isArray(room.members)) ? room.members.length : 0,
         serverState: srv
       };
     } catch (err) {
@@ -2103,8 +2110,11 @@ window.__VLM_VUOT_AI__ = {
       if (typeof window.__VLM_WORLD_BOSS__ !== "undefined" && window.__VLM_WORLD_BOSS__.leaveInstanceIfNeeded) {
         window.__VLM_WORLD_BOSS__.leaveInstanceIfNeeded();
       }
+      if (typeof l !== "undefined" && l && l.dg && l.dg.kind !== "wb" && typeof Qt === "function") Qt();
+      if (typeof l !== "undefined" && l && l.tower && typeof Cs === "function") Cs(false);
       if (typeof o !== "undefined" && o && o.mode === "tower" && typeof rg === "function") rg("farm");
-      return { ok: true };
+      if (typeof l !== "undefined" && l && !l.town && typeof nc === "function") nc(true);
+      return { ok: true, inTown: Boolean(typeof l !== "undefined" && l && l.town) };
     } catch (err) {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }

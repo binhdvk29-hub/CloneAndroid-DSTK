@@ -500,6 +500,17 @@ class LocalDashboardServer(
             sendJson(out, 200, r)
             return
         }
+        if (method == "POST" && p == "/api/vuotai/join-code") {
+            val r = runBlocking {
+                coordinator.joinVuotAiByCode(
+                    rawCode = body.optString("code", ""),
+                    pay = body.optBoolean("pay", false)
+                )
+            }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
+            return
+        }
         if (method == "POST" && p == "/api/vuotai/claim") {
             val r = runBlocking { coordinator.claimVuotAiXp() }
             broadcastSse("state", coordinator.getDashboardSnapshot().toString())

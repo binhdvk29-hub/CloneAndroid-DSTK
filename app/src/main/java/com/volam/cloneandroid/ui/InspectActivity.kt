@@ -51,6 +51,11 @@ class InspectActivity : Activity() {
         const val ACTION_INSPECT_CLOSED = "com.volam.cloneandroid.dstk.ACTION_INSPECT_CLOSED"
         const val ACTION_INSPECT_BRIDGE = "com.volam.cloneandroid.dstk.ACTION_INSPECT_BRIDGE"
         const val ACTION_INSPECT_PUSH_CFG = "com.volam.cloneandroid.dstk.ACTION_INSPECT_PUSH_CFG"
+        const val ACTION_INSPECT_VUOT_AI_OP = "com.volam.cloneandroid.dstk.ACTION_INSPECT_VUOT_AI_OP"
+        const val ACTION_INSPECT_VUOT_AI_RESULT = "com.volam.cloneandroid.dstk.ACTION_INSPECT_VUOT_AI_RESULT"
+        const val EXTRA_REQUEST_ID = "requestId"
+        const val EXTRA_VUOT_AI_OP = "vuotAiOp"
+        const val EXTRA_VUOT_AI_PAYLOAD = "vuotAiPayload"
         const val EXTRA_ACCOUNT_ID = "accountId"
         const val EXTRA_USERNAME = "username"
         const val EXTRA_PASSWORD = "password"
@@ -214,6 +219,54 @@ class InspectActivity : Activity() {
                 emitBridge(rawJson)
             }
         }
+
+        @JavascriptInterface
+        fun onInspectOpResult(reqId: String?, payloadJson: String?) {
+            if (reqId.isNullOrBlank()) return
+            try {
+                sendBroadcast(Intent(ACTION_INSPECT_VUOT_AI_RESULT).setPackage(packageName).apply {
+                    putExtra(EXTRA_ACCOUNT_ID, accountId)
+                    putExtra(EXTRA_REQUEST_ID, reqId)
+                    putExtra(EXTRA_BRIDGE_PAYLOAD, payloadJson ?: """{"ok":false,"error":"empty"}""")
+                })
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private val vuotAiOpReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_INSPECT_VUOT_AI_OP) return
+            if (intent.getStringExtra(EXTRA_ACCOUNT_ID) != accountId) return
+            val reqId = intent.getStringExtra(EXTRA_REQUEST_ID) ?: return
+            val op = intent.getStringExtra(EXTRA_VUOT_AI_OP) ?: "snapshot"
+            val rawPayload = intent.getStringExtra(EXTRA_VUOT_AI_PAYLOAD) ?: "{}"
+            val wv = webView ?: run {
+                sendBroadcast(Intent(ACTION_INSPECT_VUOT_AI_RESULT).setPackage(packageName).apply {
+                    putExtra(EXTRA_ACCOUNT_ID, accountId)
+                    putExtra(EXTRA_REQUEST_ID, reqId)
+                    putExtra(EXTRA_BRIDGE_PAYLOAD, """{"ok":false,"error":"no_webview"}""")
+                })
+                return
+            }
+            val payloadObj = try { JSONObject(rawPayload) } catch (_: Exception) { JSONObject() }
+            val jsExpr = when (op) {
+                "setCfg" -> "window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.setCfg($payloadObj) : {ok:false,error:'no_bridge'}"
+                "leaveInstances" -> "window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.leaveInstances() : {ok:false,error:'no_bridge'}"
+                "refreshNative" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.refreshNative() : {ok:false,error:'no_bridge'}"
+                "openRoom" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.openRoom(${payloadObj.optBoolean("private", true)}, ${payloadObj.optBoolean("pay", false)}) : {ok:false,error:'no_bridge'}"
+                "joinRoom" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.joinRoom(${JSONObject.quote(payloadObj.optString("code", ""))}, ${payloadObj.optBoolean("pay", false)}) : {ok:false,error:'no_bridge'}"
+                "startRoom" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.startRoom() : {ok:false,error:'no_bridge'}"
+                "leaveRoom" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.leaveRoom() : {ok:false,error:'no_bridge'}"
+                "claimXp" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.claimXp() : {ok:false,error:'no_bridge'}"
+                "openChests" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.openChests(${payloadObj.optInt("count", 1)}) : {ok:false,error:'no_bridge'}"
+                else -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.getSnapshot() : {ok:false,error:'no_bridge'}"
+            }
+            val qReq = JSONObject.quote(reqId)
+            val js = "(async function(){var __r;try{__r=await (async function(){return $jsExpr;})();}catch(e){__r={ok:false,error:String(e)};}try{window.AndroidBridge&&window.AndroidBridge.onInspectOpResult($qReq,JSON.stringify(__r||{ok:false}));}catch(_){}})();"
+            wv.post {
+                try { wv.evaluateJavascript(js, null) } catch (_: Throwable) {}
+            }
+        }
     }
 
     private fun emitBridge(payload: String) {
@@ -308,6 +361,12 @@ class InspectActivity : Activity() {
             this,
             pushCfgReceiver,
             IntentFilter(ACTION_INSPECT_PUSH_CFG),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        ContextCompat.registerReceiver(
+            this,
+            vuotAiOpReceiver,
+            IntentFilter(ACTION_INSPECT_VUOT_AI_OP),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
@@ -848,6 +907,7 @@ class InspectActivity : Activity() {
             notifyClosed("")
         }
         try { unregisterReceiver(pushCfgReceiver) } catch (_: Throwable) {}
+        try { unregisterReceiver(vuotAiOpReceiver) } catch (_: Throwable) {}
         mainHandler.removeCallbacksAndMessages(null)
         settingsWebView?.let { swv ->
             try {

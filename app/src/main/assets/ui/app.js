@@ -1597,6 +1597,12 @@ function renderVuotAiTab(body) {
   const phaseLabel = va.phase === 'active'
     ? `Đang chiến đấu · Ải <b>${Number(va.stage) || 0}/29</b>${modeBadge}`
     : (va.phase === 'lobby' ? `Đang chờ trong phòng <b>${esc(va.code || '—')}</b>` : 'Nghỉ / Chưa vào trận');
+  const stepHtml = va.stepText
+    ? `<div class="note" style="color:#0369a1;margin:4px 0 0;"><b>${esc(va.stepText)}</b></div>`
+    : '';
+  const codeHtml = va.code
+    ? `<div style="margin-top:4px;font-size:12px;">🔐 Mật khẩu phòng (6 số): <b style="color:#b45309;letter-spacing:1px;">${esc(va.code)}</b> <button type="button" id="vaBtnCopyCode" class="sm" style="padding:1px 6px;">📋 Chép</button></div>`
+    : '';
 
   const issuesHtml = (pf.issues || []).length
     ? `<div class="note" style="color:#b91c1c;margin:6px 0 0;">⚠️ Chưa đủ điều kiện: ${(pf.issues || []).map((x) => esc(x)).join(' · ')}</div>`
@@ -1613,7 +1619,11 @@ function renderVuotAiTab(body) {
     const tel = rt.telemetry || {};
     const sn = snaps[a.id] || {};
     const checked = selectedMembers.has(a.id) ? 'checked' : '';
-    const isOnline = rt.status === 'RUNNING';
+    const isInspect = rt.status === 'PAUSED_VISIBLE';
+    const isOnline = rt.status === 'RUNNING' || isInspect;
+    const statusBadge = isInspect
+      ? '<b style="color:#2563eb;">👁 XEM</b>'
+      : (isOnline ? '<b style="color:#15803d;">🟢 ON</b>' : '<b style="color:#999;">⚫ OFF</b>');
     const label = a.charName || rt.charName || a.username;
     const sect = a.sectShort || rt.sectShort || '';
     const lvl = tel.level || sn.level || '';
@@ -1623,11 +1633,25 @@ function renderVuotAiTab(body) {
     const paidTxt = typeof sn.paidLeft === 'number' ? sn.paidLeft : '?';
     const vac = typeof sn.chests === 'number' ? sn.chests : (Number(tel.vuotAiChests) || 0);
     const vak = typeof sn.keys === 'number' ? sn.keys : (Number(tel.vuotAiKeys) || 0);
+    const hpTxt = typeof sn.hpPct === 'number' ? `${sn.hpPct}%` : '?';
+    let locBadge = '';
+    if (!isOnline) locBadge = '<span style="color:#999;">Ngoại tuyến</span>';
+    else if (sn.isDead) locBadge = '<b style="color:#b91c1c;">💀 Đã gục</b>';
+    else if (sn.inVuotAi && (Number(sn.stage) === 27 || sn.mode === 'reflect')) locBadge = `<b style="color:#c62828;">🛡 Ải 27 Phản dame</b>`;
+    else if (sn.inVuotAi || sn.phase === 'active') locBadge = `<b style="color:#0f766e;">⚔️ Ải ${Number(sn.stage) || Number(va.stage) || 0}/29</b>`;
+    else if (sn.phase === 'lobby' || sn.roomJoined) locBadge = `<b style="color:#2563eb;">🚪 Phòng #${esc(sn.code || va.code || '')}</b>`;
+    else if (sn.inTower) locBadge = '<span style="color:#b45309;">⚠️ Đang ở Tháp</span>';
+    else if (sn.inDungeon) locBadge = '<span style="color:#b45309;">⚠️ Đang ở PB/Boss</span>';
+    else if (sn.inTown) locBadge = '<span style="color:#15803d;">📍 Biện Kinh</span>';
+    else if (sn.mapName) locBadge = `<span>🗺 ${esc(sn.mapName)}</span>`;
+    else if (rt.mapName) locBadge = `<span>🗺 ${esc(rt.mapName)}</span>`;
     return `
-      <label class="row" style="align-items:center;gap:6px;padding:3px 0;border-bottom:1px dashed #e5e7eb;margin:0;font-weight:normal;">
-        <input type="checkbox" class="va-member-chk" value="${esc(a.id)}" ${checked}>
-        <span style="min-width:110px;"><b>${esc(label)}</b>${sect ? ` (${esc(sect)})` : ''}${lvl ? ` Lv.${esc(lvl)}` : ''}</span>
-        <span class="note" style="margin:0;">${isOnline ? '<b style="color:#15803d;">ON</b>' : '<b style="color:#999;">OFF</b>'} · ${goldV.toLocaleString('vi-VN')}v · ${knb.toLocaleString('vi-VN')} KNB · MP:${freeTxt} Mua:${paidTxt} · Rương:${vac} Chìa:${vak}</span>
+      <label style="display:flex;flex-direction:column;gap:2px;padding:5px 6px;border:1px solid #e5e7eb;border-radius:4px;margin-bottom:4px;background:#fff;font-weight:normal;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span><input type="checkbox" class="va-member-chk" value="${esc(a.id)}" ${checked}> <b>${esc(label)}</b>${sect ? ` (${esc(sect)})` : ''}${lvl ? ` Lv.${esc(lvl)}` : ''}</span>
+          <span style="font-size:11px;white-space:nowrap;">${statusBadge} · ${locBadge}</span>
+        </div>
+        <div class="note" style="margin:0 0 0 20px;">❤️ ${hpTxt} · ${goldV.toLocaleString('vi-VN')}v · ${knb.toLocaleString('vi-VN')} KNB · MP:${freeTxt} Mua:${paidTxt} · Rương:${vac} Chìa:${vak}</div>
       </label>
     `;
   }).join('') || '<div class="note">Chưa có tài khoản nào.</div>';
@@ -1643,8 +1667,8 @@ function renderVuotAiTab(body) {
   body.innerHTML = `
     <div id="vaLiveBox" class="group" style="margin-bottom:8px;">
       <div class="group-title">⛩️ Trạng thái & Điều khiển nhanh</div>
-      <div style="font-size:12px;">Trạng thái: ${phaseLabel} ${va.code ? `· Mã phòng: <b>${esc(va.code)}</b>` : ''}</div>
-      ${issuesHtml}${warnHtml}${errHtml}
+      <div style="font-size:12px;">Trạng thái: ${phaseLabel}</div>
+      ${stepHtml}${codeHtml}${issuesHtml}${warnHtml}${errHtml}
       <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:8px;">
         <button type="button" id="vaBtnRefresh" class="sm">🔄 Làm mới</button>
         <button type="button" id="vaBtnStartFree" class="sm btn-primary">▶ Lập phòng & Chạy (MP)</button>
@@ -1652,6 +1676,10 @@ function renderVuotAiTab(body) {
         <button type="button" id="vaBtnLeave" class="sm btn-danger">■ Hủy/Rời</button>
         <button type="button" id="vaBtnClaim" class="sm">🎁 Nhận EXP</button>
         <button type="button" id="vaBtnOpenChest" class="sm">🗝️ Mở Rương (1)</button>
+      </div>
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center;">
+        <input type="text" id="vaRoomCodeInput" inputmode="numeric" maxlength="6" placeholder="Nhập mã 6 số" value="${esc(va.code || '')}" style="width:110px;">
+        <button type="button" id="vaBtnJoinCode" class="sm">🚪 Cả đội vào bằng mã</button>
       </div>
     </div>
 
@@ -1664,7 +1692,7 @@ function renderVuotAiTab(body) {
           </select>
         </label>
       </div>
-      <div style="max-height:170px;overflow:auto;">${memberRows}</div>
+      <div style="max-height:240px;overflow:auto;">${memberRows}</div>
     </div>
 
     <div class="group" style="margin-bottom:8px;">
@@ -1726,6 +1754,17 @@ function renderVuotAiTab(body) {
     toast('Đã lưu cài đặt Vượt Ải');
     await reloadVa();
   };
+
+  document.getElementById('vaBtnCopyCode')?.addEventListener('click', () => {
+    const c = String(va.code || '');
+    if (c && navigator.clipboard) navigator.clipboard.writeText(c).then(() => toast(`Đã chép mã phòng: ${c}`)).catch(() => {});
+  });
+  document.getElementById('vaBtnJoinCode')?.addEventListener('click', async () => {
+    const code = String(document.getElementById('vaRoomCodeInput')?.value || '').trim();
+    if (!/^\d{6}$/.test(code)) return toast('Mã phòng phải gồm đúng 6 chữ số', true);
+    try { await saveVa(); const r = await api('/api/vuotai/join-code', 'POST', { code, pay: false }); toast(`Đã vào phòng ${code}: ${r.joined || 0}/${r.total || 0} acc`); await reloadVa(); }
+    catch (e) { toast(e.message, true); }
+  });
 
   document.getElementById('vaBtnSave')?.addEventListener('click', () => saveVa().catch((e) => toast(e.message, true)));
   document.getElementById('vaBtnRefresh')?.addEventListener('click', async () => {

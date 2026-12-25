@@ -146,6 +146,7 @@ class CoordinatorService : Service() {
     @Volatile private var vuotAiLastRefreshAt: Long = 0L
     @Volatile private var vuotAiStartedAt: Long = 0L
     @Volatile private var vuotAiLastError: String = ""
+    @Volatile private var vuotAiStepText: String = ""
     private val vuotAiSnapshots = ConcurrentHashMap<String, JSONObject>()
     private var vuotAiMonitorJob: Job? = null
     private val ipCooldownUntil = ConcurrentHashMap<String, Long>()
@@ -222,6 +223,12 @@ class CoordinatorService : Service() {
                 val accId = intent.getStringExtra(InspectActivity.EXTRA_ACCOUNT_ID) ?: return
                 val payload = intent.getStringExtra(InspectActivity.EXTRA_BRIDGE_PAYLOAD) ?: return
                 handlePageBridge(accId, payload)
+            } else if (action == InspectActivity.ACTION_INSPECT_VUOT_AI_RESULT) {
+                val reqId = intent.getStringExtra(InspectActivity.EXTRA_REQUEST_ID) ?: return
+                val payload = intent.getStringExtra(InspectActivity.EXTRA_BRIDGE_PAYLOAD) ?: """{"ok":false,"error":"empty"}"""
+                pendingReplies.remove(reqId)?.complete(Bundle().apply {
+                    putString(SlotProtocol.KEY_PAYLOAD, payload)
+                })
             }
         }
     }
@@ -233,6 +240,7 @@ class CoordinatorService : Service() {
         val inspectFilter = IntentFilter().apply {
             addAction(InspectActivity.ACTION_INSPECT_CLOSED)
             addAction(InspectActivity.ACTION_INSPECT_BRIDGE)
+            addAction(InspectActivity.ACTION_INSPECT_VUOT_AI_RESULT)
         }
         ContextCompat.registerReceiver(
             this,
@@ -3242,6 +3250,9 @@ class CoordinatorService : Service() {
         return leaderId to members
     }
 
+    private fun isVuotAiOnline(rt: WorkerRuntimeState?): Boolean =
+        rt != null && (rt.status == "RUNNING" || rt.status == "PAUSED_VISIBLE")
+
     fun checkVuotAiPreflight(pay: Boolean = false, nowMs: Long = System.currentTimeMillis()): JSONObject {
         val vn = getVnClock(nowMs)
         val cfg = store.getSettings().vuotAi
@@ -3262,11 +3273,11 @@ class CoordinatorService : Service() {
             val acc = store.getAccount(id) ?: continue
             val rt = workers[id]
             val label = rt?.charName?.ifBlank { acc.charName.ifBlank { acc.username } } ?: acc.username
-            if (rt == null || rt.status != "RUNNING") {
-                issues.put("$label: chưa online (RUNNING).")
+            if (!isVuotAiOnline(rt)) {
+                issues.put("$label: chưa online (RUNNING / Xem trực tiếp).")
                 continue
             }
-            if (rt.proxyDead) issues.put("$label: Proxy mất kết nối.")
+            if (rt!!.proxyDead) issues.put("$label: Proxy mất kết nối.")
             if (rt.stallAlert.contains("Khóa giao dịch")) issues.put("$label: đang bị khóa giao dịch (${rt.stallAlert}).")
             if (rt.gold in 0L..499L) issues.put("$label: thiếu Vạn (${rt.gold}v < 500v để mua Cửu Chuyển Ải 27).")
             if (pay && rt.knb < 100L) issues.put("$label: thiếu KNB (${rt.knb} < 100) cho lượt mua.")
@@ -3300,6 +3311,7 @@ class CoordinatorService : Service() {
             put("lastRefreshAt", vuotAiLastRefreshAt)
             put("startedAt", vuotAiStartedAt)
             put("lastError", vuotAiLastError)
+            put("stepText", vuotAiStepText)
             put("snapshots", snaps)
             put("preflight", pf)
             put("preflightIssues", pf.optJSONArray("issues") ?: JSONArray())
@@ -3308,7 +3320,29 @@ class CoordinatorService : Service() {
 
     private suspend fun sendVuotAiOp(accountId: String, op: String, payload: JSONObject = JSONObject(), timeoutMs: Long = 22_000L): JSONObject {
         val rt = workers[accountId] ?: return JSONObject("""{"ok":false,"error":"offline"}""")
-        if (rt.status != "RUNNING" || rt.slotIndex !in 1..MAX_WORKER_SLOTS) {
+        if (!isVuotAiOnline(rt)) {
+            return JSONObject("""{"ok":false,"error":"offline"}""")
+        }
+        if (rt.status == "PAUSED_VISIBLE") {
+            val reqId = UUID.randomUUID().toString()
+            val def = CompletableDeferred<Bundle>()
+            pendingReplies[reqId] = def
+            return try {
+                sendBroadcast(Intent(InspectActivity.ACTION_INSPECT_VUOT_AI_OP).setPackage(packageName).apply {
+                    putExtra(InspectActivity.EXTRA_ACCOUNT_ID, accountId)
+                    putExtra(InspectActivity.EXTRA_REQUEST_ID, reqId)
+                    putExtra(InspectActivity.EXTRA_VUOT_AI_OP, op)
+                    putExtra(InspectActivity.EXTRA_VUOT_AI_PAYLOAD, payload.toString())
+                })
+                val b = withTimeoutOrNull(timeoutMs) { def.await() }
+                try { JSONObject(b?.getString(SlotProtocol.KEY_PAYLOAD, "{}") ?: """{"ok":false,"error":"timeout"}""") }
+                catch (_: Exception) { JSONObject("""{"ok":false,"error":"parse"}""") }
+            } catch (e: Exception) {
+                pendingReplies.remove(reqId)
+                JSONObject().put("ok", false).put("error", e.message ?: "broadcast_failed")
+            }
+        }
+        if (rt.slotIndex !in 1..MAX_WORKER_SLOTS) {
             return JSONObject("""{"ok":false,"error":"offline"}""")
         }
         val messenger = slotConns[rt.slotIndex]?.serviceMessenger ?: return JSONObject("""{"ok":false,"error":"no_worker"}""")
@@ -3345,7 +3379,7 @@ class CoordinatorService : Service() {
         var roomCode = ""
         for (id in memberIds) {
             val rt = workers[id]
-            if (rt != null && rt.status == "RUNNING") {
+            if (isVuotAiOnline(rt)) {
                 sendVuotAiOp(id, "setCfg", cfgJson, 5_000L)
                 val snap = sendVuotAiOp(id, "snapshot", JSONObject(), 15_000L)
                 vuotAiSnapshots[id] = snap
@@ -3453,16 +3487,22 @@ class CoordinatorService : Service() {
             return JSONObject().put("ok", false).put("error", "Chưa cấu hình Đội trưởng/Thành viên Vượt Ải.")
         }
         val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
+        vuotAiStepText = "1/4 Đang đưa ${memberIds.size} acc rời hoạt động cũ & về Biện Kinh..."
+        emitState()
         for (id in memberIds) {
             sendVuotAiOp(id, "setCfg", cfgJson, 5_000L)
             sendVuotAiOp(id, "leaveInstances", JSONObject(), 8_000L)
         }
+        delay(800L)
+        vuotAiStepText = "2/4 Đội trưởng đang mở phòng riêng tư (mã 6 số)..."
+        emitState()
         val openRes = sendVuotAiOp(leaderId, "openRoom", JSONObject().put("private", true).put("pay", pay), 20_000L)
         val dataObj = openRes.optJSONObject("data")
         val code = (dataObj?.optString("code", "")?.ifBlank { dataObj.optJSONObject("room")?.optString("code", "") ?: "" }
             ?: openRes.optString("code", "")).trim()
         if (!openRes.optBoolean("ok", false) || code.isEmpty()) {
             vuotAiLastError = openRes.optString("error", dataObj?.optString("error") ?: "Không mở được phòng Vượt Ải.")
+            vuotAiStepText = ""
             emitState()
             return JSONObject().put("ok", false).put("error", vuotAiLastError)
         }
@@ -3476,39 +3516,100 @@ class CoordinatorService : Service() {
         vuotAiMemberIds = memberIds
         vuotAiStartedAt = System.currentTimeMillis()
         vuotAiLastError = ""
+        val others = memberIds.filter { it != leaderId }
+        vuotAiStepText = "3/4 Mã phòng $code — đang cho ${others.size} acc phụ tự điền mã vào phòng..."
         logMsg(leaderId, "⛩️ Đã mở phòng Vượt Ải mã $code (${memberIds.size} thành viên, ${if (pay) "100 Kim" else "miễn phí"})")
         emitState()
 
-        val others = memberIds.filter { it != leaderId }
         for (id in others) {
-            delay(450L + kotlin.random.Random.nextLong(350L))
-            val jr = sendVuotAiOp(id, "joinRoom", JSONObject().put("code", code).put("pay", pay), 20_000L)
-            if (!jr.optBoolean("ok", false)) {
-                logMsg(id, "⚠️ Vào phòng $code thất bại: ${jr.optString("error", "unknown")}", "warn")
+            var joined = false
+            var lastErr = "unknown"
+            for (attempt in 1..3) {
+                delay(if (attempt == 1) 450L + kotlin.random.Random.nextLong(350L) else 900L)
+                val jr = sendVuotAiOp(id, "joinRoom", JSONObject().put("code", code).put("pay", pay), 20_000L)
+                if (jr.optBoolean("ok", false)) {
+                    joined = true
+                    break
+                }
+                lastErr = jr.optString("error", "unknown")
+            }
+            if (!joined) {
+                logMsg(id, "⚠️ Vào phòng $code thất bại sau 3 lần thử: $lastErr", "warn")
             }
         }
-        val deadline = System.currentTimeMillis() + 20_000L
+        val deadline = System.currentTimeMillis() + 25_000L
         while (System.currentTimeMillis() < deadline && others.isNotEmpty()) {
             val snap = sendVuotAiOp(leaderId, "snapshot", JSONObject(), 10_000L)
             val memCount = snap.optJSONArray("members")?.length() ?: 0
+            vuotAiStepText = "3/4 Đã vào phòng $code: $memCount/${memberIds.size} acc..."
+            emitState()
             if (memCount >= memberIds.size) break
             delay(2000L)
         }
+        vuotAiStepText = "4/4 Đội trưởng đang bấm Bắt đầu trận..."
+        emitState()
         val startRes = sendVuotAiOp(leaderId, "startRoom", JSONObject(), 15_000L)
         if (!startRes.optBoolean("ok", false)) {
             vuotAiRunning = false
             vuotAiPhase = "idle"
+            vuotAiStepText = ""
             vuotAiLastError = startRes.optString("error", "Không thể bắt đầu Vượt Ải.")
             emitState()
             return JSONObject().put("ok", false).put("error", vuotAiLastError)
         }
         vuotAiPhase = "active"
+        vuotAiStepText = "⚔️ Đang Vượt Ải (Mã phòng $code)"
         for (id in memberIds) {
             sendVuotAiOp(id, "refreshNative", JSONObject(), 10_000L)
         }
         startVuotAiMonitor()
         emitState()
         return JSONObject().put("ok", true).put("code", code).put("pay", pay)
+    }
+
+    suspend fun joinVuotAiByCode(rawCode: String, pay: Boolean = false): JSONObject {
+        val code = rawCode.trim()
+        if (!Regex("^\\d{6}$").matches(code)) {
+            return JSONObject().put("ok", false).put("error", "Mã phòng (mật khẩu) phải gồm đúng 6 chữ số.")
+        }
+        val cfg = store.getSettings().vuotAi
+        val (_, memberIds) = getVuotAiTeam(cfg)
+        val onlineIds = memberIds.filter { isVuotAiOnline(workers[it]) }
+        if (onlineIds.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "Không có tài khoản nào đang online trong đội hình Vượt Ải.")
+        }
+        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
+        vuotAiStepText = "Đang đưa ${onlineIds.size} acc về Biện Kinh & nhập mã $code..."
+        emitState()
+        for (id in onlineIds) {
+            sendVuotAiOp(id, "setCfg", cfgJson, 5_000L)
+            sendVuotAiOp(id, "leaveInstances", JSONObject(), 8_000L)
+        }
+        delay(800L)
+        var joined = 0
+        for (id in onlineIds) {
+            var ok = false
+            var lastErr = "unknown"
+            for (attempt in 1..3) {
+                delay(if (attempt == 1) 400L + kotlin.random.Random.nextLong(300L) else 900L)
+                val jr = sendVuotAiOp(id, "joinRoom", JSONObject().put("code", code).put("pay", pay), 20_000L)
+                if (jr.optBoolean("ok", false)) {
+                    ok = true
+                    break
+                }
+                lastErr = jr.optString("error", "unknown")
+            }
+            if (ok) joined++ else logMsg(id, "⚠️ Vào phòng $code thất bại: $lastErr", "warn")
+        }
+        vuotAiCode = code
+        vuotAiPhase = if (joined > 0) "lobby" else vuotAiPhase
+        vuotAiStepText = "Đã vào phòng $code: $joined/${onlineIds.size} acc"
+        vuotAiRunning = joined > 0
+        logMsg(null, "🚪 [Vượt Ải] Đã nhập mã $code cho đội: $joined/${onlineIds.size} acc vào phòng.")
+        refreshVuotAiState()
+        if (joined > 0) startVuotAiMonitor()
+        emitState()
+        return JSONObject().put("ok", joined > 0).put("code", code).put("joined", joined).put("total", onlineIds.size)
     }
 
     suspend fun leaveVuotAiRun(): JSONObject {
@@ -3520,6 +3621,7 @@ class CoordinatorService : Service() {
         vuotAiPhase = "idle"
         vuotAiCode = ""
         vuotAiStage = 0
+        vuotAiStepText = ""
         logMsg(null, "⛩️ Đã rời/hủy phòng Vượt Ải cho toàn đội.")
         emitState()
         return JSONObject().put("ok", true)
