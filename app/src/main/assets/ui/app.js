@@ -1289,10 +1289,39 @@ function renderAccIpTab(body, acc) {
         </div>
         <div class="form-row" style="margin-top:7px;">
           <button type="button" class="sm" data-acc-act="open-proxy">🌐 Mở Quản lý Proxy HTTP/SOCKS5</button>
+          <button type="button" class="sm" id="btnImportProxySync">📥 Nhập file đồng bộ Proxy từ PC</button>
+          <input type="file" id="inpImportProxySync" accept=".json,application/json" style="display:none" />
         </div>
       </fieldset>
     </div>
   `;
+  const impBtn = document.getElementById('btnImportProxySync');
+  const impInp = document.getElementById('inpImportProxySync');
+  if (impBtn && impInp) {
+    impBtn.onclick = () => {
+      impInp.value = '';
+      impInp.click();
+    };
+    impInp.onchange = () => {
+      const file = impInp.files && impInp.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const parsed = JSON.parse(String(reader.result || '{}'));
+          const r = await api('/api/sync/import-proxy-mapping', 'POST', parsed);
+          dirtyAcc = false;
+          const lines = Array.isArray(r.details) ? r.details.join('\n') : '';
+          toast(`Đã đồng bộ ${r.proxyGroupCount || 0} nhóm Proxy & ${r.updatedAccounts || 0} tài khoản!`);
+          alert(`Đã đồng bộ thành công!\n• Nhóm Proxy: ${r.proxyGroupCount || 0}\n• Tài khoản đã gán: ${r.updatedAccounts || 0}${lines ? '\n\n' + lines : ''}`);
+          if (typeof fetchState === 'function') await fetchState(true);
+        } catch (e) {
+          alert(`Lỗi nhập file đồng bộ Proxy: ${e.message || e}`);
+        }
+      };
+      reader.readAsText(file, 'utf-8');
+    };
+  }
 }
 
 function renderSummaryTab(body) {

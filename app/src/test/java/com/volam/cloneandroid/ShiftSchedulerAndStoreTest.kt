@@ -1639,4 +1639,97 @@ class ShiftSchedulerAndStoreTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun secretBoxEncryptsAtRestAndMigratesLegacyPlaintext() {
+        val dir = kotlin.io.path.createTempDirectory("dstk-secbox-").toFile()
+        try {
+            val dbFile = File(dir, "db.json")
+            dbFile.writeText(
+                """
+                {
+                  "version": 1,
+                  "settings": {},
+                  "proxyGroups": [
+                    { "id": "direct", "name": "Direct", "type": "direct", "maxOnline": 2 },
+                    { "id": "p1", "name": "P1", "type": "proxy", "proxyUrl": "http://192.0.2.88:8080", "username": "u", "password": "LegacyProxyPassword" }
+                  ],
+                  "accounts": [
+                    { "id": "a1", "username": "u1", "password": "LegacyAccountPassword", "role": "CLONE", "proxyGroupId": "p1", "enabled": true }
+                  ]
+                }
+                """.trimIndent(),
+                Charsets.UTF_8
+            )
+            val store = ConfigStore(dir)
+            store.load()
+            assertEquals("LegacyAccountPassword", store.listAccounts().first().password)
+            assertEquals("LegacyProxyPassword", store.listProxyGroups().first { it.id == "p1" }.password)
+
+            val rawAfter = dbFile.readText(Charsets.UTF_8)
+            assertFalse(rawAfter.contains("LegacyAccountPassword"))
+            assertFalse(rawAfter.contains("LegacyProxyPassword"))
+            assertTrue(rawAfter.contains("enc:v1:"))
+
+            val reloaded = ConfigStore(dir)
+            reloaded.load()
+            assertEquals("LegacyAccountPassword", reloaded.listAccounts().first().password)
+            assertEquals("LegacyProxyPassword", reloaded.listProxyGroups().first { it.id == "p1" }.password)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun importProxyMappingFromPcSyncsNamesAndAssignmentsAndEncryptsPasswords() {
+        val dir = kotlin.io.path.createTempDirectory("dstk-sync-pc-").toFile()
+        try {
+            val store = ConfigStore(dir)
+            store.load()
+            store.upsertAccount(org.json.JSONObject().put("username", "Binhdvk29").put("password", "AccPass29").put("role", "MAIN"))
+            store.upsertAccount(org.json.JSONObject().put("username", "binhdvk30").put("password", "AccPass30").put("role", "CLONE"))
+            store.upsertAccount(org.json.JSONObject().put("username", "knbno1").put("password", "AccPassK1").put("role", "CLONE"))
+
+            val payload = org.json.JSONObject(
+                """
+                {
+                  "version": 1,
+                  "proxyGroups": [
+                    { "id": "direct", "name": "IP Gốc (Mạng nhà)", "proxyUrl": "", "username": "", "password": "", "maxOnline": 2 },
+                    { "id": "pg-3k", "name": "3KEV30", "proxyUrl": "socks5://192.0.2.30:1080", "username": "u3k", "password": "ProxySecret3K!", "maxOnline": 2 },
+                    { "id": "pg-knb", "name": "KnbNo", "proxyUrl": "http://192.0.2.40:8080", "username": "uknb", "password": "ProxySecretKnb!", "maxOnline": 2 }
+                  ],
+                  "accountProxyMap": {
+                    "binhdvk29": "direct",
+                    "binhdvk30": "pg-3k",
+                    "knbno1": "pg-knb"
+                  }
+                }
+                """.trimIndent()
+            )
+            val res = store.importProxyMappingFromPc(payload)
+            assertTrue(res.optBoolean("ok"))
+            assertEquals(3, res.optInt("proxyGroupCount"))
+            assertEquals(3, res.optInt("updatedAccounts"))
+
+            val pgs = store.listProxyGroups().associateBy { it.id }
+            assertEquals("IP Gốc (Mạng nhà)", pgs["direct"]?.name)
+            assertEquals("3KEV30", pgs["pg-3k"]?.name)
+            assertEquals("KnbNo", pgs["pg-knb"]?.name)
+            assertEquals("ProxySecret3K!", pgs["pg-3k"]?.password)
+
+            val accs = store.listAccounts().associateBy { it.username.lowercase() }
+            assertEquals("direct", accs["binhdvk29"]?.proxyGroupId)
+            assertEquals("pg-3k", accs["binhdvk30"]?.proxyGroupId)
+            assertEquals("pg-knb", accs["knbno1"]?.proxyGroupId)
+            assertEquals("AccPass30", accs["binhdvk30"]?.password)
+
+            val rawDb = File(dir, "db.json").readText(Charsets.UTF_8)
+            assertFalse(rawDb.contains("ProxySecret3K!"))
+            assertFalse(rawDb.contains("ProxySecretKnb!"))
+            assertTrue(rawDb.contains("enc:v1:"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

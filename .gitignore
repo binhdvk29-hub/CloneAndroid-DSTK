@@ -12,3 +12,6 @@ captures/
 .DS_Store
 Thumbs.db
 .kotlin/
+.env
+.env.*
+*proxy-sync*.json

@@ -9,6 +9,7 @@ import java.time.Instant
 class ConfigStore(private val dataDir: File) {
     private val lock = Any()
     private val dbFile = File(dataDir, "db.json")
+    private val secretBox = SecretBox(dataDir)
     val sessionsDir = File(dataDir, "sessions")
 
     private var settings: AppSettings = AppSettings()
@@ -45,7 +46,12 @@ class ConfigStore(private val dataDir: File) {
             val loadedGroups = mutableListOf<ProxyGroup>()
             if (pgArr != null) {
                 for (i in 0 until pgArr.length()) {
-                    pgArr.optJSONObject(i)?.let { loadedGroups.add(ProxyGroup.fromJson(it)) }
+                    pgArr.optJSONObject(i)?.let { rawPg ->
+                        val rawPwd = rawPg.optString("password", "")
+                        if (rawPwd.isNotEmpty() && !secretBox.isEncrypted(rawPwd)) migrated = true
+                        if (rawPwd.isNotEmpty()) rawPg.put("password", secretBox.decrypt(rawPwd))
+                        loadedGroups.add(ProxyGroup.fromJson(rawPg))
+                    }
                 }
             }
             if (loadedGroups.none { it.id == "direct" }) {
@@ -59,6 +65,9 @@ class ConfigStore(private val dataDir: File) {
             if (accArr != null) {
                 for (i in 0 until accArr.length()) {
                     accArr.optJSONObject(i)?.let { rawObj ->
+                        val rawPwd = rawObj.optString("password", "")
+                        if (rawPwd.isNotEmpty() && !secretBox.isEncrypted(rawPwd)) migrated = true
+                        if (rawPwd.isNotEmpty()) rawObj.put("password", secretBox.decrypt(rawPwd))
                         val acc = AccountRecord.fromJson(rawObj)
                         if (TransferConfig.isLegacyDefaultCategories(acc.transferConfig.categories)) {
                             accounts.add(acc.copy(transferConfig = acc.transferConfig.copy(categories = TransferConfig.DEFAULT_CATEGORIES)))
@@ -95,8 +104,20 @@ class ConfigStore(private val dataDir: File) {
             put("version", 1)
             put("lastStatsVnDate", lastStatsVnDate)
             put("settings", settings.toJson())
-            put("proxyGroups", JSONArray().apply { proxyGroups.forEach { put(it.toJson()) } })
-            put("accounts", JSONArray().apply { accounts.forEach { put(it.toJson(maskPassword = false)) } })
+            put("proxyGroups", JSONArray().apply {
+                proxyGroups.forEach { pg ->
+                    val obj = pg.toJson()
+                    if (pg.password.isNotEmpty()) obj.put("password", secretBox.encrypt(pg.password))
+                    put(obj)
+                }
+            })
+            put("accounts", JSONArray().apply {
+                accounts.forEach { acc ->
+                    val obj = acc.toJson(maskPassword = false)
+                    if (acc.password.isNotEmpty()) obj.put("password", secretBox.encrypt(acc.password))
+                    put(obj)
+                }
+            })
             put("rareLootHistory", JSONArray().apply { rareLootHistory.forEach { put(it.toJson()) } })
             put("vuotAiHistory", JSONArray().apply { vuotAiHistory.forEach { put(it.toJson()) } })
         }
@@ -178,6 +199,50 @@ class ConfigStore(private val dataDir: File) {
             }
         }
         saveLocked()
+    }
+
+    fun importProxyMappingFromPc(payload: JSONObject): JSONObject = synchronized(lock) {
+        val pgArr = payload.optJSONArray("proxyGroups")
+            ?: throw IllegalArgumentException("File đồng bộ không có danh sách proxyGroups hợp lệ")
+        if (pgArr.length() == 0) {
+            throw IllegalArgumentException("File đồng bộ không có danh sách proxyGroups hợp lệ")
+        }
+        val newGroups = mutableListOf<ProxyGroup>()
+        for (i in 0 until pgArr.length()) {
+            val obj = pgArr.optJSONObject(i) ?: continue
+            val pg = ProxyGroup.fromJson(obj)
+            newGroups.add(pg)
+        }
+        if (newGroups.isEmpty()) {
+            throw IllegalArgumentException("File đồng bộ không có danh sách proxyGroups hợp lệ")
+        }
+        if (newGroups.none { it.id == "direct" }) {
+            newGroups.add(0, ProxyGroup.defaultDirect())
+        }
+        proxyGroups.clear()
+        proxyGroups.addAll(newGroups)
+
+        val validIds = newGroups.map { it.id }.toSet()
+        val nameById = newGroups.associate { it.id to it.name }
+        val accMap = payload.optJSONObject("accountProxyMap")
+        var updatedAccounts = 0
+        val details = JSONArray()
+        for (i in accounts.indices) {
+            val acc = accounts[i]
+            val key = acc.username.trim().lowercase()
+            val targetPgId = accMap?.optString(key, "")?.trim() ?: ""
+            if (targetPgId.isNotEmpty() && targetPgId in validIds) {
+                accounts[i] = acc.copy(proxyGroupId = targetPgId)
+                updatedAccounts++
+                details.put("${acc.username} → ${nameById[targetPgId] ?: targetPgId}")
+            }
+        }
+        saveLocked()
+        JSONObject()
+            .put("ok", true)
+            .put("proxyGroupCount", newGroups.size)
+            .put("updatedAccounts", updatedAccounts)
+            .put("details", details)
     }
 
     fun listAccounts(): List<AccountRecord> = synchronized(lock) { accounts.toList() }

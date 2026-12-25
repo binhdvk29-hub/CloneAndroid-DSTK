@@ -472,6 +472,16 @@ class LocalDashboardServer(
             sendJson(out, 200, r)
             return
         }
+        if (method == "POST" && p == "/api/sync/import-proxy-mapping") {
+            try {
+                val r = coordinator.store.importProxyMappingFromPc(body)
+                broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+                sendJson(out, 200, r)
+            } catch (e: IllegalArgumentException) {
+                sendJson(out, 400, JSONObject().put("ok", false).put("error", e.message ?: "invalid_payload"))
+            }
+            return
+        }
         if (method == "POST" && p == "/api/vuotai/refresh") {
             val va = runBlocking { coordinator.refreshVuotAiState() }
             broadcastSse("state", coordinator.getDashboardSnapshot().toString())
