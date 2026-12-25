@@ -1600,6 +1600,19 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(gpKtSrc.contains("window.__VLM_KNB_CACHE__"))
             assertFalse(apJsText.contains("Rời Tháp để đổi"))
             assertTrue(apJsText.contains("state.knbDoneDate"))
+            assertTrue(apJsText.contains("function clearStaleRewardPendingKeys()"))
+            assertFalse(apJsText.contains("Khóa giao dịch lặp 3 lần — tạm dừng tự reload"))
+            vaStore.saveSessionSnapshot(
+                "snap_tx",
+                org.json.JSONObject()
+                    .put("ok_key", "1")
+                    .put("h5_ipdu", "drop")
+                    .put("vltk_reward_pending:u123", "{}")
+            )
+            val snapLoaded = vaStore.loadSessionSnapshot("snap_tx")!!
+            assertEquals("1", snapLoaded.optString("ok_key"))
+            assertFalse(snapLoaded.has("h5_ipdu"))
+            assertFalse(snapLoaded.has("vltk_reward_pending:u123"))
             assertTrue(gpKtSrc.contains("towerEnemyHpPct:"))
             assertEquals(3 * 60_000L, com.volam.cloneandroid.core.getTowerSampleMs(500))
             assertEquals(6 * 60_000L, com.volam.cloneandroid.core.getTowerSampleMs(1500))

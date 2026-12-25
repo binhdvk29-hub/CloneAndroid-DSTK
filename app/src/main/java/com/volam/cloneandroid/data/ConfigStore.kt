@@ -955,11 +955,24 @@ class ConfigStore(private val dataDir: File) {
         return File(sessionsDir, "$safe.json")
     }
 
+    private fun stripVolatileSessionKeys(src: JSONObject): JSONObject {
+        val clean = JSONObject(src.toString())
+        clean.remove("h5_ipdu")
+        val stale = mutableListOf<String>()
+        val it = clean.keys()
+        while (it.hasNext()) {
+            val k = it.next()
+            if (k.startsWith("vltk_reward_pending:")) stale.add(k)
+        }
+        stale.forEach { clean.remove(it) }
+        return clean
+    }
+
     fun loadSessionSnapshot(accId: String): JSONObject? = synchronized(lock) {
         val f = sessionFile(accId)
         if (!f.exists()) return@synchronized null
         try {
-            JSONObject(f.readText(Charsets.UTF_8))
+            stripVolatileSessionKeys(JSONObject(f.readText(Charsets.UTF_8)))
         } catch (_: Exception) {
             null
         }
@@ -968,7 +981,7 @@ class ConfigStore(private val dataDir: File) {
     fun saveSessionSnapshot(accId: String, snapshot: JSONObject?) = synchronized(lock) {
         if (snapshot == null) return@synchronized
         ensureDirs()
-        val clean = JSONObject(snapshot.toString()).apply { remove("h5_ipdu") }
+        val clean = stripVolatileSessionKeys(snapshot)
         sessionFile(accId).writeText(clean.toString(), Charsets.UTF_8)
     }
 }

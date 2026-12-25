@@ -1233,6 +1233,27 @@
     return true;
   }
 
+  function clearStaleRewardPendingKeys() {
+    let cleared = 0;
+    try {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('vltk_reward_pending:')) keys.push(k);
+      }
+      for (const k of keys) {
+        localStorage.removeItem(k);
+        cleared++;
+      }
+    } catch (_) {}
+    try {
+      if (window.localGameStorage && typeof window.localGameStorage.unfreeze === 'function') {
+        window.localGameStorage.unfreeze();
+      }
+    } catch (_) {}
+    return cleared;
+  }
+
   async function handleRewardBlocker() {
     const blocker = findRewardBlocker();
     if (!blocker) {
@@ -1266,7 +1287,25 @@
     }
 
     if (cnt >= 3) {
-      state.rewardBlockerWarn = 'Khóa giao dịch lặp 3 lần — tạm dừng tự reload';
+      const waitMs = 180000;
+      const sinceLastRel = lastRelAt ? (now - lastRelAt) : waitMs;
+      if (sinceLastRel >= waitMs && await checkServerHealthy()) {
+        clearStaleRewardPendingKeys();
+        try {
+          sessionStorage.setItem('__vlm_rw_reload_cnt', '0');
+          sessionStorage.setItem('__vlm_rw_reload_at', String(now));
+          sessionStorage.setItem('__vlm_rw_reload_win_start', String(now));
+        } catch (_) {}
+        state.rewardBlockerSince = 0;
+        state.rewardRetryClickAt = 0;
+        state.rewardRetryClicks = 0;
+        state.rewardBlockerWarn = '';
+        setAction('Tự dọn khóa giao dịch cũ & tải lại tab...');
+        try { location.reload(); } catch (_) {}
+        return true;
+      }
+      const remSec = Math.max(1, Math.ceil(Math.max(0, waitMs - sinceLastRel) / 1000));
+      state.rewardBlockerWarn = `Khóa giao dịch lặp 3 lần — tự dọn & tải lại sau ${remSec}s`;
       setAction(state.rewardBlockerWarn);
       return true;
     }
@@ -1292,6 +1331,7 @@
           setAction(state.rewardBlockerWarn);
           return true;
         }
+        clearStaleRewardPendingKeys();
         recordReload();
         setAction('Lỗi khóa giao dịch — đang tự tải lại tab...');
         try { location.reload(); } catch (_) {}
@@ -1309,6 +1349,7 @@
         setAction(state.rewardBlockerWarn);
         return true;
       }
+      clearStaleRewardPendingKeys();
       recordReload();
       setAction('Giao dịch chưa xác nhận quá 45s — đang tự tải lại tab...');
       try { location.reload(); } catch (_) {}
