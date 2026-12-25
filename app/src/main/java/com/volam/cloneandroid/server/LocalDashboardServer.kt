@@ -466,6 +466,12 @@ class LocalDashboardServer(
             sendJson(out, 200, JSONObject().put("ok", true).put("results", res))
             return
         }
+        if (method == "POST" && p == "/api/horse-share/run") {
+            val r = runBlocking { coordinator.maybeRunHorseShare(coordinator.store.getSettings(), manual = true) }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, 200, r)
+            return
+        }
         if (method == "POST" && p == "/api/vuotai/refresh") {
             val va = runBlocking { coordinator.refreshVuotAiState() }
             broadcastSse("state", coordinator.getDashboardSnapshot().toString())

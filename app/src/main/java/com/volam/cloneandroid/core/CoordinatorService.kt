@@ -152,9 +152,16 @@ class CoordinatorService : Service() {
     private val lastKickAlertAt = ConcurrentHashMap<String, Long>()
     private val goldRebalanceRecvAt = ConcurrentHashMap<String, Long>()
     private val goldRebalanceSentAt = ConcurrentHashMap<String, Long>()
+    private val horseShareSentAt = ConcurrentHashMap<String, Long>()
 
     @Volatile
     private var lastGoldRebalanceAt: Long = 0L
+
+    @Volatile
+    private var lastHorseShareAt: Long = 0L
+
+    @Volatile
+    private var horseShareBusy: Boolean = false
 
     @Volatile
     private var sharedDirectCapHint: Pair<Int, Long>? = null
@@ -2211,11 +2218,178 @@ class CoordinatorService : Service() {
         } catch (_: Throwable) {}
     }
 
+    suspend fun maybeRunHorseShare(settings: AppSettings = store.getSettings(), manual: Boolean = false): JSONObject {
+        if (horseShareBusy) return JSONObject().put("ok", false).put("sent", 0).put("opened", 0).put("sold", 0).put("reason", "busy")
+        if (!manual && !settings.horseShareEnabled) return JSONObject().put("ok", true).put("sent", 0).put("opened", 0).put("sold", 0).put("reason", "disabled")
+        val now = System.currentTimeMillis()
+        if (!manual && now < lastHorseShareAt) return JSONObject().put("ok", true).put("sent", 0).put("opened", 0).put("sold", 0).put("reason", "cooldown")
+        if (!manual) {
+            val nextGapMs = (15 + kotlin.random.Random.nextInt(11)) * 60_000L
+            lastHorseShareAt = now + nextGapMs
+        }
+        val enabledAccounts = store.listAccounts().filter { it.enabled }
+        val running = enabledAccounts
+            .mapNotNull { acc ->
+                val rt = workers[acc.id]
+                val name = rt?.charName?.ifBlank { acc.charName } ?: acc.charName
+                if (rt != null && rt.status == "RUNNING" && rt.slotIndex in 1..MAX_WORKER_SLOTS && name.isNotBlank()) {
+                    Triple(acc, rt, name.trim())
+                } else null
+            }
+        if (running.isEmpty()) return JSONObject().put("ok", true).put("sent", 0).put("opened", 0).put("sold", 0).put("reason", "none_running")
+        if (running.size < 2 && !settings.horseAutoOpenChests) return JSONObject().put("ok", true).put("sent", 0).put("opened", 0).put("sold", 0).put("reason", "need_2_running")
+
+        horseShareBusy = true
+        try {
+            data class HorseItem(val uid: String, val name: String, val species: String, val tier: Int)
+            data class AccSnap(
+                val acc: AccountRecord,
+                val rt: WorkerRuntimeState,
+                val charName: String,
+                val owned: MutableSet<String>,
+                var stableCount: Int,
+                val stableCap: Int,
+                val spares: MutableList<HorseItem>
+            )
+            var opened = 0
+            val snaps = mutableListOf<AccSnap>()
+            for ((acc, rt, charName) in running) {
+                if (settings.horseAutoOpenChests) {
+                    val openRes = sendVuotAiOp(acc.id, "openHorseChests", JSONObject(), 25_000L)
+                    val got = openRes.optInt("opened", 0)
+                    if (got > 0) {
+                        opened += got
+                        logMsg(acc.id, "🎁 [Chia Ngựa] ${acc.username}: mở $got Rương Ngựa", "success")
+                    }
+                }
+                val snap = sendVuotAiOp(acc.id, "horseSnapshot", JSONObject(), 18_000L)
+                if (!snap.optBoolean("ok", false)) continue
+                val ownedArr = snap.optJSONArray("owned") ?: JSONArray()
+                val ownedSet = mutableSetOf<String>()
+                for (i in 0 until ownedArr.length()) {
+                    val sp = ownedArr.optString(i, "")
+                    if (sp.isNotEmpty()) ownedSet.add(sp)
+                }
+                val spareArr = snap.optJSONArray("spares") ?: JSONArray()
+                val spares = mutableListOf<HorseItem>()
+                for (i in 0 until spareArr.length()) {
+                    val obj = spareArr.optJSONObject(i) ?: continue
+                    val uid = obj.optString("uid", "")
+                    val sp = obj.optString("species", "")
+                    if (uid.isNotEmpty() && sp.isNotEmpty()) {
+                        spares.add(HorseItem(uid, obj.optString("name", ""), sp, obj.optInt("tier", 0)))
+                    }
+                }
+                spares.sortByDescending { it.tier }
+                rt.horseSummary = JSONObject().apply {
+                    put("owned", ownedSet.size)
+                    put("total", snap.optInt("total", 0))
+                    put("hpPct", snap.optInt("hpPct", 0))
+                    put("xpPct", snap.optInt("xpPct", 0))
+                    put("spareCount", spares.size)
+                    put("chests", snap.optInt("horseChests", 0))
+                }
+                snaps.add(AccSnap(acc, rt, charName, ownedSet, snap.optInt("stableCount", 0), snap.optInt("stableCap", 60), spares))
+            }
+
+            val recipients = snaps
+                .filter { it.stableCount < it.stableCap }
+                .sortedWith(compareByDescending<AccSnap> { if (it.acc.role == "MAIN") 1 else 0 }.thenBy { it.owned.size })
+            val maxTransfers = if (manual) 6 else 1
+            val cooldownMs = 10 * 60_000L
+            val usedUids = mutableSetOf<String>()
+            val notes = listOf("gui con ngua", "bo sung ma truong", "tang con ngua ne")
+            var sent = 0
+            val claimIds = mutableSetOf<String>()
+
+            for (rec in recipients) {
+                if (sent >= maxTransfers) break
+                var bestDonor: AccSnap? = null
+                var bestHorse: HorseItem? = null
+                for (donor in snaps) {
+                    if (donor.acc.id == rec.acc.id) continue
+                    if (donor.rt.status == "TRANSFERRING") continue
+                    if (!manual && now - (horseShareSentAt[donor.acc.id] ?: 0L) < cooldownMs) continue
+                    val cand = donor.spares.firstOrNull { it.uid !in usedUids && it.species !in rec.owned } ?: continue
+                    if (bestHorse == null || cand.tier > bestHorse.tier) {
+                        bestDonor = donor
+                        bestHorse = cand
+                    }
+                }
+                if (bestDonor == null || bestHorse == null) continue
+                val note = notes[kotlin.random.Random.nextInt(notes.size)]
+                val payload = JSONObject()
+                    .put("toName", rec.charName)
+                    .put("itemUids", JSONArray().put(bestHorse.uid))
+                    .put("gold", 0)
+                    .put("knb", 0)
+                    .put("note", note)
+                val res = sendVuotAiOp(bestDonor.acc.id, "sendHorseMail", payload, 20_000L)
+                if (res.optBoolean("ok", false)) {
+                    sent += 1
+                    usedUids.add(bestHorse.uid)
+                    bestDonor.spares.removeAll { it.uid == bestHorse.uid }
+                    rec.owned.add(bestHorse.species)
+                    rec.stableCount += 1
+                    horseShareSentAt[bestDonor.acc.id] = now
+                    claimIds.add(rec.acc.id)
+                    logMsg(bestDonor.acc.id, "🐎 [Chia Ngựa] ${bestDonor.acc.username} → ${rec.acc.username} (${rec.charName}): ${bestHorse.name}", "success")
+                } else {
+                    logMsg(bestDonor.acc.id, "⚠️ [Chia Ngựa] ${bestDonor.acc.username} → ${rec.acc.username} thất bại: ${res.optString("error", "unknown")}", "warn")
+                }
+            }
+
+            if (claimIds.isNotEmpty()) {
+                scope.launch {
+                    delay(4_000L)
+                    for (recId in claimIds) {
+                        val recAcc = store.getAccount(recId)
+                        if (!manual && recAcc?.autoConfig?.autoClaimMail == false) continue
+                        sendVuotAiOp(recId, "claimHorseMail", JSONObject(), 30_000L)
+                    }
+                }
+            }
+
+            var sold = 0
+            if (settings.horseAutoSellExcess && snaps.isNotEmpty() && snaps.size >= enabledAccounts.size) {
+                for (donor in snaps) {
+                    val uids = JSONArray()
+                    val names = mutableListOf<String>()
+                    for (h in donor.spares) {
+                        if (h.uid in usedUids) continue
+                        val everyoneHasOrFull = snaps.all { it.stableCount >= it.stableCap || h.species in it.owned }
+                        if (everyoneHasOrFull) {
+                            uids.put(h.uid)
+                            names.add(h.name.ifBlank { h.species })
+                        }
+                    }
+                    if (uids.length() > 0) {
+                        val sellRes = sendVuotAiOp(donor.acc.id, "sellSpareHorses", JSONObject().put("uids", uids), 25_000L)
+                        val cnt = sellRes.optInt("sold", 0)
+                        if (cnt > 0) {
+                            sold += cnt
+                            logMsg(donor.acc.id, "🪙 [Chia Ngựa] ${donor.acc.username}: bán $cnt ngựa dư (toàn dàn đã đủ): ${names.joinToString(", ")}", "success")
+                        }
+                    }
+                }
+            }
+
+            if (manual && opened == 0 && sent == 0 && sold == 0) {
+                logMsg(null, "🐎 [Chia Ngựa] Không có rương ngựa/ngựa dư phù hợp để xử lý.")
+            }
+            emitState()
+            return JSONObject().put("ok", true).put("sent", sent).put("opened", opened).put("sold", sold)
+        } finally {
+            horseShareBusy = false
+        }
+    }
+
     private suspend fun runSchedulerStep() {
         val vnClock = getVnClock()
         checkVnMidnightRollover(vnClock.vnDate)
         val settings = store.getSettings()
         maybeRunGoldRebalance(settings)
+        maybeRunHorseShare(settings, manual = false)
         val topo = getEffectiveTopology()
         val accounts = topo.accounts
         val proxyGroups = topo.proxyGroups
@@ -2804,6 +2978,7 @@ class CoordinatorService : Service() {
                 put("startedAt", rt.startedAt ?: JSONObject.NULL)
                 put("lastSeenAt", rt.lastSeenAt ?: JSONObject.NULL)
                 put("lastTransferAt", rt.lastTransferAt ?: JSONObject.NULL)
+                put("horseSummary", rt.horseSummary ?: JSONObject.NULL)
             })
             enrichedAccs.put(accJson)
         }

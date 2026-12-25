@@ -932,6 +932,9 @@ data class AppSettings(
     val staggerLoginMs: Int = 5000,
     val softReloadMinutes: Int = 60,
     val goldRebalanceEnabled: Boolean = false,
+    val horseShareEnabled: Boolean = false,
+    val horseAutoOpenChests: Boolean = false,
+    val horseAutoSellExcess: Boolean = false,
     val goldMinKeepVan: Int = 12000,
     val goldTargetTopupVan: Int = 18000,
     val goldDonorReserveVan: Int = 25000,
@@ -966,6 +969,9 @@ data class AppSettings(
         put("staggerLoginMs", staggerLoginMs)
         put("softReloadMinutes", softReloadMinutes)
         put("goldRebalanceEnabled", goldRebalanceEnabled)
+        put("horseShareEnabled", horseShareEnabled)
+        put("horseAutoOpenChests", horseAutoOpenChests)
+        put("horseAutoSellExcess", horseAutoSellExcess)
         put("goldMinKeepVan", goldMinKeepVan)
         put("goldTargetTopupVan", goldTargetTopupVan)
         put("goldDonorReserveVan", goldDonorReserveVan)
@@ -1007,6 +1013,9 @@ data class AppSettings(
             staggerLoginMs = (if (patch.has("staggerLoginMs")) patch.optInt("staggerLoginMs", staggerLoginMs) else staggerLoginMs).coerceIn(1000, 30000),
             softReloadMinutes = (if (patch.has("softReloadMinutes")) patch.optInt("softReloadMinutes", softReloadMinutes) else softReloadMinutes).coerceIn(30, 1440),
             goldRebalanceEnabled = if (patch.has("goldRebalanceEnabled")) patch.optBoolean("goldRebalanceEnabled", goldRebalanceEnabled) else goldRebalanceEnabled,
+            horseShareEnabled = if (patch.has("horseShareEnabled")) patch.optBoolean("horseShareEnabled", horseShareEnabled) else horseShareEnabled,
+            horseAutoOpenChests = if (patch.has("horseAutoOpenChests")) patch.optBoolean("horseAutoOpenChests", horseAutoOpenChests) else horseAutoOpenChests,
+            horseAutoSellExcess = if (patch.has("horseAutoSellExcess")) patch.optBoolean("horseAutoSellExcess", horseAutoSellExcess) else horseAutoSellExcess,
             goldMinKeepVan = nextMinKeep,
             goldTargetTopupVan = nextTargetTopup,
             goldDonorReserveVan = nextDonorReserve,
@@ -1062,6 +1071,7 @@ data class WorkerRuntimeState(
     var lastSeenAt: Long? = null,
     var lastTransferAt: Long? = null,
     var nextTransferAt: Long = 0L,
+    var horseSummary: JSONObject? = null,
     var captainRelayHoldUntil: Long = 0L,
     var lastMailClaimedAt: Long = 0L,
     var autoInstalled: Boolean = false,

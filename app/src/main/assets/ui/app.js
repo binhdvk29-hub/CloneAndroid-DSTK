@@ -561,6 +561,9 @@ function buildActivitySummary(acc) {
   if (absFloor > 0 || todayFloor > 0) {
     progressLines.push(`• Tháp: Tầng ${absFloor}${todayFloor > 0 ? ` (+${todayFloor} hôm nay)` : ''}${startFloor >= 0 ? ` · mốc ${startFloor}` : ''}${liveFpm > 0 ? ` · ${liveFpm} t/p` : ''}`);
   }
+  if (rt.horseSummary && rt.horseSummary.total > 0) {
+    progressLines.push(`• Mã Trường: 🐎 ${rt.horseSummary.owned}/${rt.horseSummary.total} (+${rt.horseSummary.hpPct}% HP · +${rt.horseSummary.xpPct}% EXP)`);
+  }
   if (expH > 0) progressLines.push(`• EXP/h: ${expH.toLocaleString('vi-VN')}`);
   if (progressLines.length > 0) {
     if (tipLines.length > 0) tipLines.push('— Tiến độ hôm nay —');
@@ -822,10 +825,16 @@ function captureActiveTabIntoDraft() {
       if (!draftSettings) resetDraftSettings();
       if (draftSettings) {
         const gOn = el('setGoldRebalOn');
+        const hOn = el('setHorseShareOn');
+        const hOpen = el('setHorseAutoOpen');
+        const hSell = el('setHorseAutoSell');
         const gMin = el('setGoldMinKeep');
         const gTop = el('setGoldTargetTopup');
         const gDon = el('setGoldDonorReserve');
         if (gOn) draftSettings.goldRebalanceEnabled = Boolean(gOn.checked);
+        if (hOn) draftSettings.horseShareEnabled = Boolean(hOn.checked);
+        if (hOpen) draftSettings.horseAutoOpenChests = Boolean(hOpen.checked);
+        if (hSell) draftSettings.horseAutoSellExcess = Boolean(hSell.checked);
         if (gMin) draftSettings.goldMinKeepVan = Math.max(1000, Math.min(500000, Math.floor(Number(gMin.value) || 12000)));
         if (gTop) draftSettings.goldTargetTopupVan = Math.max((draftSettings.goldMinKeepVan || 12000) + 1000, Math.min(1000000, Math.floor(Number(gTop.value) || 18000)));
         if (gDon) draftSettings.goldDonorReserveVan = Math.max(5000, Math.min(2000000, Math.floor(Number(gDon.value) || 25000)));
@@ -1147,7 +1156,34 @@ function renderMailTab(body, acc) {
         </div>
       </div>
     </fieldset>
+    <fieldset style="margin-top:8px;"><legend>🐎 Luân chuyển ngựa thiếu Mã Trường (+HP% &amp; +EXP% vĩnh viễn)</legend>
+      <label class="ck"><input type="checkbox" id="setHorseShareOn" ${s.horseShareEnabled ? 'checked' : ''} /> Bật tự luân chuyển ngựa dư cho acc còn thiếu (qua Thư)</label>
+      <label class="ck"><input type="checkbox" id="setHorseAutoOpen" ${s.horseAutoOpenChests ? 'checked' : ''} /> 🎁 Tự mở hết Rương Ngựa trước khi chia</label>
+      <label class="ck"><input type="checkbox" id="setHorseAutoSell" ${s.horseAutoSellExcess ? 'checked' : ''} /> 🪙 Tự bán ngựa dư khi TẤT CẢ acc đang bật đều đã có loài đó (chỉ bán khi 100% acc online)</label>
+      <div class="form-row" style="margin-top:6px;">
+        <button type="button" class="sm" id="btnRunHorseShare">🐎 Chia ngựa ngay</button>
+      </div>
+      <div class="note" style="margin-top:4px;">Chỉ gửi/bán ngựa dư không khóa, không phải Thần Mã trong túi đồ. Không bao giờ rút loài duy nhất trong Mã Trường; acc nhận sẽ tự cất ngựa mới vào Mã Trường qua Server-Truth.</div>
+    </fieldset>
   `;
+  const hBtn = document.getElementById('btnRunHorseShare');
+  if (hBtn) {
+    hBtn.onclick = async () => {
+      hBtn.disabled = true;
+      try {
+        const r = await api('/api/horse-share/run', 'POST');
+        const parts = [];
+        if (r.opened > 0) parts.push(`mở ${r.opened} rương`);
+        if (r.sent > 0) parts.push(`gửi ${r.sent} con`);
+        if (r.sold > 0) parts.push(`bán ${r.sold} con dư`);
+        toast(parts.length ? `🐎 Hoàn tất: ${parts.join(', ')}!` : 'Không có rương ngựa/ngựa dư phù hợp để xử lý.');
+      } catch (e) {
+        alert(e.message);
+      } finally {
+        hBtn.disabled = false;
+      }
+    };
+  }
 }
 
 function renderTowerTab(body, acc) {

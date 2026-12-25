@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p39"
+    private const val PATCHER_CACHE_VER = "p41"
 
     private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
 
@@ -2323,9 +2323,123 @@ window.__VLM_EXTRAS__ = {
       localRewardBusy = false;
     }
   },
+  _normHorseSpecies: function (item) {
+    return String((item && item.n) || "").replace(/\s+\d+$/, "").trim().toLowerCase();
+  },
+  getHorseSnapshot: function () {
+    try {
+      if (typeof o === "undefined" || !o) return { ok: false, error: "no_char" };
+      const stable = typeof R0 === "function" ? R0() : (Array.isArray(o.stable) ? o.stable : []);
+      const inv = Array.isArray(o.inv) ? o.inv : [];
+      const eqHorse = o.eq && o.eq.horse;
+      const ownedSet = new Set();
+      for (const h of stable) {
+        if (!h || h.d !== 10) continue;
+        const sp = this._normHorseSpecies(h);
+        if (sp) ownedSet.add(sp);
+      }
+      if (eqHorse && eqHorse.d === 10) {
+        const sp = this._normHorseSpecies(eqHorse);
+        if (sp) ownedSet.add(sp);
+      }
+      const stats = typeof Jh === "function" ? Jh() : { n: ownedSet.size, hp: ownedSet.size, xp: 0 };
+      const totalSpecies = typeof Xh === "function" ? Xh().size : 0;
+      const stableCap = typeof zt === "number" ? zt : 60;
+      const spares = [];
+      const invSeen = new Set();
+      for (const it of inv) {
+        if (!it || it.d !== 10 || it.lock || it.thanma || !it.uid) continue;
+        const sp = this._normHorseSpecies(it);
+        if (!sp) continue;
+        // Never donate the only copy of a species held solely in inventory.
+        if (ownedSet.has(sp) || invSeen.has(sp)) {
+          const tier = typeof st === "function" ? (Number(st(it)) || 0) : 0;
+          spares.push({ uid: String(it.uid), name: String(it.n || ""), species: sp, tier: tier });
+        }
+        invSeen.add(sp);
+      }
+      spares.sort((a, b) => b.tier - a.tier);
+      return {
+        ok: true,
+        owned: Array.from(ownedSet),
+        total: Number(totalSpecies) || 0,
+        hpPct: Number(stats && stats.hp) || 0,
+        xpPct: Number(stats && stats.xp) || 0,
+        stableCount: stable.length,
+        stableCap: stableCap,
+        horseChests: typeof E4 === "function" ? (Number(E4("rngua")) || 0) : 0,
+        spares: spares
+      };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  stashNewHorses: async function () {
+    try {
+      if (typeof o === "undefined" || !o || !Array.isArray(o.inv)) return { ok: true, stashed: 0 };
+      if (typeof Au !== "function" || typeof Ie !== "function") return { ok: true, stashed: 0 };
+      const stableCap = typeof zt === "number" ? zt : 60;
+      let stashed = 0;
+      const copy = o.inv.slice();
+      for (const it of copy) {
+        if (!it || it.d !== 10 || it.thanma) continue;
+        const stableLen = typeof R0 === "function" ? R0().length : (Array.isArray(o.stable) ? o.stable.length : 0);
+        if (stableLen >= stableCap) break;
+        const sp = this._normHorseSpecies(it);
+        if (!sp || Ie().has(sp)) continue;
+        const r = (typeof localEquipmentCommand === "function" && it.equipmentId)
+          ? await localEquipmentCommand("stable-in", [it.equipmentId], () => Au(it))
+          : Au(it);
+        if (r && r.ok) stashed++;
+      }
+      return { ok: true, stashed: stashed };
+    } catch (err) {
+      return { ok: false, stashed: 0, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  openHorseChests: async function () {
+    try {
+      if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof it !== "function" || typeof E4 !== "function") {
+        return { ok: true, opened: 0 };
+      }
+      const cnt = Number(E4("rngua")) || 0;
+      if (cnt <= 0) return { ok: true, opened: 0 };
+      const maxInv = typeof INV_MAX === "number" ? INV_MAX : 60;
+      if (o.inv.length >= maxInv) return { ok: true, opened: 0, reason: "bag_full" };
+      await it(cnt, null, true);
+      try { await this.stashNewHorses(); } catch (_) {}
+      return { ok: true, opened: cnt };
+    } catch (err) {
+      return { ok: false, opened: 0, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  sellSpareHorses: async function (uids) {
+    try {
+      if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof Ef !== "function") {
+        return { ok: false, sold: 0, soldNames: [], error: "no_sell_fn" };
+      }
+      const list = Array.isArray(uids) ? uids : [];
+      let sold = 0;
+      const soldNames = [];
+      for (const uid of list) {
+        const item = o.inv.find((x) => x && String(x.uid) === String(uid));
+        if (!item || item.d !== 10 || item.lock || item.thanma) continue;
+        await Ef(item);
+        sold++;
+        soldNames.push(String(item.n || ""));
+      }
+      return { ok: true, sold: sold, soldNames: soldNames };
+    } catch (err) {
+      return { ok: false, sold: 0, soldNames: [], error: String(err && err.message ? err.message : err) };
+    }
+  },
   claimMail: async function (mailId) {
     if (!mailId) return { ok: false, error: "missing_mail_id" };
-    return this.runMailMutation("/api/mail/" + encodeURIComponent(String(mailId)) + "/claim", {}, true);
+    const res = await this.runMailMutation("/api/mail/" + encodeURIComponent(String(mailId)) + "/claim", {}, true);
+    if (res && res.ok) {
+      try { await this.stashNewHorses(); } catch (_) {}
+    }
+    return res;
   },
   sendMail: async function (payload) {
     return this.runMailMutation("/api/mail/send", payload || {}, false);

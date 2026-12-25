@@ -1013,6 +1013,11 @@ open class BaseSlotWorkerService : Service() {
             "leaveRoom" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.leaveRoom() : {ok:false,error:'no_bridge'}"
             "claimXp" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.claimXp() : {ok:false,error:'no_bridge'}"
             "openChests" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.openChests(${payloadObj.optInt("count", 1)}) : {ok:false,error:'no_bridge'}"
+            "openHorseChests" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.openHorseChests ? await window.__VLM_EXTRAS__.openHorseChests() : {ok:false,opened:0,error:'no_bridge'}"
+            "sellSpareHorses" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.sellSpareHorses ? await window.__VLM_EXTRAS__.sellSpareHorses(${payloadObj.optJSONArray("uids") ?: org.json.JSONArray()}) : {ok:false,sold:0,error:'no_bridge'}"
+            "horseSnapshot" -> "(async function(){if(!window.__VLM_EXTRAS__||!window.__VLM_EXTRAS__.getHorseSnapshot)return {ok:false,error:'no_bridge'};try{if(window.__VLM_EXTRAS__.stashNewHorses)await window.__VLM_EXTRAS__.stashNewHorses();}catch(_){}return window.__VLM_EXTRAS__.getHorseSnapshot();})()"
+            "sendHorseMail" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.sendMail ? await window.__VLM_EXTRAS__.sendMail(${payloadObj}) : {ok:false,error:'no_bridge'}"
+            "claimHorseMail" -> "(async function(){const r=await (${JsScripts.buildMainClaimMailScript(humanize = true, maxPerCall = 10)});try{if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.stashNewHorses)await window.__VLM_EXTRAS__.stashNewHorses();}catch(_){}return {ok:true,claim:r};})()"
             else -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.getSnapshot() : {ok:false,error:'no_bridge'}"
         }
         val js = "(async function(){try{return $jsExpr;}catch(e){return {ok:false,error:String(e)};}})();"
