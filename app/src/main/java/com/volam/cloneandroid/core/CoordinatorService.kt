@@ -3091,7 +3091,7 @@ class CoordinatorService : Service() {
             }
             if (rt.proxyDead) issues.put("$label: Proxy mất kết nối.")
             if (rt.stallAlert.contains("Khóa giao dịch")) issues.put("$label: đang bị khóa giao dịch (${rt.stallAlert}).")
-            if (rt.gold in 0L..99L) issues.put("$label: thiếu Vạn (${rt.gold}v < 100v).")
+            if (rt.gold in 0L..499L) issues.put("$label: thiếu Vạn (${rt.gold}v < 500v để mua Cửu Chuyển Ải 27).")
             if (pay && rt.knb < 100L) issues.put("$label: thiếu KNB (${rt.knb} < 100) cho lượt mua.")
             if (rt.telemetry.optBoolean("inWorldBossArena", false)) warnings.put("$label: đang trong Boss Thế Giới.")
         }
