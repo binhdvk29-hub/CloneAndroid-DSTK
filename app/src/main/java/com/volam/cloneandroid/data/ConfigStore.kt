@@ -16,6 +16,7 @@ class ConfigStore(private val dataDir: File) {
     private val proxyGroups: MutableList<ProxyGroup> = mutableListOf(ProxyGroup.defaultDirect())
     private val accounts: MutableList<AccountRecord> = mutableListOf()
     private val rareLootHistory: MutableList<RareLootEntry> = mutableListOf()
+    private val vuotAiHistory: MutableList<VuotAiHistoryEntry> = mutableListOf()
 
     fun ensureDirs() {
         if (!dataDir.exists()) dataDir.mkdirs()
@@ -75,6 +76,13 @@ class ConfigStore(private val dataDir: File) {
                     RareLootEntry.fromJson(lootArr.optJSONObject(i))?.let { rareLootHistory.add(it) }
                 }
             }
+            val vaArr = parsed.optJSONArray("vuotAiHistory")
+            vuotAiHistory.clear()
+            if (vaArr != null) {
+                for (i in 0 until vaArr.length().coerceAtMost(30)) {
+                    VuotAiHistoryEntry.fromJson(vaArr.optJSONObject(i))?.let { vuotAiHistory.add(it) }
+                }
+            }
             if (migrated) saveLocked()
         } catch (_: Exception) {
             saveLocked()
@@ -90,6 +98,7 @@ class ConfigStore(private val dataDir: File) {
             put("proxyGroups", JSONArray().apply { proxyGroups.forEach { put(it.toJson()) } })
             put("accounts", JSONArray().apply { accounts.forEach { put(it.toJson(maskPassword = false)) } })
             put("rareLootHistory", JSONArray().apply { rareLootHistory.forEach { put(it.toJson()) } })
+            put("vuotAiHistory", JSONArray().apply { vuotAiHistory.forEach { put(it.toJson()) } })
         }
         val tmp = File(dataDir, "db.json.tmp")
         tmp.writeText(root.toString(2), Charsets.UTF_8)
@@ -897,6 +906,22 @@ class ConfigStore(private val dataDir: File) {
         rareLootHistory.clear()
         if (n > 0) saveLocked()
         n
+    }
+
+    fun addVuotAiHistory(entry: VuotAiHistoryEntry): VuotAiHistoryEntry = synchronized(lock) {
+        val clean = entry.copy(
+            vnDate = entry.vnDate.ifBlank { currentVnDate() },
+            stageReached = entry.stageReached.coerceIn(0, 29),
+            cleared29 = entry.cleared29 || entry.stageReached >= 29
+        )
+        vuotAiHistory.add(0, clean)
+        while (vuotAiHistory.size > 30) vuotAiHistory.removeAt(vuotAiHistory.lastIndex)
+        saveLocked()
+        clean
+    }
+
+    fun listVuotAiHistory(): List<VuotAiHistoryEntry> = synchronized(lock) {
+        vuotAiHistory.take(30)
     }
 
     fun resetDailyProgress(accId: String? = null): Int = synchronized(lock) {

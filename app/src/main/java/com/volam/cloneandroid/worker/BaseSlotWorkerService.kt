@@ -93,6 +93,7 @@ open class BaseSlotWorkerService : Service() {
         var stallSoftFixedAt: Long = 0L
         var lastStallReloadAt: Long = 0L
         var stallAlert: String = ""
+        var inVuotAi: Boolean = false
         var proxyFailStreak: Int = 0
         var lastProxyErrAt: Long = 0L
         var proxyDead: Boolean = false
@@ -135,6 +136,7 @@ open class BaseSlotWorkerService : Service() {
                     if (obj.optString("type") == "telemetry") {
                         val d = obj.optJSONObject("data")
                         if (d != null) {
+                            session.inVuotAi = d.optBoolean("inVuotAi", false)
                             val sig = listOf(
                                 d.opt("level")?.toString() ?: "",
                                 d.opt("xp")?.toString() ?: "",
@@ -223,6 +225,7 @@ open class BaseSlotWorkerService : Service() {
             }
             SlotProtocol.CMD_RUN_TRANSFER -> runTransfer(resolveSession(accId), b)
             SlotProtocol.CMD_RUN_CLAIM_MAIL -> runClaimMail(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
+            SlotProtocol.CMD_VUOT_AI_ACTION -> runVuotAiAction(resolveSession(accId), accId, b)
             SlotProtocol.CMD_SCAN_CHAR_NAME -> runScanCharName(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
             SlotProtocol.CMD_FREE_RAM -> freeRamNow(accId)
             SlotProtocol.CMD_EXPORT_INSPECT_SESSION -> exportInspectSession(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
@@ -625,7 +628,7 @@ open class BaseSlotWorkerService : Service() {
                     if (sess.lastTelemetryAt == 0L) sess.lastTelemetryAt = now
 
                     // Progress Stall Watchdog: 10p không tăng EXP/Vạn/Tầng -> gỡ kẹt nhẹ; +3p nữa -> reload
-                    if (sess.startedAt > 0L && now - sess.startedAt >= 10 * 60_000L && sess.progressChangedAt > 0L) {
+                    if (!sess.inVuotAi && sess.startedAt > 0L && now - sess.startedAt >= 10 * 60_000L && sess.progressChangedAt > 0L) {
                         val stalledFor = now - sess.progressChangedAt
                         if (stalledFor >= 10 * 60_000L) {
                             if (sess.stallSoftFixedAt == 0L) {
@@ -650,7 +653,7 @@ open class BaseSlotWorkerService : Service() {
                     }
 
                     val wantsTower = sess.autoConfig.thapNeDon || (sess.autoConfig.afterDailyEnabled && sess.autoConfig.thap && !sess.autoConfig.afterDailyFarm)
-                    if (wantsTower && sess.lastTelemetryAt > 0L &&
+                    if (!sess.inVuotAi && wantsTower && sess.lastTelemetryAt > 0L &&
                         now - sess.lastTelemetryAt >= 40_000L &&
                         now - sess.lastStuckReloadAt >= 40_000L
                     ) {
@@ -756,7 +759,7 @@ open class BaseSlotWorkerService : Service() {
 
                 // Soft reload guard to reset accumulated Chromium caches safely via __pcQueryGame('f5'/'luu')
                 val reloadMs = sess.softReloadMin * 60_000L
-                if (sess.lastReloadAt > 0L && (now - sess.lastReloadAt) >= reloadMs) {
+                if (!sess.inVuotAi && sess.lastReloadAt > 0L && (now - sess.lastReloadAt) >= reloadMs) {
                     evalAsyncJs(sess, "window.__pcQueryGame ? window.__pcQueryGame('f5', null, 3000) : null", 4000L) { f5Wrap ->
                         val f5Obj = f5Wrap?.optJSONObject("result")
                         if (f5Obj != null && !f5Obj.optBoolean("ok", true)) {
@@ -965,6 +968,41 @@ open class BaseSlotWorkerService : Service() {
         evalAsyncJs(sess, JsScripts.buildMainClaimMailScript(), 25_000L) { wrap ->
             val res = wrap?.optJSONObject("result") ?: JSONObject("""{"ok":false,"claimed":0}""")
             sendEvent(SlotProtocol.EVT_CLAIM_RESULT, Bundle().apply {
+                putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                putString(SlotProtocol.KEY_PAYLOAD, res.toString())
+            })
+        }
+    }
+
+    private fun runVuotAiAction(sess: AccountSession?, fallbackAccId: String, b: Bundle) {
+        val reqId = b.getString(SlotProtocol.KEY_REQUEST_ID, "")
+        val op = b.getString(SlotProtocol.KEY_VUOT_AI_OP, "snapshot")
+        val rawPayload = b.getString(SlotProtocol.KEY_VUOT_AI_PAYLOAD, "{}")
+        if (sess == null || !sess.isActive || sess.webView == null || sess.currentStatus != "RUNNING") {
+            sendEvent(SlotProtocol.EVT_VUOT_AI_RESULT, Bundle().apply {
+                putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                putString(SlotProtocol.KEY_ACCOUNT_ID, sess?.accountId ?: fallbackAccId)
+                putString(SlotProtocol.KEY_PAYLOAD, """{"ok":false,"error":"offline"}""")
+            })
+            return
+        }
+        val payloadObj = try { JSONObject(rawPayload) } catch (_: Exception) { JSONObject() }
+        val jsExpr = when (op) {
+            "setCfg" -> "window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.setCfg(${payloadObj}) : {ok:false,error:'no_bridge'}"
+            "leaveInstances" -> "window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.leaveInstances() : {ok:false,error:'no_bridge'}"
+            "openRoom" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.openRoom(${payloadObj.optBoolean("private", true)}, ${payloadObj.optBoolean("pay", false)}) : {ok:false,error:'no_bridge'}"
+            "joinRoom" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.joinRoom(${JSONObject.quote(payloadObj.optString("code", ""))}, ${payloadObj.optBoolean("pay", false)}) : {ok:false,error:'no_bridge'}"
+            "startRoom" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.startRoom() : {ok:false,error:'no_bridge'}"
+            "leaveRoom" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.leaveRoom() : {ok:false,error:'no_bridge'}"
+            "claimXp" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.claimXp() : {ok:false,error:'no_bridge'}"
+            "openChests" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.openChests(${payloadObj.optInt("count", 1)}) : {ok:false,error:'no_bridge'}"
+            else -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.getSnapshot() : {ok:false,error:'no_bridge'}"
+        }
+        val js = "(async function(){try{return $jsExpr;}catch(e){return {ok:false,error:String(e)};}})();"
+        evalAsyncJs(sess, js, 25_000L) { wrap ->
+            val res = wrap?.optJSONObject("result") ?: JSONObject("""{"ok":false,"error":"timeout"}""")
+            sendEvent(SlotProtocol.EVT_VUOT_AI_RESULT, Bundle().apply {
                 putString(SlotProtocol.KEY_REQUEST_ID, reqId)
                 putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
                 putString(SlotProtocol.KEY_PAYLOAD, res.toString())

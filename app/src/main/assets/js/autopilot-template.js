@@ -1018,7 +1018,7 @@
   }
 
   function isInCombatInstance(live) {
-    return Boolean(live && (live.inTower || live.inDg || live.inSat || live.inBattlefield));
+    return Boolean(live && (live.inTower || live.inDg || live.inSat || live.inBattlefield || live.inVuotAi));
   }
 
   async function runWithTxLock(fn, cooldownMs = 2500) {
@@ -1197,7 +1197,8 @@
   async function checkEmptyMapReload(live) {
     const townBar = document.getElementById('townBar');
     if (!isInGame() || !live || live.town || live.mode === 'town' || (townBar && isVisible(townBar)) ||
-        live.dead || live.inTransition || live.inWorldBossArena ||
+        live.dead || live.inTransition || live.inWorldBossArena || live.inVuotAi ||
+        document.getElementById('vuotAiHud') ||
         live.rewardBusy || live.pendingTx || live.storageFrozen ||
         document.body?.classList?.contains('u20win')) {
       state.emptyMapSince = 0;
@@ -1732,11 +1733,12 @@
     const live = readLiveGameState(save);
     const inBossDom = Boolean(
       document.querySelector('.world-boss-native-hud') ||
-      document.getElementById('worldBossArena')
+      document.getElementById('worldBossArena') ||
+      document.getElementById('vuotAiHud')
     );
     if (
       live?.inWb || live?.inDg || live?.aroundActive ||
-      live?.inWorldBossArena || live?.inBattlefield || inBossDom ||
+      live?.inWorldBossArena || live?.inVuotAi || live?.inBattlefield || inBossDom ||
       (live?.inTower && ap.towerKiteMode !== 'off')
     ) {
       resetAntiLagTracker();
@@ -1851,7 +1853,7 @@
   }
 
   async function runAutoPilotTick() {
-    if (document.querySelector('.world-boss-native-hud')) { return; }
+    if (document.querySelector('.world-boss-native-hud') || document.getElementById('vuotAiHud')) { return; }
     if (state.busy) return;
     if (!state.config.autopilot.enabled) return;
     if (!isInGame()) return;
@@ -1862,6 +1864,11 @@
       const saveWrap = readSaveState();
       const save = saveWrap?.save || {};
       const live = readLiveGameState(save);
+      if (live && live.inVuotAi) {
+        const stLabel = live.vuotAiStage > 0 ? ('Vượt Ải ' + live.vuotAiStage + '/29') : 'Vượt Ải: chờ phòng';
+        setAction(stLabel);
+        return;
+      }
       const currentMode = live?.mode || save.mode || 'farm';
       const dtLimit = Number(live?.dtLimit) || 140;
       const now = Date.now();
@@ -2404,7 +2411,7 @@
             await withStealth(() => switchMode('tower'));
           }
         } else {
-          if (ap.towerAntiStuck !== false && live?.inTower && !overlayBusy && !live?.inWorldBossArena) {
+          if (ap.towerAntiStuck !== false && live?.inTower && !overlayBusy && !live?.inWorldBossArena && !live?.inVuotAi) {
             const curFl = Math.max(Number(live.towerCurFloor) || 0, Number(live.towerBest) || 0);
             if (!state.towerStuckSince || curFl > state.towerStuckFloor) {
               state.towerStuckFloor = curFl;
@@ -3526,6 +3533,13 @@
           towerMax: tMax,
           tokens: live && typeof live.tokens === 'number' ? live.tokens : null,
           inWorldBossArena: Boolean(live && live.inWorldBossArena),
+          inVuotAi: Boolean(live && live.inVuotAi),
+          vuotAiStage: (live && Number(live.vuotAiStage)) || 0,
+          vuotAiMode: (live && live.vuotAiMode) ? String(live.vuotAiMode) : '',
+          vuotAiPhase: (live && live.vuotAiPhase) ? String(live.vuotAiPhase) : '',
+          vuotAiCode: (live && live.vuotAiCode) ? String(live.vuotAiCode) : '',
+          vuotAiChests: (live && Number(live.vuotAiChests)) || 0,
+          vuotAiKeys: (live && Number(live.vuotAiKeys)) || 0,
           adHocWorldBoss: window.__VLM_ADHOC_BOSS__ || null,
           silverBells: xmasCache ? xmasCache.bells : null,
           christmasShop: xmasCache ? xmasCache.shop : null,

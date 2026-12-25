@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p34"
+    private const val PATCHER_CACHE_VER = "p35"
 
     private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
 
@@ -930,8 +930,32 @@ window.__VLM_GAME_STATE__ = {
     const inWorldBossArena = Boolean(
       document.querySelector(".world-boss-native-hud") ||
       document.getElementById("worldBossArena") ||
-      (typeof l !== "undefined" && l && l.worldBoss && l.worldBoss.eventId)
+      (typeof l !== "undefined" && l && l.worldBoss && l.worldBoss.eventId && !String(l.worldBoss.eventId).startsWith("vuotai-"))
     );
+    const vaLive = safe(function () {
+      const room = (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") ? vuotAi.room() : null;
+      const b = (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.battle === "function")
+        ? worldBossNativeClient.battle() : null;
+      const wbObj = (b && b.worldBoss) ? b.worldBoss : ((typeof l !== "undefined" && l && l.worldBoss) ? l.worldBoss : null);
+      const eid = String((wbObj && wbObj.eventId) || "");
+      const isVaBt = eid.startsWith("vuotai-");
+      const hud = Boolean(document.getElementById("vuotAiHud"));
+      const phase = String((room && room.phase) || (isVaBt ? "active" : (hud ? "active" : "")));
+      const inVa = Boolean((room && (room.phase === "active" || room.phase === "lobby")) || isVaBt || hud);
+      const stage = Number((isVaBt && wbObj && wbObj.stage) || (room && room.stage) || 0) || 0;
+      const mode = String((isVaBt && wbObj && wbObj.mode) || (room && room.mode) || "").toLowerCase();
+      const code = String((room && room.code) || "");
+      let vac = 0, vak = 0;
+      if (typeof o !== "undefined" && o && Array.isArray(o.inv)) {
+        for (const it of o.inv) {
+          const k = it && (it.ktc ? it.ktc.k : it.k);
+          const c = it && (it.ktc ? (it.ktc.c | 0) : (it.c | 0 || it.qty | 0 || 1));
+          if (k === "vac") vac += c;
+          else if (k === "vak") vak += c;
+        }
+      }
+      return { inVuotAi: inVa, stage: stage, mode: mode, phase: phase, code: code, chests: vac, keys: vak };
+    }, { inVuotAi: false, stage: 0, mode: "", phase: "", code: "", chests: 0, keys: 0 });
     const posX = safe(function () {
       return typeof v !== "undefined" && v && typeof v.x === "number" ? Math.round(v.x) : null;
     }, null);
@@ -1097,6 +1121,13 @@ window.__VLM_GAME_STATE__ = {
       rawEnemyCount: rawEnemyCount,
       inTransition: inTransition,
       inWorldBossArena: inWorldBossArena,
+      inVuotAi: Boolean(vaLive && vaLive.inVuotAi),
+      vuotAiStage: Number(vaLive && vaLive.stage) || 0,
+      vuotAiMode: String((vaLive && vaLive.mode) || ""),
+      vuotAiPhase: String((vaLive && vaLive.phase) || ""),
+      vuotAiCode: String((vaLive && vaLive.code) || ""),
+      vuotAiChests: Number(vaLive && vaLive.chests) || 0,
+      vuotAiKeys: Number(vaLive && vaLive.keys) || 0,
       posX: posX,
       posY: posY,
       totalKills: totalKills,
@@ -1610,6 +1641,281 @@ window.__VLM_WORLD_BOSS__ = {
   }
 };
 
+function __vlmVuotAiMeta() {
+  try {
+    const room = (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") ? vuotAi.room() : null;
+    const b = (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.battle === "function")
+      ? worldBossNativeClient.battle() : null;
+    const wbObj = (b && b.worldBoss) ? b.worldBoss : ((typeof l !== "undefined" && l && l.worldBoss) ? l.worldBoss : null);
+    const eid = String((wbObj && wbObj.eventId) || "");
+    const isVaBt = eid.startsWith("vuotai-");
+    const hud = Boolean(document.getElementById("vuotAiHud"));
+    const inVa = Boolean((room && room.phase === "active") || isVaBt || hud);
+    return {
+      inVa: inVa,
+      room: room,
+      bt: isVaBt ? wbObj : null,
+      stage: Number((isVaBt && wbObj && wbObj.stage) || (room && room.stage) || 0) || 0,
+      mode: String((isVaBt && wbObj && wbObj.mode) || (room && room.mode) || "").toLowerCase(),
+      hud: hud
+    };
+  } catch {
+    return { inVa: false, room: null, bt: null, stage: 0, mode: "", hud: false };
+  }
+}
+
+function __vlmVuotAiCombatStep(dt) {
+  try {
+    if (typeof o === "undefined" || !o || typeof l === "undefined" || !l) return;
+    const cfg = window.__VLM_VUOT_AI_CFG__ || {};
+    const autoAntiReflect = cfg.autoAntiReflect !== false;
+    const targetPotHp = Math.max(50, Math.min(99, Number(cfg.potHpPct) || 95));
+    const meta = __vlmVuotAiMeta();
+    let st = l.__vlmVaState || null;
+
+    if (!meta.inVa) {
+      if (st) {
+        if (st.origPotHp !== undefined) o.potHp = st.origPotHp;
+        if (o.auraOff && st.savedAura69Off !== undefined) {
+          o.auraOff[69] = st.savedAura69Off;
+          l.dirty = true;
+        }
+        if (o.auraOff && st.savedNmAura) {
+          for (const k of Object.keys(st.savedNmAura)) o.auraOff[k] = st.savedNmAura[k];
+          l.dirty = true;
+        }
+        if (st.reflectSwitched) {
+          o.main = st.origMain;
+          o.mainLock = st.origMainLock;
+          l.dirty = true;
+        }
+        l.__vlmVaState = null;
+      }
+      return;
+    }
+
+    if (!st) {
+      st = {
+        origPotHp: o.potHp,
+        savedAura69Off: undefined,
+        savedNmAura: null,
+        reflectSwitched: false,
+        origMain: o.main,
+        origMainLock: o.mainLock,
+        vaHold: false,
+        lastPulseAt: 0
+      };
+      l.__vlmVaState = st;
+    }
+
+    if ((Number(o.potHp) || 0) < targetPotHp) {
+      o.potHp = targetPotHp;
+    }
+
+    const isEmei = o.fac === 4 || o.fac === "emei" || o.fac === "nm";
+    const has712 = Boolean(o.sk && (o.sk[712] | 0) > 0);
+    if (isEmei && !has712 && o.sk) {
+      const wantStun = meta.mode === "stun" || meta.stage === 10;
+      const wantId = wantStun ? 282 : 332;
+      const otherId = wantStun ? 332 : 282;
+      if ((o.sk[wantId] | 0) > 0) {
+        o.auraOff = o.auraOff || {};
+        if (!st.savedNmAura) {
+          st.savedNmAura = { 282: Boolean(o.auraOff[282]), 332: Boolean(o.auraOff[332]) };
+        }
+        if (o.auraOff[wantId] || ((o.sk[otherId] | 0) > 0 && !o.auraOff[otherId])) {
+          o.auraOff[wantId] = false;
+          if ((o.sk[otherId] | 0) > 0) o.auraOff[otherId] = true;
+          l.dirty = true;
+        }
+      }
+    }
+
+    const isReflect = meta.mode === "reflect" || meta.stage === 27;
+    if (autoAntiReflect && isReflect) {
+      if (o.sk && (o.sk[69] | 0) > 0) {
+        o.auraOff = o.auraOff || {};
+        if (!o.auraOff[69]) {
+          if (st.savedAura69Off === undefined) st.savedAura69Off = false;
+          o.auraOff[69] = true;
+          l.dirty = true;
+        }
+      }
+      const hpMax = Math.max(1, Number((l.P && l.P.lifeMax) || l.maxLife || l.hpMax || o.maxLife || 1));
+      const hpNow = Number(l.life != null ? l.life : (l.hp != null ? l.hp : hpMax));
+      const hpRatio = hpNow / hpMax;
+      const curSkillId = Number(o.main) || 0;
+      const ms = (typeof T !== "undefined" && T && curSkillId) ? T[curSkillId] : null;
+      const hasStrongLeech = Boolean(ms && (ms.wpn || ms.basic) && (Number(l.P && l.P.leech) || 0) >= 4);
+      const holdBelow = hasStrongLeech ? 0.62 : 0.78;
+      const releaseAt = hasStrongLeech ? 0.82 : 0.90;
+      if (hpRatio < holdBelow) st.vaHold = true;
+      else if (hpRatio >= releaseAt) st.vaHold = false;
+
+      if (st.vaHold) {
+        l.atkT = Math.max(Number(l.atkT) || 0, 0.35);
+      } else if (!hasStrongLeech) {
+        const nowMs = Date.now();
+        if ((Number(l.atkT) || 0) <= 0.05) {
+          const gap = nowMs - (st.lastPulseAt || 0);
+          if (gap < 450) {
+            l.atkT = Math.max(Number(l.atkT) || 0, (450 - gap) / 1000);
+          } else {
+            st.lastPulseAt = nowMs;
+          }
+        }
+      }
+
+      if (hpRatio < 0.55 && !st.reflectSwitched && o.sk) {
+        const fallbacks = [155, 153, 88, 85, 65, 63];
+        for (const sid of fallbacks) {
+          if ((o.sk[sid] | 0) > 0 && sid !== curSkillId) {
+            st.origMain = o.main;
+            st.origMainLock = o.mainLock;
+            st.reflectSwitched = true;
+            o.main = sid;
+            o.mainLock = true;
+            l.dirty = true;
+            break;
+          }
+        }
+      }
+    } else if (meta.stage > 0 && meta.stage !== 27 && meta.mode !== "reflect") {
+      st.vaHold = false;
+      if (o.auraOff && st.savedAura69Off !== undefined) {
+        o.auraOff[69] = st.savedAura69Off;
+        st.savedAura69Off = undefined;
+        l.dirty = true;
+      }
+      if (st.reflectSwitched) {
+        o.main = st.origMain;
+        o.mainLock = st.origMainLock;
+        st.reflectSwitched = false;
+        l.dirty = true;
+      }
+    }
+  } catch {}
+}
+
+window.__VLM_VUOT_AI__ = {
+  setCfg: function (cfg) {
+    window.__VLM_VUOT_AI_CFG__ = Object.assign({}, window.__VLM_VUOT_AI_CFG__ || {}, cfg || {});
+    return { ok: true, cfg: window.__VLM_VUOT_AI_CFG__ };
+  },
+  _ids: function () {
+    const slot = (typeof m0 === "number" ? m0 : (window.localGameSlot | 0));
+    const cid = String((typeof o !== "undefined" && o && (o.id || o.characterId || o.name)) || "");
+    return { slot: slot, characterId: cid };
+  },
+  _reqId: function () {
+    try { return (typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : ("va-" + Date.now() + "-" + Math.random().toString(16).slice(2)); }
+    catch { return "va-" + Date.now() + "-" + Math.random().toString(16).slice(2); }
+  },
+  _post: async function (url, body, useReward) {
+    try {
+      const ids = this._ids();
+      const payload = Object.assign({ slot: ids.slot, characterId: ids.characterId }, body || {});
+      if (useReward && typeof window.localRewardAction === "function") {
+        return { ok: true, data: await window.localRewardAction(url, payload) };
+      }
+      if (!useReward && typeof window.localTradePost === "function") {
+        payload.requestId = payload.requestId || this._reqId();
+        return { ok: true, data: await window.localTradePost(url, payload) };
+      }
+      const res = await fetch(url, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json().catch(() => ({}));
+      return { ok: res.ok, status: res.status, data: json, error: res.ok ? "" : String(json.error || json.message || res.status) };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  getSnapshot: async function () {
+    try {
+      const meta = __vlmVuotAiMeta();
+      let vac = 0, vak = 0;
+      if (typeof o !== "undefined" && o && Array.isArray(o.inv)) {
+        for (const it of o.inv) {
+          const k = it && (it.ktc ? it.ktc.k : it.k);
+          const c = it && (it.ktc ? (it.ktc.c | 0) : (it.c | 0 || it.qty | 0 || 1));
+          if (k === "vac") vac += c;
+          else if (k === "vak") vak += c;
+        }
+      }
+      let srv = null;
+      try {
+        const r = await fetch("/api/vuot-ai/state", { credentials: "same-origin" });
+        if (r.ok) srv = await r.json().catch(() => null);
+      } catch {}
+      const room = (srv && srv.room) || meta.room || null;
+      const hpMax = Math.max(1, Number((typeof l !== "undefined" && l && ((l.P && l.P.lifeMax) || l.maxLife || l.hpMax)) || 1));
+      const hpNow = Number((typeof l !== "undefined" && l && (l.life != null ? l.life : l.hp)) || hpMax);
+      const curSkillId = (typeof o !== "undefined" && o) ? (Number(o.main) || 0) : 0;
+      const ms = (typeof T !== "undefined" && T && curSkillId) ? T[curSkillId] : null;
+      const leechVal = (typeof l !== "undefined" && l && l.P) ? (Number(l.P.leech) || 0) : 0;
+      return {
+        ok: true,
+        inVuotAi: meta.inVa,
+        phase: String((room && room.phase) || (meta.inVa ? "active" : "idle")),
+        code: String((room && room.code) || ""),
+        stage: meta.stage || Number((room && room.stage) || 0) || 0,
+        mode: meta.mode || String((room && room.mode) || ""),
+        members: (room && Array.isArray(room.members)) ? room.members : [],
+        freeLeft: srv && typeof srv.freeLeft === "number" ? srv.freeLeft : (srv && typeof srv.freeRemaining === "number" ? srv.freeRemaining : null),
+        paidLeft: srv && typeof srv.paidLeft === "number" ? srv.paidLeft : (srv && typeof srv.paidRemaining === "number" ? srv.paidRemaining : null),
+        chests: vac,
+        keys: vak,
+        goldVan: (typeof o !== "undefined" && o) ? Math.floor((Number(o.gold) || 0) / 10000) : 0,
+        knb: (typeof Q === "function" && Q() && Q().stat) ? (Number(Q().stat.knb) || 0) : ((typeof o !== "undefined" && o) ? (Number(o.knb) || 0) : 0),
+        level: (typeof o !== "undefined" && o) ? (Number(o.lvl) || 0) : 0,
+        hpPct: Math.round((hpNow / hpMax) * 100),
+        hasStrongLeech: Boolean(ms && (ms.wpn || ms.basic) && leechVal >= 4),
+        leechPct: leechVal,
+        potHpPct: (typeof o !== "undefined" && o) ? (Number(o.potHp) || 0) : 0,
+        antiReflectActive: Boolean(typeof l !== "undefined" && l && l.__vlmVaState && (meta.mode === "reflect" || meta.stage === 27)),
+        serverState: srv
+      };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  leaveInstances: function () {
+    try {
+      if (typeof window.__VLM_WORLD_BOSS__ !== "undefined" && window.__VLM_WORLD_BOSS__.leaveInstanceIfNeeded) {
+        window.__VLM_WORLD_BOSS__.leaveInstanceIfNeeded();
+      }
+      if (typeof o !== "undefined" && o && o.mode === "tower" && typeof rg === "function") rg("farm");
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  openRoom: async function (isPrivate, pay) {
+    this.leaveInstances();
+    return this._post("/api/vuot-ai/open", { private: Boolean(isPrivate), pay: Boolean(pay) }, Boolean(pay));
+  },
+  joinRoom: async function (code, pay) {
+    this.leaveInstances();
+    return this._post("/api/vuot-ai/join", { code: String(code || "").trim(), pay: Boolean(pay) }, Boolean(pay));
+  },
+  startRoom: async function () {
+    return this._post("/api/vuot-ai/start", {}, false);
+  },
+  leaveRoom: async function () {
+    return this._post("/api/vuot-ai/leave", {}, false);
+  },
+  claimXp: async function () {
+    return this._post("/api/vuot-ai/claim-xp", {}, true);
+  },
+  openChests: async function (count) {
+    return this._post("/api/vuot-ai/open-chest", { count: Math.max(1, Math.min(20, Number(count) || 1)) }, true);
+  }
+};
+
 window.__VLM_EXTRAS__ = {
   ready: function () {
     const auth = window.localGameAuth;
@@ -1990,6 +2296,7 @@ var __vlmRestoreScrolls = function (saved) {
         val tdCombatRepl =
             "  l.atkT = Math.max(0, (l.atkT || 0) - A);\n" +
             "  __vlmTowerKiteStep(A);\n" +
+            "  if (typeof __vlmVuotAiCombatStep === \"function\") __vlmVuotAiCombatStep(A);\n" +
             "  (${'$'}1() && Ah(A),"
         val rDAnchor = "var rD = function () {"
 

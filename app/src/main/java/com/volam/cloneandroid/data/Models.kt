@@ -807,6 +807,115 @@ data class ProxyGroup(
     }
 }
 
+data class VuotAiSettings(
+    val enabled: Boolean = false,
+    val scheduleMode: String = "TIME",
+    val scheduleTime: String = "21:00",
+    val leaderAccountId: String = "",
+    val memberAccountIds: List<String> = emptyList(),
+    val paidRunsLimit: Int = 0,
+    val paidRequireClear29: Boolean = true,
+    val potHpPct: Int = 95,
+    val autoAntiReflect: Boolean = true,
+    val autoClaimXpAndMail: Boolean = true,
+    val autoOpenChests: Boolean = false,
+    val paidBlockedTodayDate: String = "",
+    val lastRunDate: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("enabled", enabled)
+        put("scheduleMode", scheduleMode)
+        put("scheduleTime", scheduleTime)
+        put("leaderAccountId", leaderAccountId)
+        put("memberAccountIds", JSONArray(memberAccountIds))
+        put("paidRunsLimit", paidRunsLimit)
+        put("paidRequireClear29", paidRequireClear29)
+        put("potHpPct", potHpPct)
+        put("autoAntiReflect", autoAntiReflect)
+        put("autoClaimXpAndMail", autoClaimXpAndMail)
+        put("autoOpenChests", autoOpenChests)
+        put("paidBlockedTodayDate", paidBlockedTodayDate)
+        put("lastRunDate", lastRunDate)
+    }
+
+    fun mergePatch(patch: JSONObject): VuotAiSettings {
+        val rawMode = (if (patch.has("scheduleMode")) patch.optString("scheduleMode", scheduleMode) else scheduleMode).uppercase().trim()
+        val rawTime = (if (patch.has("scheduleTime")) patch.optString("scheduleTime", scheduleTime) else scheduleTime).trim()
+        val nextTime = if (Regex("^([01]\\d|2[0-3]):([0-5]\\d)$").matches(rawTime)) rawTime else "21:00"
+        val nextMembers = if (patch.has("memberAccountIds")) {
+            val arr = patch.optJSONArray("memberAccountIds")
+            if (arr != null) (0 until arr.length()).mapNotNull { arr.optString(it, "").trim().ifEmpty { null } }.distinct().take(6)
+            else memberAccountIds
+        } else memberAccountIds
+        return copy(
+            enabled = if (patch.has("enabled")) patch.optBoolean("enabled", enabled) else enabled,
+            scheduleMode = if (rawMode == "MANUAL") "MANUAL" else "TIME",
+            scheduleTime = nextTime,
+            leaderAccountId = if (patch.has("leaderAccountId")) patch.optString("leaderAccountId", leaderAccountId).trim() else leaderAccountId,
+            memberAccountIds = nextMembers,
+            paidRunsLimit = (if (patch.has("paidRunsLimit")) patch.optInt("paidRunsLimit", paidRunsLimit) else paidRunsLimit).coerceIn(0, 2),
+            paidRequireClear29 = if (patch.has("paidRequireClear29")) patch.optBoolean("paidRequireClear29", paidRequireClear29) else paidRequireClear29,
+            potHpPct = (if (patch.has("potHpPct")) patch.optInt("potHpPct", potHpPct) else potHpPct).coerceIn(50, 99),
+            autoAntiReflect = if (patch.has("autoAntiReflect")) patch.optBoolean("autoAntiReflect", autoAntiReflect) else autoAntiReflect,
+            autoClaimXpAndMail = if (patch.has("autoClaimXpAndMail")) patch.optBoolean("autoClaimXpAndMail", autoClaimXpAndMail) else autoClaimXpAndMail,
+            autoOpenChests = if (patch.has("autoOpenChests")) patch.optBoolean("autoOpenChests", autoOpenChests) else autoOpenChests,
+            paidBlockedTodayDate = if (patch.has("paidBlockedTodayDate")) patch.optString("paidBlockedTodayDate", paidBlockedTodayDate).trim() else paidBlockedTodayDate,
+            lastRunDate = if (patch.has("lastRunDate")) patch.optString("lastRunDate", lastRunDate).trim() else lastRunDate
+        )
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): VuotAiSettings {
+            val base = VuotAiSettings()
+            return if (obj == null) base else base.mergePatch(obj)
+        }
+    }
+}
+
+data class VuotAiHistoryEntry(
+    val at: Long = System.currentTimeMillis(),
+    val vnDate: String = "",
+    val pay: Boolean = false,
+    val stageReached: Int = 0,
+    val cleared29: Boolean = false,
+    val code: String = "",
+    val members: List<String> = emptyList(),
+    val status: String = "done",
+    val note: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("at", at)
+        put("vnDate", vnDate)
+        put("pay", pay)
+        put("stageReached", stageReached)
+        put("cleared29", cleared29)
+        put("code", code)
+        put("members", JSONArray(members))
+        put("status", status)
+        put("note", note)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): VuotAiHistoryEntry? {
+            if (obj == null) return null
+            val stage = obj.optInt("stageReached", 0).coerceIn(0, 29)
+            val arr = obj.optJSONArray("members")
+            val mem = if (arr != null) (0 until arr.length()).mapNotNull { arr.optString(it, "").trim().ifEmpty { null } }.take(6) else emptyList()
+            return VuotAiHistoryEntry(
+                at = obj.optLong("at", System.currentTimeMillis()),
+                vnDate = obj.optString("vnDate", ""),
+                pay = obj.optBoolean("pay", false),
+                stageReached = stage,
+                cleared29 = obj.optBoolean("cleared29", stage >= 29) || stage >= 29,
+                code = obj.optString("code", ""),
+                members = mem,
+                status = obj.optString("status", "done").ifBlank { "done" },
+                note = obj.optString("note", "").take(240)
+            )
+        }
+    }
+}
+
 data class AppSettings(
     val port: Int = 8798,
     val gameUrl: String = DEFAULT_GAME_URL,
@@ -838,7 +947,8 @@ data class AppSettings(
     val smartScale8to16: Boolean = false,
     val deviceIdSeed: String = "",
     val githubRepo: String = DEFAULT_GITHUB_REPO,
-    val githubBranch: String = "main"
+    val githubBranch: String = "main",
+    val vuotAi: VuotAiSettings = VuotAiSettings()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("port", port)
@@ -872,6 +982,7 @@ data class AppSettings(
         put("deviceIdSeed", deviceIdSeed)
         put("githubRepo", githubRepo)
         put("githubBranch", githubBranch)
+        put("vuotAi", vuotAi.toJson())
     }
 
     fun mergePatch(patch: JSONObject): AppSettings {
@@ -911,7 +1022,11 @@ data class AppSettings(
             smartScale8to16 = if (patch.has("smartScale8to16")) patch.optBoolean("smartScale8to16", smartScale8to16) else smartScale8to16,
             deviceIdSeed = (if (patch.has("deviceIdSeed")) patch.optString("deviceIdSeed", deviceIdSeed) else deviceIdSeed).trim(),
             githubRepo = (if (patch.has("githubRepo")) patch.optString("githubRepo", githubRepo) else githubRepo).trim().ifBlank { DEFAULT_GITHUB_REPO },
-            githubBranch = (if (patch.has("githubBranch")) patch.optString("githubBranch", githubBranch) else githubBranch).trim().ifBlank { "main" }
+            githubBranch = (if (patch.has("githubBranch")) patch.optString("githubBranch", githubBranch) else githubBranch).trim().ifBlank { "main" },
+            vuotAi = if (patch.has("vuotAi")) {
+                val vo = patch.optJSONObject("vuotAi")
+                if (vo != null) vuotAi.mergePatch(vo) else vuotAi
+            } else vuotAi
         )
     }
 

@@ -466,6 +466,36 @@ class LocalDashboardServer(
             sendJson(out, 200, JSONObject().put("ok", true).put("results", res))
             return
         }
+        if (method == "POST" && p == "/api/vuotai/refresh") {
+            val va = runBlocking { coordinator.refreshVuotAiState() }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, 200, JSONObject().put("ok", true).put("vuotAi", va))
+            return
+        }
+        if (method == "POST" && p == "/api/vuotai/start") {
+            val r = runBlocking { coordinator.startVuotAiRun(pay = body.optBoolean("pay", false), force = body.optBoolean("force", false)) }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
+            return
+        }
+        if (method == "POST" && p == "/api/vuotai/leave") {
+            val r = runBlocking { coordinator.leaveVuotAiRun() }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, 200, r)
+            return
+        }
+        if (method == "POST" && p == "/api/vuotai/claim") {
+            val r = runBlocking { coordinator.claimVuotAiXp() }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, 200, r)
+            return
+        }
+        if (method == "POST" && p == "/api/vuotai/open-chests") {
+            val r = runBlocking { coordinator.openVuotAiChests(body.optInt("count", 1)) }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, 200, r)
+            return
+        }
 
         Regex("^/api/accounts/([^/]+)/(start|stop|reload|visible|transfer|push-auto|scan-name)$").matchEntire(p)?.let { m ->
             if (method == "POST") {

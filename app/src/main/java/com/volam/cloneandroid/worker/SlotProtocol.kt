@@ -14,6 +14,7 @@ object SlotProtocol {
     const val CMD_KILL_PROCESS = 10
     const val CMD_RELOAD = 11
     const val CMD_SEND_GOLD_MAIL = 12
+    const val CMD_VUOT_AI_ACTION = 13
 
     // SlotWorker -> Coordinator
     const val EVT_STATUS = 101
@@ -24,6 +25,7 @@ object SlotProtocol {
     const val EVT_SCAN_NAME_RESULT = 106
     const val EVT_INSPECT_SESSION = 107
     const val EVT_STOPPED = 108
+    const val EVT_VUOT_AI_RESULT = 109
 
     const val KEY_ACCOUNT_ID = "accountId"
     const val KEY_USERNAME = "username"
@@ -68,4 +70,6 @@ object SlotProtocol {
     const val KEY_COOKIES = "cookies"
     const val KEY_LOCAL_JSON = "localJson"
     const val KEY_SESSION_JSON = "sessionJson"
+    const val KEY_VUOT_AI_OP = "vuotAiOp"
+    const val KEY_VUOT_AI_PAYLOAD = "vuotAiPayload"
 }

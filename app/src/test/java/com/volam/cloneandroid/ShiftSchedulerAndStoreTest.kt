@@ -1200,7 +1200,7 @@ class ShiftSchedulerAndStoreTest {
             File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt")
         ).first { it.exists() }.readText(Charsets.UTF_8)
         assertTrue(gpFile.contains("const recentlyHit = safe(") && gpFile.contains("recentlyHit: recentlyHit"))
-        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p34\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
+        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p35\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
         assertTrue(tpl.contains("live?.inWorldBossArena") && tpl.contains("live?.inBattlefield") && tpl.contains("inBossDom") && tpl.contains("if (live?.recentlyHit)"))
         assertTrue(tpl.contains("st && st.mainSkillName") && !tpl.contains("state.config.autopilot.mainSkillName"))
         assertTrue(uiJs.contains("function isBogusSectCharName(") && uiJs.contains("phai|giao|bang|mon"))
@@ -1560,7 +1560,7 @@ class ShiftSchedulerAndStoreTest {
                 assertTrue(patchedGame.contains("__vlmOrbitTowerActive"))
                 assertTrue(patchedGame.contains("!__vlmBlockTowerMount() && Ka(!0, !0)"))
                 assertTrue(patchedGame.contains("S3() && !__vlmBlockTowerMount()"))
-                assertTrue(patchedGame.contains("__vlmTowerKiteStep(A);\n  (\$1() && Ah(A),"))
+                assertTrue(patchedGame.contains("__vlmTowerKiteStep(A);\n  if (typeof __vlmVuotAiCombatStep === \"function\") __vlmVuotAiCombatStep(A);\n  (\$1() && Ah(A),"))
                 assertTrue(patchedGame.contains("typeof \$5 === \"function\" && !\$5(v.x, v.y, tx, ty)"))
                 assertTrue(patchedGame.contains("!window.__VLM_BLOCK_DATAU__ &&"))
                 assertTrue(patchedGame.contains("var __vlmDoingSatThu = () => !!l.sat &&"))
@@ -1568,6 +1568,38 @@ class ShiftSchedulerAndStoreTest {
                 assertTrue(patchedGame.contains("startBoat: function ()"))
                 assertFalse(patchedGame.contains("\${'\$'}"))
             }
+
+            // v1.0.35 Vuot Ai defaults, history cap, protocol, patcher hooks & UI tab
+            val vaDef = com.volam.cloneandroid.data.VuotAiSettings()
+            assertTrue(vaDef.autoAntiReflect)
+            assertEquals(95, vaDef.potHpPct)
+            assertTrue(vaDef.paidRequireClear29)
+            val vaUpd = vaDef.mergePatch(
+                org.json.JSONObject()
+                    .put("enabled", true)
+                    .put("scheduleTime", "bad")
+                    .put("potHpPct", 120)
+                    .put("memberAccountIds", org.json.JSONArray().put("a").put("b").put("a"))
+            )
+            assertTrue(vaUpd.enabled)
+            assertEquals("21:00", vaUpd.scheduleTime)
+            assertEquals(99, vaUpd.potHpPct)
+            assertEquals(listOf("a", "b"), vaUpd.memberAccountIds)
+            assertEquals(13, com.volam.cloneandroid.worker.SlotProtocol.CMD_VUOT_AI_ACTION)
+            assertEquals(109, com.volam.cloneandroid.worker.SlotProtocol.EVT_VUOT_AI_RESULT)
+            val vaStore = ConfigStore(dir)
+            vaStore.load()
+            for (i in 0 until 35) {
+                vaStore.addVuotAiHistory(com.volam.cloneandroid.data.VuotAiHistoryEntry(stageReached = i % 30, note = "run $i"))
+            }
+            assertEquals(30, vaStore.listVuotAiHistory().size)
+            assertTrue(gpKtSrc.contains("function __vlmVuotAiCombatStep"))
+            assertTrue(gpKtSrc.contains("window.__VLM_VUOT_AI__"))
+            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p35\""))
+            assertTrue(uiJsText.contains("['vuotai', '⛩️ Vượt Ải']"))
+            assertTrue(uiJsText.contains("function renderVuotAiTab(body)"))
+            assertFalse(uiJsText.contains("loadState("))
+            assertTrue(apJsText.contains("live.inVuotAi"))
         } finally {
             dir.deleteRecursively()
         }

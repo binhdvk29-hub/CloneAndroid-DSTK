@@ -91,6 +91,7 @@ const TABS_ROW1 = [
   ['auto', 'Tự động'],
   ['mail', 'Dồn Thư & Lọc'],
   ['tower', 'Leo Tháp & Boss'],
+  ['vuotai', '⛩️ Vượt Ải'],
   ['acc', 'Tài khoản & IP']
 ];
 const TABS_ROW2 = [
@@ -396,6 +397,7 @@ function formatShortAction(rawAction, rt = {}, tel = {}) {
   const low = raw.toLowerCase();
   const upper = raw.toUpperCase();
   if (!raw) {
+    if (tel.inVuotAi) return Number(tel.vuotAiStage) > 0 ? `VA ${tel.vuotAiStage}/29` : 'VA · Chờ';
     if (tel.inWorldBossArena) return 'HK';
     if (tel.inTower) return 'LT';
     if (rt.error) {
@@ -413,6 +415,10 @@ function formatShortAction(rawAction, rt = {}, tel = {}) {
   if (low.includes('đang tự đăng nhập') || low.includes('đăng nhập lại') || low.includes('vào nhân vật') || low.includes('chờ tải lại phiên') || low.includes('phiên kết thúc') || low.includes('chờ thử lại đăng nhập') || low.includes('máy chủ bận')) return 'ĐN…';
   if (low.includes('khóa giao dịch') || low.includes('chờ máy chủ xác nhận') || low.includes('chờ mở khóa lưu')) return 'Chờ GD';
   if (low.includes('boss hoàng kim') || low.includes('thế giới') || tel.inWorldBossArena) return 'HK';
+  if (low.includes('vượt ải') || tel.inVuotAi) {
+    const st = Number(tel.vuotAiStage) || (raw.match(/(\d+)\s*\/\s*29/) ? Number(RegExp.$1) : 0);
+    return st > 0 ? `VA ${st}/29` : 'VA · Chờ';
+  }
   if (low.includes('ev noel') || low.includes('chuông') || low.includes('cây thông') || low.includes('tuyết ma') || low.includes('hộ tống')) {
     if (low.includes('hộ tống')) return 'EV · Hộ tống';
     if (low.includes('tuyết ma')) return 'EV · Tuyết Ma';
@@ -1495,6 +1501,179 @@ function renderAndroidTab(body) {
   `;
 }
 
+function renderVuotAiTab(body) {
+  const s = state.settings || {};
+  const vaCfg = s.vuotAi || {};
+  const va = state.vuotAi || {};
+  const accs = (state.accounts || []).filter((a) => a.enabled !== false);
+  const pf = va.preflight || { ok: true, issues: [], warnings: [] };
+  const snaps = va.snapshots || {};
+  const hist = Array.isArray(state.vuotAiHistory) ? state.vuotAiHistory : [];
+  const selectedMembers = new Set(Array.isArray(vaCfg.memberAccountIds) ? vaCfg.memberAccountIds : (va.memberIds || []));
+  const leaderId = vaCfg.leaderAccountId || va.leaderId || (accs[0]?.id || '');
+
+  const modeBadge = va.mode === 'reflect' || Number(va.stage) === 27
+    ? ' <b style="color:#c62828;">[PHẢN DAME]</b>'
+    : (va.mode === 'stun' || Number(va.stage) === 10 ? ' <b style="color:#d97706;">[CHOÁNG]</b>' : '');
+  const phaseLabel = va.phase === 'active'
+    ? `Đang chiến đấu · Ải <b>${Number(va.stage) || 0}/29</b>${modeBadge}`
+    : (va.phase === 'lobby' ? `Đang chờ trong phòng <b>${esc(va.code || '—')}</b>` : 'Nghỉ / Chưa vào trận');
+
+  const issuesHtml = (pf.issues || []).length
+    ? `<div class="note" style="color:#b91c1c;margin:6px 0 0;">⚠️ Chưa đủ điều kiện: ${(pf.issues || []).map((x) => esc(x)).join(' · ')}</div>`
+    : `<div class="note" style="color:#15803d;margin:6px 0 0;">✓ Sẵn sàng Vượt Ải (đã qua kiểm tra Boss HK / Vạn / Proxy / Khóa GD).</div>`;
+  const warnHtml = (pf.warnings || []).length
+    ? `<div class="note" style="color:#b45309;margin:4px 0 0;">ℹ️ ${(pf.warnings || []).map((x) => esc(x)).join(' · ')}</div>`
+    : '';
+  const errHtml = va.lastError
+    ? `<div class="note" style="color:#b91c1c;margin:4px 0 0;">Lỗi gần nhất: ${esc(va.lastError)}</div>`
+    : '';
+
+  const memberRows = accs.map((a) => {
+    const rt = a.runtime || {};
+    const tel = rt.telemetry || {};
+    const sn = snaps[a.id] || {};
+    const checked = selectedMembers.has(a.id) ? 'checked' : '';
+    const isOnline = rt.status === 'RUNNING';
+    const label = a.charName || rt.charName || a.username;
+    const sect = a.sectShort || rt.sectShort || '';
+    const lvl = tel.level || sn.level || '';
+    const goldV = Number(rt.gold || 0);
+    const knb = Number(rt.knb || 0);
+    const freeTxt = typeof sn.freeLeft === 'number' ? sn.freeLeft : '?';
+    const paidTxt = typeof sn.paidLeft === 'number' ? sn.paidLeft : '?';
+    const vac = typeof sn.chests === 'number' ? sn.chests : (Number(tel.vuotAiChests) || 0);
+    const vak = typeof sn.keys === 'number' ? sn.keys : (Number(tel.vuotAiKeys) || 0);
+    return `
+      <label class="row" style="align-items:center;gap:6px;padding:3px 0;border-bottom:1px dashed #e5e7eb;margin:0;font-weight:normal;">
+        <input type="checkbox" class="va-member-chk" value="${esc(a.id)}" ${checked}>
+        <span style="min-width:110px;"><b>${esc(label)}</b>${sect ? ` (${esc(sect)})` : ''}${lvl ? ` Lv.${esc(lvl)}` : ''}</span>
+        <span class="note" style="margin:0;">${isOnline ? '<b style="color:#15803d;">ON</b>' : '<b style="color:#999;">OFF</b>'} · ${goldV.toLocaleString('vi-VN')}v · ${knb.toLocaleString('vi-VN')} KNB · MP:${freeTxt} Mua:${paidTxt} · Rương:${vac} Chìa:${vak}</span>
+      </label>
+    `;
+  }).join('') || '<div class="note">Chưa có tài khoản nào.</div>';
+
+  const histRows = hist.length
+    ? hist.map((h) => {
+      const t = h.at ? new Date(h.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '';
+      const badge = h.cleared29 ? '<b style="color:#15803d;">✓ 29/29</b>' : `Ải ${Number(h.stageReached) || 0}/29`;
+      return `<div class="note" style="margin:2px 0;border-bottom:1px dashed #eee;padding-bottom:2px;">[${esc(t)}] ${badge} · ${h.pay ? '100 Kim' : 'Miễn phí'} · ${esc((h.members || []).join(', '))}${h.note ? ` · ${esc(h.note)}` : ''}</div>`;
+    }).join('')
+    : '<div class="note">Chưa có lịch sử Vượt Ải.</div>';
+
+  body.innerHTML = `
+    <div id="vaLiveBox" class="group" style="margin-bottom:8px;">
+      <div class="group-title">⛩️ Trạng thái & Điều khiển nhanh</div>
+      <div style="font-size:12px;">Trạng thái: ${phaseLabel} ${va.code ? `· Mã phòng: <b>${esc(va.code)}</b>` : ''}</div>
+      ${issuesHtml}${warnHtml}${errHtml}
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:8px;">
+        <button type="button" id="vaBtnRefresh" class="sm">🔄 Làm mới</button>
+        <button type="button" id="vaBtnStartFree" class="sm btn-primary">▶ Lập phòng & Chạy (MP)</button>
+        <button type="button" id="vaBtnStartPaid" class="sm">💰 Chạy (+100 Kim)</button>
+        <button type="button" id="vaBtnLeave" class="sm btn-danger">■ Hủy/Rời</button>
+        <button type="button" id="vaBtnClaim" class="sm">🎁 Nhận EXP</button>
+        <button type="button" id="vaBtnOpenChest" class="sm">🗝️ Mở Rương (1)</button>
+      </div>
+    </div>
+
+    <div class="group" style="margin-bottom:8px;">
+      <div class="group-title">👥 Đội hình Vượt Ải (tối đa 6 acc)</div>
+      <div class="inline-fields" style="margin-bottom:6px;">
+        <label>Đội trưởng:
+          <select id="vaLeaderSel">
+            ${accs.map((a) => `<option value="${esc(a.id)}" ${a.id === leaderId ? 'selected' : ''}>${esc(a.charName || a.username)} (${esc(a.username)})</option>`).join('')}
+          </select>
+        </label>
+      </div>
+      <div style="max-height:170px;overflow:auto;">${memberRows}</div>
+    </div>
+
+    <div class="group" style="margin-bottom:8px;">
+      <div class="group-title">⚙️ Tự động & Chống phản dame (Ải 27)</div>
+      <div class="note" style="margin:0 0 6px;color:#0f766e;">🛡️ <b>Mặc định BẬT tự động:</b> Khi vào Ải 27, Auto tự phân tích phái/chiêu/hút máu từng acc — tắt Vô Hình Độc (Ngũ Độc), giãn nhịp đánh & đổi skill 1x khẩn cấp khi tụt máu. Tự khôi phục ở Ải 28+. Nga Mi &lt;120 tự đổi aura [282] (Ải 10) / [332].</div>
+      <div class="inline-fields" style="flex-wrap:wrap;gap:8px;">
+        <label><input type="checkbox" id="vaAutoAntiReflect" ${vaCfg.autoAntiReflect !== false ? 'checked' : ''}> Tự chống phản dame Ải 27</label>
+        <label>Bơm Cửu Chuyển &lt; <input type="number" id="vaPotHpPct" min="50" max="99" value="${Number(vaCfg.potHpPct) || 95}" style="width:52px;">%</label>
+      </div>
+      <div class="inline-fields" style="flex-wrap:wrap;gap:8px;margin-top:6px;">
+        <label><input type="checkbox" id="vaEnabled" ${vaCfg.enabled ? 'checked' : ''}> Bật hẹn giờ chạy</label>
+        <select id="vaSchedMode">
+          <option value="TIME" ${vaCfg.scheduleMode !== 'MANUAL' ? 'selected' : ''}>Theo giờ VN</option>
+          <option value="MANUAL" ${vaCfg.scheduleMode === 'MANUAL' ? 'selected' : ''}>Chỉ chạy tay</option>
+        </select>
+        <input type="text" id="vaSchedTime" value="${esc(vaCfg.scheduleTime || '21:00')}" placeholder="21:00" style="width:64px;">
+      </div>
+      <div class="inline-fields" style="flex-wrap:wrap;gap:8px;margin-top:6px;">
+        <label>Lượt mua (100 Kim/ngày): <input type="number" id="vaPaidLimit" min="0" max="2" value="${Number(vaCfg.paidRunsLimit) || 0}" style="width:46px;"></label>
+        <label><input type="checkbox" id="vaPaidReq29" ${vaCfg.paidRequireClear29 !== false ? 'checked' : ''}> Chỉ mua khi qua Ải 29</label>
+        <label><input type="checkbox" id="vaAutoClaim" ${vaCfg.autoClaimXpAndMail !== false ? 'checked' : ''}> Tự nhận EXP</label>
+        <label><input type="checkbox" id="vaAutoChest" ${vaCfg.autoOpenChests ? 'checked' : ''}> Tự mở rương</label>
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <button type="button" id="vaBtnSave" class="sm btn-primary">💾 Lưu cài đặt Vượt Ải</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">📜 Lịch sử 30 lượt gần nhất</div>
+      <div style="max-height:140px;overflow:auto;">${histRows}</div>
+    </div>
+  `;
+
+  const reloadVa = async () => {
+    const next = await api('/api/state');
+    state = next;
+    renderAll({ forceTab: true });
+  };
+
+  const saveVa = async () => {
+    const members = [...body.querySelectorAll('.va-member-chk:checked')].map((el) => el.value).slice(0, 6);
+    const payload = {
+      enabled: Boolean(document.getElementById('vaEnabled')?.checked),
+      scheduleMode: document.getElementById('vaSchedMode')?.value || 'TIME',
+      scheduleTime: (document.getElementById('vaSchedTime')?.value || '21:00').trim(),
+      leaderAccountId: document.getElementById('vaLeaderSel')?.value || '',
+      memberAccountIds: members,
+      paidRunsLimit: Number(document.getElementById('vaPaidLimit')?.value) || 0,
+      paidRequireClear29: Boolean(document.getElementById('vaPaidReq29')?.checked),
+      potHpPct: Number(document.getElementById('vaPotHpPct')?.value) || 95,
+      autoAntiReflect: Boolean(document.getElementById('vaAutoAntiReflect')?.checked),
+      autoClaimXpAndMail: Boolean(document.getElementById('vaAutoClaim')?.checked),
+      autoOpenChests: Boolean(document.getElementById('vaAutoChest')?.checked)
+    };
+    await api('/api/settings', 'POST', { vuotAi: payload });
+    toast('Đã lưu cài đặt Vượt Ải');
+    await reloadVa();
+  };
+
+  document.getElementById('vaBtnSave')?.addEventListener('click', () => saveVa().catch((e) => toast(e.message, true)));
+  document.getElementById('vaBtnRefresh')?.addEventListener('click', async () => {
+    try { await api('/api/vuotai/refresh', 'POST', {}); toast('Đã làm mới trạng thái Vượt Ải'); await reloadVa(); }
+    catch (e) { toast(e.message, true); }
+  });
+  document.getElementById('vaBtnStartFree')?.addEventListener('click', async () => {
+    try { await saveVa(); await api('/api/vuotai/start', 'POST', { pay: false }); toast('Đã gửi lệnh lập phòng Vượt Ải'); await reloadVa(); }
+    catch (e) { toast(e.message, true); }
+  });
+  document.getElementById('vaBtnStartPaid')?.addEventListener('click', async () => {
+    if (!confirm('Xác nhận mở lượt Vượt Ải TỐN 100 KIM mỗi thành viên?')) return;
+    try { await saveVa(); await api('/api/vuotai/start', 'POST', { pay: true }); toast('Đã gửi lệnh lập phòng (+100 Kim)'); await reloadVa(); }
+    catch (e) { toast(e.message, true); }
+  });
+  document.getElementById('vaBtnLeave')?.addEventListener('click', async () => {
+    try { await api('/api/vuotai/leave', 'POST', {}); toast('Đã rời/hủy phòng Vượt Ải'); await reloadVa(); }
+    catch (e) { toast(e.message, true); }
+  });
+  document.getElementById('vaBtnClaim')?.addEventListener('click', async () => {
+    try { await api('/api/vuotai/claim', 'POST', {}); toast('Đã nhận EXP Vượt Ải'); await reloadVa(); }
+    catch (e) { toast(e.message, true); }
+  });
+  document.getElementById('vaBtnOpenChest')?.addEventListener('click', async () => {
+    try { await api('/api/vuotai/open-chests', 'POST', { count: 1 }); toast('Đã thử mở 1 Rương Vượt Ải'); await reloadVa(); }
+    catch (e) { toast(e.message, true); }
+  });
+}
+
 function renderActiveTab(forceFormRefresh = false) {
   ensureDrafts();
   renderTabButtons();
@@ -1526,6 +1705,7 @@ function renderActiveTab(forceFormRefresh = false) {
     if (activeTab === 'auto') renderAutoTab(body, acc);
     else if (activeTab === 'mail') renderMailTab(body, acc);
     else if (activeTab === 'tower') renderTowerTab(body, acc);
+    else if (activeTab === 'vuotai') renderVuotAiTab(body);
     else if (activeTab === 'acc') renderAccIpTab(body, acc);
     else if (activeTab === 'android') renderAndroidTab(body);
   }
