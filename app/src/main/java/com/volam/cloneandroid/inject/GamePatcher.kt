@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p46"
+    private const val PATCHER_CACHE_VER = "p47"
 
     private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
 
@@ -2636,6 +2636,191 @@ window.__VLM_EXTRAS__ = {
   },
   sendMail: async function (payload) {
     return this.runMailMutation("/api/mail/send", payload || {}, false);
+  },
+  getHkmpShardSnapshot: async function () {
+    try {
+      if (typeof o === "undefined" || !o || typeof NA !== "object" || !NA) {
+        return { ok: false, error: "not_ready" };
+      }
+      const slotNow = typeof m0 === "undefined" ? "" : String(m0);
+      if (window.localGameAuth && typeof localTradeApi === "function" && slotNow !== "") {
+        const cached = (typeof shardExchangeAccount !== "undefined" && shardExchangeAccount && shardExchangeAccount.slot === slotNow && (Date.now() - shardExchangeAccount.at < 20000));
+        if (!cached) {
+          try {
+            const sr = await localTradeApi("/api/equipment/shard-exchange?slot=" + encodeURIComponent(slotNow));
+            if (sr && Number.isSafeInteger(sr.used) && Number.isSafeInteger(sr.day)) {
+              shardExchangeAccount = {
+                d: sr.day,
+                n: sr.used,
+                at: Date.now(),
+                slot: slotNow,
+                refusals: sr.refusals && typeof sr.refusals === "object" ? sr.refusals : {}
+              };
+            }
+          } catch (_) {}
+        }
+      }
+      const packRefused = typeof shardRefused === "function" ? String(shardRefused("pack-shards") || "") : "";
+      const shards = [];
+      const names = Object.keys(NA);
+      for (let i = 0; i < names.length; i++) {
+        const name = names[i];
+        const count = typeof N === "function" ? (Number(N("shard", name)) || 0) : 0;
+        if (count > 0) {
+          shards.push({
+            name: String(name),
+            count: Math.floor(count),
+            cost: Number(NA[name]) || 0,
+            faction: typeof hkFactionName === "function" ? String(hkFactionName(name) || "") : ""
+          });
+        }
+      }
+      const inv = Array.isArray(o.inv) ? o.inv : [];
+      const packed = [];
+      for (let i = 0; i < inv.length; i++) {
+        const it = inv[i];
+        if (!it || !it.pack || it.pack.k !== "shard" || !it.pack.n || it.lock) continue;
+        const pName = String(it.pack.n);
+        const pCnt = Math.max(0, Math.floor(Number(it.pack.c) || 0));
+        if (pCnt <= 0) continue;
+        packed.push({
+          uid: String(it.uid),
+          name: pName,
+          count: pCnt,
+          cost: Number(NA[pName]) || 0,
+          faction: typeof hkFactionName === "function" ? String(hkFactionName(pName) || "") : ""
+        });
+      }
+      const invUsed = inv.length;
+      const invMax = typeof INV_MAX === "number" ? INV_MAX : 60;
+      const facName = (typeof I === "object" && I && I[o.fac] && I[o.fac].n) ? String(I[o.fac].n) : "";
+      return {
+        ok: true,
+        charName: String(o.name || ""),
+        faction: facName,
+        shards: shards,
+        packed: packed,
+        invUsed: invUsed,
+        invMax: invMax,
+        freeSlots: Math.max(0, invMax - invUsed),
+        packRefused: packRefused
+      };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  packHkmpShards: async function (items) {
+    try {
+      if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof m9 !== "function") {
+        return { ok: false, error: "not_ready", packed: [], uids: [] };
+      }
+      if (window.localGameStorage && window.localGameStorage.frozen) {
+        return { ok: false, error: "frozen", packed: [], uids: [] };
+      }
+      if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+          (typeof localRewardPending === "function" && localRewardPending())) {
+        return { ok: false, error: "busy", packed: [], uids: [] };
+      }
+      const packRefused = typeof shardRefused === "function" ? String(shardRefused("pack-shards") || "") : "";
+      if (packRefused) {
+        return { ok: false, refused: true, error: packRefused, packed: [], uids: [] };
+      }
+      const list = Array.isArray(items) ? items : [];
+      const maxInv = typeof INV_MAX === "number" ? INV_MAX : 60;
+      const packed = [];
+      const uids = [];
+      let bagFull = false;
+      let lastErr = "";
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i];
+        if (!entry || !entry.name) continue;
+        if (o.inv.length >= maxInv) {
+          bagFull = true;
+          break;
+        }
+        const name = String(entry.name);
+        const have = typeof N === "function" ? (Number(N("shard", name)) || 0) : 0;
+        const req = Math.floor(Number(entry.count) || have);
+        const want = Math.min(have, 999, Math.max(0, req));
+        if (want < 1) continue;
+        const prevUids = new Set(o.inv.map((x) => x && String(x.uid)));
+        const res = typeof localEquipmentCommand === "function"
+          ? await localEquipmentCommand("pack-shards", [name, want], () => m9(name, want))
+          : m9(name, want);
+        if (!res || !res.ok) {
+          lastErr = String((res && (res.msg || res.error)) || "pack_failed");
+          break;
+        }
+        let found = o.inv.find((x) => x && x.pack && x.pack.k === "shard" && x.pack.n === name && !prevUids.has(String(x.uid)));
+        if (!found) {
+          for (let j = o.inv.length - 1; j >= 0; j--) {
+            const cand = o.inv[j];
+            if (cand && cand.pack && cand.pack.k === "shard" && cand.pack.n === name && !uids.includes(String(cand.uid))) {
+              found = cand;
+              break;
+            }
+          }
+        }
+        if (found) {
+          const uid = String(found.uid);
+          const cnt = Math.max(0, Math.floor(Number(found.pack.c) || want));
+          packed.push({ uid: uid, name: name, count: cnt });
+          uids.push(uid);
+        }
+        if (i + 1 < list.length) {
+          await new Promise((r) => setTimeout(r, 120));
+        }
+      }
+      return { ok: packed.length > 0 || !lastErr, packed: packed, uids: uids, bagFull: bagFull, error: lastErr };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err), packed: [], uids: [] };
+    }
+  },
+  unpackHkmpShards: async function () {
+    try {
+      if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof w9 !== "function") {
+        return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "not_ready" };
+      }
+      if (window.localGameStorage && window.localGameStorage.frozen) {
+        return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "frozen" };
+      }
+      if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+          (typeof localRewardPending === "function" && localRewardPending())) {
+        return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "busy" };
+      }
+      const targets = o.inv.filter((x) => x && x.pack && x.pack.k === "shard" && !x.lock);
+      let unpackedPacks = 0;
+      let unpackedShards = 0;
+      const items = [];
+      let lastErr = "";
+      for (let i = 0; i < targets.length; i++) {
+        const it = targets[i];
+        const pName = String(it.pack.n || "");
+        const pCnt = Math.max(0, Math.floor(Number(it.pack.c) || 0));
+        const res = typeof localEquipmentCommand === "function"
+          ? await localEquipmentCommand("open-shards", [it.uid], () => w9(it))
+          : w9(it);
+        if (!res || !res.ok) {
+          lastErr = String((res && (res.msg || res.error)) || "unpack_failed");
+          break;
+        }
+        unpackedPacks++;
+        unpackedShards += pCnt;
+        items.push({ name: pName, count: pCnt });
+        if (i + 1 < targets.length) {
+          await new Promise((r) => setTimeout(r, 120));
+        }
+      }
+      return {
+        ok: unpackedPacks > 0 || !lastErr,
+        unpackedPacks: unpackedPacks,
+        unpackedShards: unpackedShards,
+        items: items,
+        error: lastErr
+      };
+    } catch (err) {
+      return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: String(err && err.message ? err.message : err) };
+    }
   }
 };
 

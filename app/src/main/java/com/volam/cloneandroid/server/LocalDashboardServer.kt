@@ -472,6 +472,24 @@ class LocalDashboardServer(
             sendJson(out, 200, r)
             return
         }
+        if (method == "POST" && p == "/api/hkmp-shards/scan") {
+            val r = runBlocking { coordinator.scanHkmpShards() }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, 200, r)
+            return
+        }
+        if (method == "POST" && p == "/api/hkmp-shards/send") {
+            val r = runBlocking { coordinator.runHkmpShardTransfer() }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
+            return
+        }
+        if (method == "POST" && p == "/api/hkmp-shards/unpack") {
+            val r = runBlocking { coordinator.unpackMainHkmpShards() }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
+            return
+        }
         if (method == "POST" && p == "/api/sync/import-proxy-mapping") {
             try {
                 val r = coordinator.store.importProxyMappingFromPc(body)

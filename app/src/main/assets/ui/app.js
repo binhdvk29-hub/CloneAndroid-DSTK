@@ -9,6 +9,9 @@ let state = {
 
 let selId = null;
 let activeTab = 'auto';
+let hkmpFilterMode = 'all'; // 'all' | 'craftable'
+let hkmpFilterFaction = '';
+let hkmpBusy = false;
 try {
   const _params = new URLSearchParams(window.location.search || '');
   const _inspectAcc = (_params.get('inspectAcc') || '').trim();
@@ -1185,7 +1188,16 @@ function renderMailTab(body, acc) {
       </div>
       <div class="note" style="margin-top:4px;">Chỉ gửi/bán ngựa dư không khóa, không phải Thần Mã trong túi đồ. Không bao giờ rút loài duy nhất trong Mã Trường; acc nhận sẽ tự cất ngựa mới vào Mã Trường qua Server-Truth.</div>
     </fieldset>
+    <fieldset style="margin-top:8px;"><legend>👑 Mảnh HKMP (Kho acc Main &amp; Gom từ acc phụ)</legend>
+      <div class="form-row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+        <button type="button" class="sm" id="btnScanHkmpShards">🔍 Quét mảnh HKMP</button>
+        <button type="button" class="sm" id="btnSendHkmpShards" style="font-weight:600;">📦 Đóng gói &amp; Gửi hết về Main</button>
+        <button type="button" class="sm" id="btnUnpackMainHkmp">📂 Main nhận &amp; mở gói</button>
+      </div>
+      <div id="hkmpShardBox">${renderHkmpShardBoxHtml(state.hkmpShards)}</div>
+    </fieldset>
   `;
+  bindHkmpShardEvents();
   const hBtn = document.getElementById('btnRunHorseShare');
   if (hBtn) {
     hBtn.onclick = async () => {
@@ -1201,6 +1213,195 @@ function renderMailTab(body, acc) {
         alert(e.message);
       } finally {
         hBtn.disabled = false;
+      }
+    };
+  }
+}
+
+function renderHkmpShardBoxHtml(report) {
+  if (!report || !report.ok) {
+    return '<div class="note">Nhấn <b>🔍 Quét mảnh HKMP</b> để xem danh sách mảnh acc Main đang giữ và mảnh chờ gom trên các acc phụ. Khi bấm <b>📦 Đóng gói &amp; Gửi hết về Main</b>, app sẽ tự đóng gói (theo số ô túi trống), gửi toàn bộ về Main, rồi Main tự nhận &amp; mở gói vào kho mảnh.</div>';
+  }
+  const t = report.totals || {};
+  const mainAcc = report.mainAccount || null;
+  const mainName = mainAcc ? (mainAcc.charName || mainAcc.username || 'Main') : 'Main';
+  const mainOnline = Boolean(mainAcc && mainAcc.online);
+  const scanTime = report.scannedAt ? new Date(report.scannedAt).toLocaleTimeString('vi-VN') : '';
+  const allMain = Array.isArray(report.mainShards) ? report.mainShards : [];
+  const allClone = Array.isArray(report.cloneShards) ? report.cloneShards : [];
+  const accList = Array.isArray(report.accounts) ? report.accounts : [];
+
+  const factionsSet = new Set();
+  for (const x of allMain) if (x.faction) factionsSet.add(x.faction);
+  for (const x of allClone) if (x.faction) factionsSet.add(x.faction);
+  const factions = Array.from(factionsSet).sort((a, b) => a.localeCompare(b, 'vi'));
+
+  const filterRow = (item, isClone) => {
+    if (hkmpFilterFaction && String(item.faction || '') !== hkmpFilterFaction) return false;
+    if (hkmpFilterMode === 'craftable') {
+      return isClone ? Boolean(item.combinedCraftable) : Boolean(item.craftable || item.combinedCraftable);
+    }
+    return true;
+  };
+  const mainRows = allMain.filter((x) => filterRow(x, false));
+  const cloneRows = allClone.filter((x) => filterRow(x, true));
+
+  const offlineAccs = accList.filter((a) => !a.online).map((a) => a.charName || a.username);
+  const refusedAccs = accList.filter((a) => a.online && a.packRefused).map((a) => `${a.charName || a.username}: ${a.packRefused}`);
+
+  const facOpts = ['<option value="">Tất cả môn phái</option>']
+    .concat(factions.map((f) => `<option value="${esc(f)}" ${hkmpFilterFaction === f ? 'selected' : ''}>${esc(f)}</option>`))
+    .join('');
+
+  const mainTableHtml = mainRows.length > 0
+    ? `<table style="width:100%;border-collapse:collapse;font-size:11px;margin-top:4px;">
+        <thead><tr style="text-align:left;border-bottom:1px solid #d5dbe3;">
+          <th style="padding:3px;">Tên món</th>
+          <th style="padding:3px;">Phái</th>
+          <th style="padding:3px;text-align:right;">Main có</th>
+        </tr></thead>
+        <tbody>${mainRows.map((x) => {
+          const badge = x.craftable
+            ? ` <span style="color:#0a7d32;font-weight:700;">✅${x.craftableSets > 1 ? ` ×${x.craftableSets}` : ''}</span>`
+            : (x.combinedCraftable ? ` <span style="color:#b45309;font-weight:600;">(gom đủ)</span>` : '');
+          const cloneTag = x.cloneCount > 0 ? ` <span style="color:#2563eb;font-size:10px;">+${x.cloneCount}p</span>` : '';
+          const packTag = x.packedCount > 0 ? ` <span style="color:#7c3aed;font-size:10px;">(${x.packedCount}g)</span>` : '';
+          return `<tr style="border-bottom:1px solid #eef1f5;">
+            <td style="padding:3px;${x.craftable ? 'font-weight:600;' : ''}">${esc(x.name)}${badge}</td>
+            <td style="padding:3px;color:#555;">${esc(x.faction || '-')}</td>
+            <td style="padding:3px;text-align:right;white-space:nowrap;"><b>${x.totalCount}</b>/${x.cost || '?'}${packTag}${cloneTag}</td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table>`
+    : `<div class="note" style="margin-top:4px;">${mainOnline ? 'Không có mảnh HKMP nào phù hợp bộ lọc trong kho acc Main.' : '⚠️ Acc Main hiện đang Offline — bật chạy Main để đọc kho mảnh chính xác.'}</div>`;
+
+  const cloneTableHtml = cloneRows.length > 0
+    ? `<table style="width:100%;border-collapse:collapse;font-size:11px;margin-top:4px;">
+        <thead><tr style="text-align:left;border-bottom:1px solid #d5dbe3;">
+          <th style="padding:3px;">Món (Phái)</th>
+          <th style="padding:3px;text-align:right;">Phụ</th>
+          <th style="padding:3px;">Acc</th>
+          <th style="padding:3px;text-align:right;">Gom</th>
+        </tr></thead>
+        <tbody>${cloneRows.map((x) => {
+          const detail = (x.holders || []).map((h) => `${esc(h.charName || h.username)}:${h.totalCount}${h.packedCount > 0 ? `(${h.packedCount}g)` : ''}${h.packRefused ? '⛔' : ''}`).join(', ');
+          const sauGom = `${x.combinedTotal}/${x.cost || '?'}${x.combinedCraftable ? ' ✅' : ''}`;
+          return `<tr style="border-bottom:1px solid #eef1f5;">
+            <td style="padding:3px;">${esc(x.name)} <span style="color:#666;font-size:10px;">(${esc(x.faction || '-')})</span></td>
+            <td style="padding:3px;text-align:right;"><b>${x.cloneTotal}</b></td>
+            <td style="padding:3px;font-size:10px;color:#444;">${detail}</td>
+            <td style="padding:3px;text-align:right;white-space:nowrap;${x.combinedCraftable ? 'color:#0a7d32;font-weight:700;' : ''}">${sauGom}</td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table>`
+    : '<div class="note" style="margin-top:4px;">✅ Các acc phụ online hiện không có mảnh HKMP chờ gom.</div>';
+
+  return `
+    <div style="font-size:11px;padding:6px;background:#f4f7fb;border:1px solid #d8e0ec;border-radius:4px;margin-bottom:6px;">
+      <div><b>Lúc ${esc(scanTime)}</b> · ON: <b>${t.onlineCount || 0}/${t.totalCount || 0}</b> · Main (<b>${esc(mainName)}</b>): ${mainOnline ? '<span style="color:#0a7d32;">ON</span>' : '<span style="color:#b91c1c;">OFF</span>'} · Kho Main: <b>${t.mainShardsTotal || 0}</b> mảnh (${t.mainUniqueCount || 0} món, <b style="color:#0a7d32;">${t.mainCraftableCount || 0} đủ</b>) · Phụ: <b>${t.cloneShardsTotal || 0}</b> mảnh</div>
+      ${offlineAccs.length ? `<div style="color:#b45309;margin-top:2px;">⚠️ OFF: ${esc(offlineAccs.join(', '))}</div>` : ''}
+      ${refusedAccs.length ? `<div style="color:#b91c1c;margin-top:2px;">⛔ Server từ chối: ${esc(refusedAccs.join(' | '))}</div>` : ''}
+    </div>
+    <div class="form-row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+      <select id="hkmpFilterMode" style="flex:1;min-width:110px;">
+        <option value="all" ${hkmpFilterMode === 'all' ? 'selected' : ''}>Tất cả món</option>
+        <option value="craftable" ${hkmpFilterMode === 'craftable' ? 'selected' : ''}>✅ Đủ ghép</option>
+      </select>
+      <select id="hkmpFilterFaction" style="flex:1;min-width:130px;">${facOpts}</select>
+    </div>
+    <div style="font-weight:600;font-size:11px;margin-top:4px;">👑 Kho mảnh Main (${esc(mainName)}) — ${mainRows.length}/${allMain.length} món</div>
+    <div style="max-height:220px;overflow:auto;border:1px solid #e2e8f0;border-radius:4px;padding:2px 4px;background:#fff;">${mainTableHtml}</div>
+    <div style="font-weight:600;font-size:11px;margin-top:8px;">📦 Mảnh trên acc phụ — ${cloneRows.length}/${allClone.length} món</div>
+    <div style="max-height:180px;overflow:auto;border:1px solid #e2e8f0;border-radius:4px;padding:2px 4px;background:#fff;">${cloneTableHtml}</div>
+  `;
+}
+
+function refreshHkmpShardBox() {
+  const box = document.getElementById('hkmpShardBox');
+  if (!box) return;
+  box.innerHTML = renderHkmpShardBoxHtml(state.hkmpShards);
+  const fMode = document.getElementById('hkmpFilterMode');
+  const fFac = document.getElementById('hkmpFilterFaction');
+  if (fMode) fMode.onchange = () => { hkmpFilterMode = fMode.value || 'all'; refreshHkmpShardBox(); };
+  if (fFac) fFac.onchange = () => { hkmpFilterFaction = fFac.value || ''; refreshHkmpShardBox(); };
+}
+
+function bindHkmpShardEvents() {
+  const fMode = document.getElementById('hkmpFilterMode');
+  const fFac = document.getElementById('hkmpFilterFaction');
+  if (fMode) fMode.onchange = () => { hkmpFilterMode = fMode.value || 'all'; refreshHkmpShardBox(); };
+  if (fFac) fFac.onchange = () => { hkmpFilterFaction = fFac.value || ''; refreshHkmpShardBox(); };
+
+  const scanBtn = document.getElementById('btnScanHkmpShards');
+  const sendBtn = document.getElementById('btnSendHkmpShards');
+  const unpackBtn = document.getElementById('btnUnpackMainHkmp');
+  const setBusy = (busy) => {
+    hkmpBusy = busy;
+    if (scanBtn) scanBtn.disabled = busy;
+    if (sendBtn) sendBtn.disabled = busy;
+    if (unpackBtn) unpackBtn.disabled = busy;
+  };
+  setBusy(hkmpBusy);
+
+  if (scanBtn) {
+    scanBtn.onclick = async () => {
+      setBusy(true);
+      const oldTxt = scanBtn.textContent;
+      scanBtn.textContent = 'Đang quét...';
+      try {
+        const r = await api('/api/hkmp-shards/scan', 'POST');
+        state.hkmpShards = r;
+        refreshHkmpShardBox();
+        const t = r.totals || {};
+        toast(`👑 Đã quét: Main có ${t.mainShardsTotal || 0} mảnh (${t.mainCraftableCount || 0} đủ ghép), phụ có ${t.cloneShardsTotal || 0} mảnh.`);
+      } catch (e) {
+        alert(e.message);
+      } finally {
+        scanBtn.textContent = oldTxt;
+        setBusy(false);
+      }
+    };
+  }
+  if (sendBtn) {
+    sendBtn.onclick = async () => {
+      setBusy(true);
+      const oldTxt = sendBtn.textContent;
+      sendBtn.textContent = 'Đang đóng gói & gửi...';
+      try {
+        const r = await api('/api/hkmp-shards/send', 'POST');
+        if (r.report) state.hkmpShards = r.report;
+        refreshHkmpShardBox();
+        const skipNote = Array.isArray(r.skipped) && r.skipped.length ? ` (bỏ qua ${r.skipped.length} acc)` : '';
+        if (r.sentPacks > 0 || r.unpackedPacks > 0) {
+          toast(`👑 Xong: gửi ${r.sentPacks} gói (${r.sentShards} mảnh) về ${r.targetMain}; Main mở ${r.unpackedPacks} gói (+${r.unpackedShards} mảnh)${skipNote}!`);
+        } else {
+          toast(`Không có mảnh HKMP nào trên acc phụ online để gửi${skipNote}.`);
+        }
+      } catch (e) {
+        alert(e.message);
+      } finally {
+        sendBtn.textContent = oldTxt;
+        setBusy(false);
+      }
+    };
+  }
+  if (unpackBtn) {
+    unpackBtn.onclick = async () => {
+      setBusy(true);
+      const oldTxt = unpackBtn.textContent;
+      unpackBtn.textContent = 'Đang mở gói...';
+      try {
+        const r = await api('/api/hkmp-shards/unpack', 'POST');
+        if (r.report) state.hkmpShards = r.report;
+        refreshHkmpShardBox();
+        toast(r.unpackedPacks > 0 || r.claimed > 0
+          ? `📂 Main đã nhận ${r.claimed || 0} thư & mở ${r.unpackedPacks || 0} gói (+${r.unpackedShards || 0} mảnh)!`
+          : 'Không có thư / gói mảnh HKMP mới trên acc Main.');
+      } catch (e) {
+        alert(e.message);
+      } finally {
+        unpackBtn.textContent = oldTxt;
+        setBusy(false);
       }
     };
   }

@@ -1019,6 +1019,10 @@ open class BaseSlotWorkerService : Service() {
             "horseSnapshot" -> "(async function(){if(!window.__VLM_EXTRAS__||!window.__VLM_EXTRAS__.getHorseSnapshot)return {ok:false,error:'no_bridge'};try{if(window.__VLM_EXTRAS__.stashNewHorses)await window.__VLM_EXTRAS__.stashNewHorses();}catch(_){}return window.__VLM_EXTRAS__.getHorseSnapshot();})()"
             "sendHorseMail" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.sendMail ? await window.__VLM_EXTRAS__.sendMail(${payloadObj}) : {ok:false,error:'no_bridge'}"
             "claimHorseMail" -> "(async function(){const r=await (${JsScripts.buildMainClaimMailScript(humanize = true, maxPerCall = 10)});try{if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.stashNewHorses)await window.__VLM_EXTRAS__.stashNewHorses();}catch(_){}return {ok:true,claim:r};})()"
+            "hkmpSnapshot" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.getHkmpShardSnapshot ? await window.__VLM_EXTRAS__.getHkmpShardSnapshot() : {ok:false,error:'no_bridge'}"
+            "packHkmpShards" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.packHkmpShards ? await window.__VLM_EXTRAS__.packHkmpShards(${payloadObj.optJSONArray("items") ?: org.json.JSONArray()}) : {ok:false,error:'no_bridge',packed:[],uids:[]}"
+            "unpackHkmpShards" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.unpackHkmpShards ? await window.__VLM_EXTRAS__.unpackHkmpShards() : {ok:false,unpackedPacks:0,unpackedShards:0,error:'no_bridge'}"
+            "claimMainHkmpMail" -> "(async function(){const r=await (${JsScripts.buildMainClaimMailScript(humanize = false, maxPerCall = 20)});let u={ok:true,unpackedPacks:0,unpackedShards:0};try{if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.unpackHkmpShards)u=await window.__VLM_EXTRAS__.unpackHkmpShards();}catch(_){}return {ok:true,claim:r,unpack:u};})()"
             else -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.getSnapshot() : {ok:false,error:'no_bridge'}"
         }
         val js = "(async function(){try{return $jsExpr;}catch(e){return {ok:false,error:String(e)};}})();"
