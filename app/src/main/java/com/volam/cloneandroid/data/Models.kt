@@ -602,6 +602,8 @@ data class DailyProgress(
     val towerFloorDate: String = "",
     val towerStartFloorToday: Int = -1,
     val towerAbsFloor: Int = 0,
+    val towerServerCappedDate: String = "",
+    val towerServerCapCount: Int = 0,
     val lastUyThacAt: Long = 0L,
     val bossAvgSec: Int = 0,
     val bossLastSec: Int = 0,
@@ -628,6 +630,8 @@ data class DailyProgress(
         put("towerFloorDate", towerFloorDate)
         put("towerStartFloorToday", towerStartFloorToday)
         put("towerAbsFloor", towerAbsFloor)
+        put("towerServerCappedDate", towerServerCappedDate)
+        put("towerServerCapCount", towerServerCapCount)
         put("lastUyThacAt", lastUyThacAt)
         put("bossAvgSec", bossAvgSec)
         put("bossLastSec", bossLastSec)
@@ -673,6 +677,8 @@ data class DailyProgress(
                 towerFloorDate = obj.optString("towerFloorDate", ""),
                 towerStartFloorToday = if (obj.has("towerStartFloorToday") && !obj.isNull("towerStartFloorToday")) obj.optInt("towerStartFloorToday", -1) else -1,
                 towerAbsFloor = obj.optInt("towerAbsFloor", 0).coerceAtLeast(0),
+            towerServerCappedDate = obj.optString("towerServerCappedDate", ""),
+            towerServerCapCount = obj.optInt("towerServerCapCount", 0).coerceAtLeast(0),
                 lastUyThacAt = obj.optLong("lastUyThacAt", 0L).coerceAtLeast(0L),
                 bossAvgSec = obj.optInt("bossAvgSec", 0).coerceAtLeast(0),
                 bossLastSec = obj.optInt("bossLastSec", 0).coerceAtLeast(0),

@@ -461,7 +461,20 @@ function formatShortAction(rawAction, rt = {}, tel = {}) {
     const mm = raw.match(/(\d+p)/i);
     return mm ? `Rời LT (${mm[1]})` : 'Rời LT';
   }
-  if (low.includes('leo tháp') || low.includes('trong tháp') || (low.includes('tháp') && !low.includes('nghỉ kẹt'))) return 'LT';
+  if (low.includes('chuyển luyện công')) return 'LC';
+  if (low.includes('luyện công') || low.includes('chọn map') || low.includes('quanh điểm')) {
+    const mapColon = raw.match(/:\s*([^)·]+)/);
+    if (mapColon && mapColon[1]) return `LC · ${mapColon[1].trim()}`;
+    const mapParen = raw.match(/\(([^)]+)\)/);
+    if (mapParen && mapParen[1]) {
+      const inside = mapParen[1].trim();
+      if (!/tự đổi|bãi tối ưu/i.test(inside)) return `LC · ${inside}`;
+      const mz = inside.match(/Map\s*\d+/i);
+      if (mz) return `LC · ${mz[0]}`;
+    }
+    return 'LC';
+  }
+  if ((low.includes('leo tháp') || low.includes('trong tháp') || (low.includes('tháp') && !low.includes('nghỉ kẹt') && !low.includes('nghỉ tháp') && !low.includes('đủ '))) && !low.includes('luyện công')) return 'LT';
   if (low.includes('boss tuần')) {
     if (low.includes('rương')) return 'BT · Rương';
     const bm = raw.match(/(\d+\/\d+)/);
@@ -488,18 +501,6 @@ function formatShortAction(rawAction, rt = {}, tel = {}) {
   if (low.includes('dã tẩu')) {
     const qm = raw.match(/(\d+\/\d+)/);
     return qm ? `DT ${qm[1]}` : 'DT';
-  }
-  if (low.includes('luyện công') || low.includes('chọn map') || low.includes('quanh điểm')) {
-    const mapColon = raw.match(/:\s*([^)·]+)/);
-    if (mapColon && mapColon[1]) return `LC · ${mapColon[1].trim()}`;
-    const mapParen = raw.match(/\(([^)]+)\)/);
-    if (mapParen && mapParen[1]) {
-      const inside = mapParen[1].trim();
-      if (!/tự đổi|bãi tối ưu/i.test(inside)) return `LC · ${inside}`;
-      const mz = inside.match(/Map\s*\d+/i);
-      if (mz) return `LC · ${mz[0]}`;
-    }
-    return 'LC';
   }
   if (low.includes('knb') && low.includes('đổi')) {
     const km = raw.match(/\+?\d+\s*KNB/i);

@@ -1069,6 +1069,18 @@ class CoordinatorService : Service() {
             return
         }
 
+        if (tel.optBoolean("towerDailyCapped", false)) {
+            val capCnt = maxOf(500, tel.optInt("towerDailyCapCount", 500))
+            if (acc == null || acc.dailyProgress.towerServerCappedDate != vnDate || acc.dailyProgress.towerServerCapCount < capCnt) {
+                store.updateAccountTowerMetrics(
+                    accId = accountId,
+                    serverCappedDate = vnDate,
+                    serverCapCount = capCnt,
+                    nowMs = now
+                )
+            }
+        }
+
         val deltaFromStart = if (rawAbs > 0 && rt.towerStartFloorToday >= 0) {
             (rawAbs - rt.towerStartFloorToday).coerceAtLeast(0)
         } else 0
@@ -1984,6 +1996,10 @@ class CoordinatorService : Service() {
         if (startFloor > 0) {
             obj.put("_towerStartFloorToday", startFloor)
             obj.put("_towerFloorDate", vnDate)
+        }
+        if (acc.dailyProgress.towerServerCappedDate == vnDate) {
+            obj.put("_towerServerCappedDate", vnDate)
+            obj.put("_towerServerCapCount", maxOf(500, acc.dailyProgress.towerServerCapCount))
         }
         return obj
     }

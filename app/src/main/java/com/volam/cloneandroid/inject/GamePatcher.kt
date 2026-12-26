@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p50"
+    private const val PATCHER_CACHE_VER = "p51"
 
     private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
 
@@ -1162,10 +1162,34 @@ window.__VLM_GAME_STATE__ = {
       vuotAiCode: String((vaLive && vaLive.code) || ""),
       vuotAiChests: Number(vaLive && vaLive.chests) || 0,
       vuotAiKeys: Number(vaLive && vaLive.keys) || 0,
-      towerDailyCapped: Boolean(
-        window.__VLM_TOWER_DAILY_CAPPED__ &&
-        window.__VLM_TOWER_DAILY_CAPPED__.day === new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
-      ),
+      towerDailyCapped: Boolean((() => {
+        const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+        if (window.__VLM_TOWER_DAILY_CAPPED__ && window.__VLM_TOWER_DAILY_CAPPED__.day === __day) return true;
+        try {
+          const __cid = String((typeof o !== "undefined" && o && (o.characterId || o.name)) || "default");
+          const __raw = localStorage.getItem("vlm_tower_srv_cap_v1_" + __cid);
+          if (__raw) {
+            const __p = JSON.parse(__raw);
+            if (__p && __p.day === __day) { window.__VLM_TOWER_DAILY_CAPPED__ = __p; return true; }
+          }
+        } catch {}
+        return false;
+      })()),
+      towerDailyCapCount: Number((() => {
+        const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+        if (window.__VLM_TOWER_DAILY_CAPPED__ && window.__VLM_TOWER_DAILY_CAPPED__.day === __day) {
+          return Number(window.__VLM_TOWER_DAILY_CAPPED__.count) || 500;
+        }
+        try {
+          const __cid = String((typeof o !== "undefined" && o && (o.characterId || o.name)) || "default");
+          const __raw = localStorage.getItem("vlm_tower_srv_cap_v1_" + __cid);
+          if (__raw) {
+            const __p = JSON.parse(__raw);
+            if (__p && __p.day === __day) return Number(__p.count) || 500;
+          }
+        } catch {}
+        return 0;
+      })()),
       posX: posX,
       posY: posY,
       totalKills: totalKills,
@@ -1995,33 +2019,55 @@ function __vlmPickSafeReflectSkill() {
     const leechVal = (P ? Number(P.leech) : 0) || 0;
     const actives = (P && Array.isArray(P.actives)) ? P.actives : [];
     const SK_1X_IDS = new Set([10, 29, 34, 45, 63, 65, 80, 85, 99, 102, 119, 122, 135, 145, 153, 155, 169]);
+    const SK_3X_IDS = new Set([31, 35, 37, 47, 50, 54, 64, 68, 82, 105, 113, 138, 139, 140, 158, 164, 172, 272, 317, 385]);
     const tier1xClean = [];
     const tier1xAny = [];
+    const tier3xSafe = [];
     const tierSingleOther = [];
 
     for (const sk of actives) {
       if (!sk || sk.id == null || sk.id === "basic") continue;
       const sid = Number(sk.id);
+      const normId = Number.isFinite(sid) ? sid : sk.id;
       const meta = (typeof T !== "undefined" && T) ? T[sk.id] : null;
       if (meta && typeof E3 === "function" && !E3(meta, mounted)) continue;
+      if (meta && typeof te === "function" && te(meta)) continue;
       const req = Number((meta && meta.req) || sk.req || 0) || 0;
+      const form = (meta && meta.form != null) ? Number(meta.form) : -1;
       const is1x = SK_1X_IDS.has(sid) || (req > 0 && req <= 15);
+      const is3x = !is1x && (SK_3X_IDS.has(sid) || (req >= 20 && req <= 35));
       const geo = sk.geo || (meta && meta.geo) || null;
-      const isSelfOrWall = Boolean(sk.around || (meta && meta.form === 7) || (geo && (geo.k === "self" || geo.k === "wall")));
+      const isSelfOrWall = Boolean(sk.around || form === 7 || (geo && (geo.k === "self" || geo.k === "wall")));
       const nMis = Math.max(1, Number(sk.nMis) || Number(meta && meta.childN) || 1);
       const rawTargets = Math.max(1, Number(sk.targets) || 1, nMis);
-      const isHeavyAoe = Boolean(isSelfOrWall || (!is1x && geo && (geo.pierce || geo.k === "spot")));
-      const estTargets = is1x && !isSelfOrWall && nMis <= 1 ? 1 : (isHeavyAoe ? 6 : (rawTargets * (sk.ev ? 2 : 1)));
+      const isSpot = Boolean(form === 6 || (geo && geo.k === "spot"));
+      const isHeavyAoe = Boolean(isSelfOrWall || (!is1x && !is3x && geo && (geo.pierce || geo.k === "spot")));
+      const estTargets = (is1x && !isSelfOrWall && nMis <= 1)
+        ? 1
+        : (is3x && isSpot ? 3 : (isHeavyAoe ? 6 : (rawTargets * (sk.ev ? 2 : 1))));
       const isPoison = Number((sk.parts && sk.parts.poison) || (meta && meta.parts && meta.parts.poison) || 0) > 0;
       const hasLeech = Boolean((sk.wpn || sk.basic || (meta && meta.wpn)) && leechVal >= 3);
       const dps = Number(sk.dps) || 0;
-      const isSafe1x = Boolean(is1x && !isSelfOrWall && nMis <= 1);
-      const cand = { id: sk.id, estTargets, isPoison, hasLeech, dps, isSafe1x, is1x };
-      if (isSafe1x) {
+      const name = String(sk.n || (meta && meta.n) || normId);
+      const cand = {
+        id: normId,
+        name: name,
+        tier: is1x ? "1x" : (is3x ? "3x" : "other"),
+        estTargets: estTargets,
+        isPoison: isPoison,
+        hasLeech: hasLeech,
+        dps: dps,
+        isSafe1x: Boolean((is1x && !isSelfOrWall && nMis <= 1) || (is3x && !isSelfOrWall && !isSpot && nMis <= 1)),
+        is1x: is1x,
+        is3x: is3x
+      };
+      if (is1x && !isSelfOrWall && nMis <= 1) {
         tier1xClean.push(cand);
-      } else if (is1x) {
+      } else if (is1x && !isSelfOrWall) {
         tier1xAny.push(cand);
-      } else if (!isHeavyAoe && estTargets <= 2 && !isPoison) {
+      } else if (is3x && !isSelfOrWall && nMis <= 2) {
+        tier3xSafe.push(cand);
+      } else if (!isSelfOrWall && !(geo && geo.pierce) && nMis <= 2 && estTargets <= 2 && !isPoison) {
         tierSingleOther.push(cand);
       }
     }
@@ -2039,22 +2085,48 @@ function __vlmPickSafeReflectSkill() {
       tier1xAny.sort((a, b) => (a.estTargets - b.estTargets) || (b.dps - a.dps));
       return tier1xAny[0];
     }
+    if (tier3xSafe.length) {
+      tier3xSafe.sort((a, b) => (a.estTargets - b.estTargets) || (Number(b.hasLeech) - Number(a.hasLeech)) || (b.dps - a.dps));
+      return tier3xSafe[0];
+    }
     if (tierSingleOther.length) {
       tierSingleOther.sort((a, b) => (Number(b.hasLeech) - Number(a.hasLeech)) || (b.dps - a.dps));
       return tierSingleOther[0];
     }
     return {
       id: "basic",
+      name: "Đánh thường",
+      tier: "basic",
       estTargets: 1,
       isPoison: false,
       hasLeech: leechVal >= 3,
       dps: Number(P && P.basic && P.basic.dps) || 0,
       isSafe1x: true,
-      is1x: false
+      is1x: false,
+      is3x: false
     };
   } catch {
-    return { id: "basic", estTargets: 1, isPoison: false, hasLeech: false, dps: 0, isSafe1x: true, is1x: false };
+    return { id: "basic", name: "Đánh thường", tier: "basic", estTargets: 1, isPoison: false, hasLeech: false, dps: 0, isSafe1x: true, is1x: false, is3x: false };
   }
+}
+
+function __vlmApplyMainSkill(skillId, st) {
+  const wantId = skillId === "basic" ? "basic" : Number(skillId);
+  const curPMainId = (typeof l !== "undefined" && l && l.P && l.P.main) ? l.P.main.id : undefined;
+  const changed = o.rot !== false || o.mainLock !== true || o.main !== wantId || curPMainId !== wantId;
+  o.rot = false;
+  o.main = wantId;
+  o.mainLock = true;
+  if (changed) {
+    l.dirty = true;
+    if (typeof D0 === "function") D0();
+    const nowMs = Date.now();
+    if (st && nowMs - (st.lastSkillUiAt || 0) >= 400) {
+      st.lastSkillUiAt = nowMs;
+      if (typeof Zn === "function") Zn();
+    }
+  }
+  return changed;
 }
 
 function __vlmVaOrigKey() {
@@ -2106,7 +2178,7 @@ function __vlmCommitSkillUi() {
     if (typeof l !== "undefined" && l) l.dirty = true;
     if (typeof D0 === "function") D0();
     if (typeof Zn === "function") Zn();
-    if (typeof ${'$'} === "function") ${'$'}();
+    if (typeof $ === "function") $();
   } catch {}
 }
 
@@ -2136,7 +2208,10 @@ function __vlmRestoreVuotAiState(unlockBasicFallback) {
         changed = true;
       }
       if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
-      if (typeof l !== "undefined" && l) l.__vlmVaState = null;
+      if (typeof l !== "undefined" && l) {
+        l.__vlmVaState = null;
+        l.__vlmVaReflectInfo = null;
+      }
       __vlmClearVaOrig();
       if (changed) __vlmCommitSkillUi();
       return changed;
@@ -2184,6 +2259,12 @@ function __vlmVuotAiCombatStep(dt) {
         pickedReflect: null,
         bestSingleReflect: null,
         vaHold: false,
+        vaHoldSince: 0,
+        vaHoldNoRetryUntil: 0,
+        moveStartedAt: 0,
+        moveCooldownUntil: 0,
+        lastSeenHitT: 0,
+        lastSkillUiAt: 0,
         lastPulseAt: 0
       } : {
         origPotHp: o.potHp,
@@ -2199,12 +2280,19 @@ function __vlmVuotAiCombatStep(dt) {
         pickedReflect: null,
         bestSingleReflect: null,
         vaHold: false,
+        vaHoldSince: 0,
+        vaHoldNoRetryUntil: 0,
+        moveStartedAt: 0,
+        moveCooldownUntil: 0,
+        lastSeenHitT: 0,
+        lastSkillUiAt: 0,
         lastPulseAt: 0
       };
       if (!saved) __vlmWriteVaOrig(st);
       l.__vlmVaState = st;
     }
 
+    // 1. Bắt buộc bơm máu Cửu Chuyển & tự buff trong Vượt Ải (game X9() giới hạn potHp <= 95%)
     o.potOff = false;
     o.potBuy = true;
     o.autoBuff = true;
@@ -2212,6 +2300,7 @@ function __vlmVuotAiCombatStep(dt) {
       o.potHp = Math.max(Number(st.origPotHp) || 0, targetPotHp);
     }
 
+    // 2. Tự đổi aura Nga Mi (nếu chưa học [712] Bế Nguyệt Phất Trần)
     const isEmei = o.fac === 4 || o.fac === "emei" || o.fac === "nm";
     const has712 = Boolean(o.sk && (o.sk[712] | 0) > 0);
     if (isEmei && !has712 && o.sk) {
@@ -2241,7 +2330,16 @@ function __vlmVuotAiCombatStep(dt) {
       (Number(meta.room.stageHp) / Number(meta.room.stageMaxHp)) <= 0.35
     );
 
-    if (followLeader && typeof v !== "undefined" && v && !(l.deadT > 0) && !(l.stunT > 0)) {
+    // 3. Theo Đội trưởng: Tách riêng Đánh Gần (áp sát tự do, KHÔNG kéo lùi) vs Đánh Xa (hình quạt có timeout)
+    const nowMsAll = Date.now();
+    if (typeof Y !== "undefined" && Y && Y.__vlmAutoTarget && Y.target && !st.vaHold) {
+      if (st.moveStartedAt > 0 && nowMsAll - st.moveStartedAt >= 1200) {
+        if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
+        st.moveStartedAt = 0;
+        st.moveCooldownUntil = nowMsAll + 1200;
+      }
+    }
+    if (followLeader && !st.vaHold && typeof v !== "undefined" && v && !(l.deadT > 0) && !(l.stunT > 0)) {
       const userMoving = (typeof Y !== "undefined" && Y && Y.active && Y.moved) ||
         (typeof T1 !== "undefined" && T1 && T1.v && (T1.v[0] || T1.v[1]));
       const isRoomLeader = Boolean(meta.room && meta.room.leader);
@@ -2257,57 +2355,104 @@ function __vlmVuotAiCombatStep(dt) {
             return mn.split(" · ")[0] === leaderName || mn.startsWith(leaderName + " ·");
           });
           if (leaderMate) {
-            const nonLeaders = meta.room.members
-              .filter((m) => m && !m.leader && m.name)
-              .map((m) => String(m.name).trim())
-              .sort();
-            const myName = String(o.name || "").trim();
-            let myIdx = nonLeaders.indexOf(myName);
-            if (myIdx < 0) {
-              let h = 0;
-              for (let i = 0; i < myName.length; i++) h = (h * 31 + myName.charCodeAt(i)) | 0;
-              myIdx = Math.abs(h) % 5;
-            }
-            const fanAngles = [-1.13, -0.56, 0, 0.56, 1.13];
-            const angle = fanAngles[myIdx % fanAngles.length];
+            const curSkill = (l.P && l.P.main) || null;
+            const skillReach = Number(curSkill && curSkill.rad) || 90;
+            const isMelee = Boolean((curSkill && curSkill.melee) || skillReach <= 140);
             const enemies = Array.isArray(l.enemies) ? l.enemies.filter((e) => e && !e.dead && Number.isFinite(e.x) && Number.isFinite(e.y)) : [];
-            let ux = 0, uy = 1;
-            if (enemies.length > 0) {
-              let sx = 0, sy = 0;
-              for (const e of enemies) { sx += e.x; sy += e.y; }
-              const mx = sx / enemies.length, my = sy / enemies.length;
-              const dx = leaderMate.x - mx, dy = leaderMate.y - my;
-              const dLen = Math.hypot(dx, dy) || 1;
-              ux = dx / dLen;
-              uy = dy / dLen;
+            let nearestEnemy = null;
+            let nearestEnemyDist = Infinity;
+            for (const e of enemies) {
+              const de = Math.hypot(e.x - v.x, e.y - v.y);
+              if (de < nearestEnemyDist) { nearestEnemyDist = de; nearestEnemy = e; }
             }
-            const rx = ux * Math.cos(angle) - uy * Math.sin(angle);
-            const ry = ux * Math.sin(angle) + uy * Math.cos(angle);
-            const radius = (isReflect && hpRatio < 0.45) ? 115 : 78;
-            let gx = leaderMate.x + rx * radius;
-            let gy = leaderMate.y + ry * radius;
-            if (typeof X0 === "function") {
-              const clamped = X0(gx, gy);
-              if (clamped && Number.isFinite(clamped[0]) && Number.isFinite(clamped[1])) {
-                gx = clamped[0];
-                gy = clamped[1];
+            const distToLeader = Math.hypot(leaderMate.x - v.x, leaderMate.y - v.y);
+            const ownActive = Boolean(typeof Y !== "undefined" && Y && Y.__vlmAutoTarget && Y.target);
+
+            if (isMelee) {
+              // Đánh gần (VĐ NKHN rad=90, v.v.): tuyệt đối KHÔNG kéo lùi ra sau Đội trưởng!
+              if (enemies.length > 0 && (distToLeader <= 260 || nearestEnemyDist <= 140)) {
+                if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
+              } else if (ownActive && (distToLeader <= 160 || nearestEnemyDist <= 130)) {
+                if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
+                st.moveCooldownUntil = nowMsAll + 800;
+              } else if ((distToLeader > 260 || (enemies.length === 0 && distToLeader > 110)) &&
+                         nowMsAll >= (st.moveCooldownUntil || 0)) {
+                let gx = leaderMate.x;
+                let gy = leaderMate.y;
+                if (typeof X0 === "function") {
+                  const cl = X0(gx, gy);
+                  if (cl && Number.isFinite(cl[0]) && Number.isFinite(cl[1])) { gx = cl[0]; gy = cl[1]; }
+                }
+                if (typeof wt !== "function" || wt(gx, gy)) {
+                  if (!ownActive) st.moveStartedAt = nowMsAll;
+                  if (typeof __vlmSetAuthMoveTarget === "function") __vlmSetAuthMoveTarget(gx, gy);
+                }
               }
-            }
-            if (typeof wt === "function" && !wt(gx, gy)) {
-              gx = leaderMate.x;
-              gy = leaderMate.y;
-            }
-            const distHero = Math.hypot(gx - v.x, gy - v.y);
-            if (distHero > 50) {
-              if (typeof __vlmSetAuthMoveTarget === "function") __vlmSetAuthMoveTarget(gx, gy);
-            } else if (distHero <= 28) {
-              if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
+            } else {
+              // Đánh xa (VĐ Khí / 155 / NĐ / NM): hình quạt 72px quanh Đội trưởng, luôn nằm trong tầm bắn
+              const nonLeaders = meta.room.members
+                .filter((m) => m && !m.leader && m.name)
+                .map((m) => String(m.name).trim())
+                .sort();
+              const myName = String(o.name || "").trim();
+              let myIdx = nonLeaders.indexOf(myName);
+              if (myIdx < 0) {
+                let h = 0;
+                for (let i = 0; i < myName.length; i++) h = (h * 31 + myName.charCodeAt(i)) | 0;
+                myIdx = Math.abs(h) % 5;
+              }
+              const fanAngles = [-1.13, -0.56, 0, 0.56, 1.13];
+              const angle = fanAngles[myIdx % fanAngles.length];
+              let ux = 0, uy = 1;
+              if (enemies.length > 0) {
+                let sx = 0, sy = 0;
+                for (const e of enemies) { sx += e.x; sy += e.y; }
+                const mx = sx / enemies.length, my = sy / enemies.length;
+                const dx = leaderMate.x - mx, dy = leaderMate.y - my;
+                const dLen = Math.hypot(dx, dy) || 1;
+                ux = dx / dLen;
+                uy = dy / dLen;
+              }
+              const rx = ux * Math.cos(angle) - uy * Math.sin(angle);
+              const ry = ux * Math.sin(angle) + uy * Math.cos(angle);
+              const radius = 72;
+              let gx = leaderMate.x + rx * radius;
+              let gy = leaderMate.y + ry * radius;
+              if (nearestEnemy) {
+                const maxSafeDist = Math.max(120, skillReach - 45);
+                const dGoalE = Math.hypot(gx - nearestEnemy.x, gy - nearestEnemy.y);
+                if (dGoalE > maxSafeDist) {
+                  const k = maxSafeDist / dGoalE;
+                  gx = nearestEnemy.x + (gx - nearestEnemy.x) * k;
+                  gy = nearestEnemy.y + (gy - nearestEnemy.y) * k;
+                }
+              }
+              if (typeof X0 === "function") {
+                const clamped = X0(gx, gy);
+                if (clamped && Number.isFinite(clamped[0]) && Number.isFinite(clamped[1])) {
+                  gx = clamped[0];
+                  gy = clamped[1];
+                }
+              }
+              if (typeof wt === "function" && !wt(gx, gy)) {
+                gx = leaderMate.x;
+                gy = leaderMate.y;
+              }
+              const distHero = Math.hypot(gx - v.x, gy - v.y);
+              if (ownActive && (distHero <= 35 || nowMsAll - (st.moveStartedAt || 0) >= 1000)) {
+                if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
+                st.moveCooldownUntil = nowMsAll + 1200;
+              } else if (distHero > 95 && nowMsAll >= (st.moveCooldownUntil || 0)) {
+                if (!ownActive) st.moveStartedAt = nowMsAll;
+                if (typeof __vlmSetAuthMoveTarget === "function") __vlmSetAuthMoveTarget(gx, gy);
+              }
             }
           }
         }
       }
     }
 
+    // 4. Chống phản dame Ải 27 (kích hoạt sớm từ cuối Ải 26 <=35% HP, ưu tiên 1x -> 3x -> đơn khác -> basic, gọi D0() tức thì)
     if (autoAntiReflect && (isReflect || isPreReflect)) {
       const ynKeys = (typeof Yn !== "undefined" && Yn) ? Object.keys(Yn) : ["69"];
       for (const k of ynKeys) {
@@ -2333,81 +2478,109 @@ function __vlmVuotAiCombatStep(dt) {
         st.pickedReflect = st.bestSingleReflect;
         st.reflectSwitched = true;
         __vlmWriteVaOrig(st);
-        o.rot = false;
-        o.main = st.pickedReflect.id;
-        o.mainLock = true;
-        l.dirty = true;
-      } else {
-        if (o.rot !== false) { o.rot = false; l.dirty = true; }
-        if (o.mainLock !== true) { o.mainLock = true; l.dirty = true; }
+        __vlmApplyMainSkill(st.pickedReflect.id, st);
+      } else if (!st.bestSingleReflect) {
+        st.bestSingleReflect = __vlmPickSafeReflectSkill();
+        st.pickedReflect = st.bestSingleReflect;
+        __vlmApplyMainSkill(st.pickedReflect.id, st);
       }
 
       if (isReflect && l.petPos && (Number(l.petPos.t) || 0) < 0.5) {
         l.petPos.t = 0.5;
       }
 
-      if (isReflect && hpRatio < 0.42) {
+      const bestCand = st.bestSingleReflect || { id: "basic", name: "Đánh thường", tier: "basic", estTargets: 1, hasLeech: Boolean(l.P && Number(l.P.leech) >= 3), isSafe1x: true };
+      const bestClean1x = Boolean(bestCand.isSafe1x && (Number(bestCand.estTargets) || 1) === 1);
+
+      // 4d. Chỉ hạ xuống "basic" khi máu tụt sâu <30% VÀ chiêu hiện tại không phải 1x đơn mục tiêu sạch; hồi >=45% trả lại ngay
+      if (isReflect && hpRatio < 0.30 && !bestClean1x) {
         if (o.main !== "basic") {
-          o.main = "basic";
-          o.mainLock = true;
-          st.pickedReflect = { id: "basic", estTargets: 1, isPoison: false, hasLeech: Boolean(l.P && Number(l.P.leech) >= 3), isSafe1x: true };
-          l.dirty = true;
+          st.pickedReflect = { id: "basic", name: "Đánh thường", tier: "basic", estTargets: 1, isPoison: false, hasLeech: Boolean(l.P && Number(l.P.leech) >= 3), isSafe1x: true };
+          __vlmApplyMainSkill("basic", st);
         }
-        st.vaHold = true;
-      } else if (isReflect && hpRatio >= 0.58 && o.main === "basic" && st.bestSingleReflect &&
-                 (st.bestSingleReflect.isSafe1x || st.bestSingleReflect.estTargets === 1) &&
-                 st.bestSingleReflect.id && st.bestSingleReflect.id !== "basic") {
-        o.main = st.bestSingleReflect.id;
-        o.mainLock = true;
-        st.pickedReflect = st.bestSingleReflect;
-        l.dirty = true;
+      } else if (!isReflect || hpRatio >= 0.45 || bestClean1x) {
+        st.pickedReflect = bestCand;
+        __vlmApplyMainSkill(bestCand.id, st);
       }
 
       if (isReflect) {
-        const picked = st.pickedReflect || { id: o.main, estTargets: 1, hasLeech: false, isSafe1x: false };
-        const singleClean = Boolean(picked.isSafe1x || (Number(picked.estTargets) || 1) === 1);
-        const holdBelow = (singleClean && picked.hasLeech) ? 0.38 : (singleClean ? 0.45 : 0.55);
-        const releaseAt = (singleClean && picked.hasLeech) ? 0.55 : (singleClean ? 0.62 : 0.72);
-        const potWaiting = Boolean(l.potCd && l.potCd.life > 0.05 && hpRatio < 0.48);
+        const picked = st.pickedReflect || bestCand;
+        const singleClean = Boolean(picked.isSafe1x && (Number(picked.estTargets) || 1) === 1);
+        const holdBelow = singleClean ? (picked.hasLeech ? 0.28 : 0.32) : 0.38;
+        const releaseAt = singleClean ? 0.45 : 0.52;
+        const potWaiting = Boolean(
+          l.potCd && l.potCd.life > 0.05 && hpRatio < 0.32 && !picked.hasLeech &&
+          (!st.vaHoldSince || nowMsAll - st.vaHoldSince < 600)
+        );
 
-        if (hpRatio < holdBelow) st.vaHold = true;
-        else if (hpRatio >= releaseAt) st.vaHold = false;
+        if (st.vaHold) {
+          if (hpRatio >= releaseAt || (st.vaHoldSince && nowMsAll - st.vaHoldSince >= 1500)) {
+            st.vaHold = false;
+            st.vaHoldSince = 0;
+            st.vaHoldNoRetryUntil = nowMsAll + 2500;
+            if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
+          }
+        } else if (hpRatio < holdBelow && nowMsAll >= (st.vaHoldNoRetryUntil || 0)) {
+          st.vaHold = true;
+          st.vaHoldSince = nowMsAll;
+          st.moveStartedAt = nowMsAll;
+        }
 
         if (st.vaHold || potWaiting) {
-          l.atkT = Math.max(Number(l.atkT) || 0, 0.25);
-          if (st.vaHold && typeof v !== "undefined" && v && !(l.deadT > 0) && Array.isArray(l.enemies)) {
+          if (st.vaHold && !st.vaHoldSince) st.vaHoldSince = nowMsAll;
+          l.atkT = Math.max(Number(l.atkT) || 0, 0.20);
+          if (st.vaHold && nowMsAll - (st.vaHoldSince || nowMsAll) < 700 &&
+              typeof v !== "undefined" && v && !(l.deadT > 0) && Array.isArray(l.enemies)) {
             const near = l.enemies.filter((e) => e && !e.dead && Number.isFinite(e.x) && Number.isFinite(e.y) && Math.hypot(e.x - v.x, e.y - v.y) < 115);
             if (near.length > 0 && typeof __vlmSetAuthMoveTarget === "function") {
               let sx = 0, sy = 0;
               for (const e of near) { sx += e.x; sy += e.y; }
               const dx = v.x - sx / near.length, dy = v.y - sy / near.length;
               const dLen = Math.hypot(dx, dy) || 1;
-              let kx = v.x + (dx / dLen) * 130, ky = v.y + (dy / dLen) * 130;
+              let kx = v.x + (dx / dLen) * 110, ky = v.y + (dy / dLen) * 110;
               if (typeof X0 === "function") {
                 const cl = X0(kx, ky);
                 if (cl && Number.isFinite(cl[0]) && Number.isFinite(cl[1])) { kx = cl[0]; ky = cl[1]; }
               }
               if (typeof wt !== "function" || wt(kx, ky)) __vlmSetAuthMoveTarget(kx, ky);
             }
+          } else if (st.vaHold && nowMsAll - (st.vaHoldSince || nowMsAll) >= 700) {
+            if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
           }
         } else {
-          const minGapMs = singleClean
-            ? (picked.hasLeech ? 200 : 260)
-            : Math.min(700, Math.max(360, (Number(picked.estTargets) || 2) * 180));
-          const nowMs = Date.now();
-          if ((Number(l.atkT) || 0) <= 0.05) {
-            const gap = nowMs - (st.lastPulseAt || 0);
-            if (gap < minGapMs) {
-              l.atkT = Math.max(Number(l.atkT) || 0, (minGapMs - gap) / 1000);
-            } else {
-              st.lastPulseAt = nowMs;
+          // Chỉ giãn nhịp NGAY SAU KHI thực sự xuất chiêu (l.tgtHitT tăng), KHÔNG bóp l.atkT khi đang chạy áp sát (l.moveTo != null)
+          const hitT = Number(l.tgtHitT) || 0;
+          if (hitT > (st.lastSeenHitT || 0)) {
+            st.lastSeenHitT = hitT;
+            if (!l.moveTo) {
+              const gapMs = singleClean
+                ? (hpRatio >= 0.60 ? 0 : (picked.hasLeech ? 160 : 200))
+                : Math.min(460, Math.max(360, (Number(picked.estTargets) || 2) * 130));
+              if (gapMs > 0) {
+                l.atkT = Math.max(Number(l.atkT) || 0, gapMs / 1000);
+              }
             }
           }
         }
+        l.__vlmVaReflectInfo = {
+          id: picked.id,
+          name: String(picked.name || picked.id),
+          tier: String(picked.tier || "basic"),
+          holding: Boolean(st.vaHold)
+        };
+      } else {
+        l.__vlmVaReflectInfo = {
+          id: bestCand.id,
+          name: String(bestCand.name || bestCand.id),
+          tier: String(bestCand.tier || "basic"),
+          holding: false
+        };
       }
     } else if (meta.stage > 0 && meta.stage !== 27 && meta.mode !== "reflect" && !isPreReflect) {
       st.vaHold = false;
+      st.vaHoldSince = 0;
       st.pickedReflect = null;
+      l.__vlmVaReflectInfo = null;
       if (o.auraOff && st.savedAuraOff) {
         for (const k of Object.keys(st.savedAuraOff)) o.auraOff[k] = st.savedAuraOff[k];
         st.savedAuraOff = null;
@@ -2548,6 +2721,8 @@ window.__VLM_VUOT_AI__ = {
         leechPct: leechVal,
         potHpPct: (typeof o !== "undefined" && o) ? (Number(o.potHp) || 0) : 0,
         antiReflectActive: Boolean(typeof l !== "undefined" && l && l.__vlmVaState && l.__vlmVaState.reflectSwitched && (meta.mode === "reflect" || meta.stage === 27)),
+        reflectSkillName: String((typeof l !== "undefined" && l && l.__vlmVaReflectInfo && l.__vlmVaReflectInfo.name) || ""),
+        reflectSkillTier: String((typeof l !== "undefined" && l && l.__vlmVaReflectInfo && l.__vlmVaReflectInfo.tier) || ""),
         mainSkillNow: String(curSkillId || ""),
         inTown: Boolean(typeof l !== "undefined" && l && l.town),
         mapName: String((typeof l !== "undefined" && l && l.town) ? "Biện Kinh" : ((typeof l !== "undefined" && l && l.zone && l.zone.n) || (typeof document !== "undefined" && document.getElementById("zoneName") && document.getElementById("zoneName").textContent) || "")),
@@ -3600,7 +3775,14 @@ var __vlmRestoreScrolls = function (saved) {
         val towerCapAnchor = "if (Number.isSafeInteger(outcome.towerDailyCapped)) {"
         val towerCapRepl =
             "if (Number.isSafeInteger(outcome.towerDailyCapped)) {\n" +
-            "    try { window.__VLM_TOWER_DAILY_CAPPED__ = { count: outcome.towerDailyCapped, day: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10), at: Date.now() }; } catch {}"
+            "    try {\n" +
+            "      const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);\n" +
+            "      const __cap = Number(outcome.towerDailyCapped) || 500;\n" +
+            "      const __rec = { count: __cap, day: __day, at: Date.now() };\n" +
+            "      window.__VLM_TOWER_DAILY_CAPPED__ = __rec;\n" +
+            "      const __cid = String((typeof o !== \"undefined\" && o && (o.characterId || o.name)) || \"default\");\n" +
+            "      localStorage.setItem(\"vlm_tower_srv_cap_v1_\" + __cid, JSON.stringify(__rec));\n" +
+            "    } catch {}"
         if (patched.contains(towerCapAnchor)) {
             patched = patched.replace(towerCapAnchor, towerCapRepl)
         }

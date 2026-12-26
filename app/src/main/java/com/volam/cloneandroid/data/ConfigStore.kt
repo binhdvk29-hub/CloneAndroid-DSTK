@@ -692,6 +692,8 @@ class ConfigStore(private val dataDir: File) {
         absFloor: Int? = null,
         startFloorToday: Int? = null,
         floorDate: String = "",
+        serverCappedDate: String = "",
+        serverCapCount: Int? = null,
         nowMs: Long = System.currentTimeMillis()
     ): Boolean = synchronized(lock) {
         val idx = accounts.indexOfFirst { it.id == accId }
@@ -744,6 +746,14 @@ class ConfigStore(private val dataDir: File) {
                 cur = cur.copy(towerAbsFloor = absFloor)
                 changed = true
             }
+        }
+        if (serverCappedDate.isNotBlank() && cur.towerServerCappedDate != serverCappedDate) {
+            cur = cur.copy(towerServerCappedDate = serverCappedDate)
+            changed = true
+        }
+        if (serverCapCount != null && serverCapCount > 0 && cur.towerServerCapCount != serverCapCount) {
+            cur = cur.copy(towerServerCapCount = serverCapCount)
+            changed = true
         }
         if (changed) {
             accounts[idx] = acc.copy(dailyProgress = cur)

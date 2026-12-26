@@ -1524,14 +1524,18 @@
     const effectiveBest = Math.max(curBestFl, Number(td.maxBest) || 0);
     const todayCount = (effectiveBest > 0 && td.startFloor > 0) ? Math.max(0, effectiveBest - td.startFloor) : 0;
     const limit = Math.max(0, Math.floor(Number(ap?.towerDailyLimit ?? 500) || 0));
-    const serverCapped = Boolean(live?.towerDailyCapped === true);
+    const serverCapCount = Math.max(Number(live?.towerDailyCapCount) || 0, Number(ap?._towerServerCapCount) || 0);
+    const serverCapped = Boolean(live?.towerDailyCapped === true || (ap && ap._towerServerCappedDate === vnDayKey));
+    const effectiveTodayCount = serverCapped
+      ? Math.max(todayCount, serverCapCount || limit || 500)
+      : todayCount;
     const reached = Boolean(
       ap?.afterDailyMode === 'tower' &&
       limit > 0 &&
-      (todayCount >= limit || serverCapped) &&
+      (effectiveTodayCount >= limit || serverCapped) &&
       ap?.towerAfterLimitMode !== 'keep'
     );
-    return { todayCount, limit, serverCapped, reached, td, tdKey };
+    return { todayCount: effectiveTodayCount, limit, serverCapped, serverCapCount, reached, td, tdKey };
   }
 
   // ==================== AUTOPILOT v622 ACTIONS ====================
@@ -3739,6 +3743,12 @@
     if (typeof c._towerFloorDate === 'string') {
       out._towerFloorDate = c._towerFloorDate.slice(0, 10);
     }
+    if (typeof c._towerServerCappedDate === 'string') {
+      out._towerServerCappedDate = c._towerServerCappedDate.slice(0, 10);
+    }
+    if (c._towerServerCapCount !== undefined) {
+      out._towerServerCapCount = Math.max(0, Math.floor(Number(c._towerServerCapCount) || 0));
+    }
     return out;
   }
 
@@ -3796,6 +3806,8 @@
           towerCurFloor: tCur,
           towerFloor: tFloor,
           towerMax: tMax,
+          towerDailyCapped: Boolean(live && live.towerDailyCapped),
+          towerDailyCapCount: (live && Number(live.towerDailyCapCount)) || 0,
           towerEnemyHpPct: (live && typeof live.towerEnemyHpPct === 'number') ? live.towerEnemyHpPct : -1,
           tokens: live && typeof live.tokens === 'number' ? live.tokens : null,
           inWorldBossArena: Boolean(live && live.inWorldBossArena),
