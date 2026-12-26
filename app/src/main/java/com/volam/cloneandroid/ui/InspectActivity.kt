@@ -104,6 +104,7 @@ class InspectActivity : Activity() {
     private var closedNotified: Boolean = false
     private var closeFinalized: Boolean = false
     private var autoStepAttempt: Int = 0
+    private var inspectLoadRetries: Int = 0
     private var autoInjected: Boolean = false
     private var storageSeeded: Boolean = false
     private var autoAdvanceRunnable: Runnable? = null
@@ -704,6 +705,56 @@ class InspectActivity : Activity() {
                 scheduleAutoAdvance(wv, username, password, charName)
             }
 
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame != true || isFinishing || closedNotified) return
+                val desc = error?.description?.toString().orEmpty().ifBlank { "Lỗi kết nối mạng/proxy" }
+                if (inspectLoadRetries < 1) {
+                    inspectLoadRetries++
+                    mainHandler.postDelayed({
+                        if (!isFinishing && !closedNotified) {
+                            try { view?.reload() } catch (_: Throwable) {}
+                        }
+                    }, 2500L)
+                    return
+                }
+                val msg = "⚠️ Lỗi tải game: $desc — bấm tải lại hoặc kiểm tra Proxy"
+                try {
+                    android.widget.Toast.makeText(this@InspectActivity, msg, android.widget.Toast.LENGTH_LONG).show()
+                } catch (_: Throwable) {}
+                try {
+                    val payload = JSONObject()
+                        .put("type", "log")
+                        .put("accountId", accountId)
+                        .put("data", msg)
+                        .toString()
+                    sendBroadcast(Intent(ACTION_INSPECT_BRIDGE).apply {
+                        setPackage(packageName)
+                        putExtra(EXTRA_ACCOUNT_ID, accountId)
+                        putExtra(EXTRA_BRIDGE_PAYLOAD, payload)
+                    })
+                } catch (_: Throwable) {}
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: android.webkit.RenderProcessGoneDetail?
+            ): Boolean {
+                try {
+                    android.widget.Toast.makeText(
+                        this@InspectActivity,
+                        "⚠️ Trình duyệt Xem bị hệ thống thu hồi RAM — đang đóng về chạy nền",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                } catch (_: Throwable) {}
+                closeAndReturnToHeadless()
+                return true
+            }
+
             override fun onReceivedHttpAuthRequest(
                 view: WebView?,
                 handler: HttpAuthHandler?,
@@ -721,7 +772,6 @@ class InspectActivity : Activity() {
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(wv, true)
-        try { WebStorage.getInstance().deleteAllData() } catch (_: Throwable) {}
         var loaded = false
         val proceedLoad = Runnable {
             if (loaded || isFinishing || closedNotified) return@Runnable

@@ -12,10 +12,16 @@ import java.util.concurrent.ConcurrentHashMap
 
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
-    private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p51"
+    private const val FRESH_TTL_MS = 90_000L
+    private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
+    private const val PATCHER_CACHE_VER = "p52"
 
-    private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
+    private class CachedEntry(
+        val bytes: ByteArray,
+        val cachedAt: Long,
+        val etag: String = "",
+        val lastModified: String = ""
+    )
 
     private val memCache = ConcurrentHashMap<String, CachedEntry>()
     private val fetchLock = Any()
@@ -34,36 +40,71 @@ object GamePatcher {
         }
     }
 
-    fun readCachedPatchedBytes(url: String, cacheDir: File? = null, nowMs: Long = System.currentTimeMillis()): ByteArray? {
+    private fun readEntry(url: String, cacheDir: File? = null, nowMs: Long = System.currentTimeMillis(), maxAgeMs: Long = FRESH_TTL_MS): CachedEntry? {
         val hit = memCache[url]
-        if (hit != null && (nowMs - hit.cachedAt) < CACHE_TTL_MS) {
-            return hit.bytes
+        if (hit != null && (nowMs - hit.cachedAt) < maxAgeMs) {
+            return hit
         }
         if (cacheDir != null) {
             try {
-                val f = File(File(cacheDir, "vlm_gamejs_cache"), "${cacheKey(url)}.js")
-                if (f.isFile && f.length() > 1024L && (nowMs - f.lastModified()) < CACHE_TTL_MS) {
-                    val bytes = f.readBytes()
-                    memCache[url] = CachedEntry(bytes, f.lastModified())
-                    return bytes
+                val dir = File(cacheDir, "vlm_gamejs_cache")
+                val key = cacheKey(url)
+                val f = File(dir, "$key.js")
+                if (f.isFile && f.length() > 1024L && (nowMs - f.lastModified()) < maxAgeMs) {
+                    val metaFile = File(dir, "$key.meta")
+                    var etag = ""
+                    var lm = ""
+                    if (metaFile.isFile) {
+                        val lines = metaFile.readLines(Charsets.UTF_8)
+                        etag = lines.getOrNull(0)?.trim().orEmpty()
+                        lm = lines.getOrNull(1)?.trim().orEmpty()
+                    }
+                    val entry = CachedEntry(f.readBytes(), f.lastModified(), etag, lm)
+                    memCache[url] = entry
+                    return entry
                 }
             } catch (_: Throwable) {}
         }
         return null
     }
 
-    fun writeCachedPatchedBytes(url: String, bytes: ByteArray, cacheDir: File? = null, nowMs: Long = System.currentTimeMillis()) {
-        memCache[url] = CachedEntry(bytes, nowMs)
+    fun readCachedPatchedBytes(url: String, cacheDir: File? = null, nowMs: Long = System.currentTimeMillis()): ByteArray? {
+        return readEntry(url, cacheDir, nowMs, FRESH_TTL_MS)?.bytes
+    }
+
+    private fun touchEntry(url: String, entry: CachedEntry, cacheDir: File? = null, nowMs: Long = System.currentTimeMillis()) {
+        val refreshed = CachedEntry(entry.bytes, nowMs, entry.etag, entry.lastModified)
+        memCache[url] = refreshed
+        if (cacheDir != null) {
+            try {
+                File(File(cacheDir, "vlm_gamejs_cache"), "${cacheKey(url)}.js").setLastModified(nowMs)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun writeCachedPatchedBytes(
+        url: String,
+        bytes: ByteArray,
+        cacheDir: File? = null,
+        nowMs: Long = System.currentTimeMillis(),
+        etag: String = "",
+        lastModified: String = ""
+    ) {
+        memCache[url] = CachedEntry(bytes, nowMs, etag, lastModified)
         if (cacheDir != null) {
             try {
                 val dir = File(cacheDir, "vlm_gamejs_cache")
                 if (!dir.exists()) dir.mkdirs()
-                val tmp = File(dir, "${cacheKey(url)}.${android.os.Process.myPid()}.tmp")
-                val dst = File(dir, "${cacheKey(url)}.js")
+                val key = cacheKey(url)
+                val tmp = File(dir, "$key.${android.os.Process.myPid()}.tmp")
+                val dst = File(dir, "$key.js")
                 tmp.writeBytes(bytes)
                 if (!tmp.renameTo(dst)) {
                     dst.writeBytes(bytes)
                     tmp.delete()
+                }
+                if (etag.isNotEmpty() || lastModified.isNotEmpty()) {
+                    File(dir, "$key.meta").writeText("$etag\n$lastModified", Charsets.UTF_8)
                 }
             } catch (_: Throwable) {}
         }
@@ -79,42 +120,62 @@ object GamePatcher {
         if (url.startsWith("data:", true) || url.startsWith("blob:", true)) return null
         if (!GAME_JS_REGEX.containsMatchIn(url)) return null
 
-        readCachedPatchedBytes(url, cacheDir)?.let { cached ->
-            return WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(cached))
+        readEntry(url, cacheDir, maxAgeMs = FRESH_TTL_MS)?.let { fresh ->
+            return WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(fresh.bytes))
         }
 
         return synchronized(fetchLock) {
-            readCachedPatchedBytes(url, cacheDir)?.let { cached ->
-                return@synchronized WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(cached))
+            readEntry(url, cacheDir, maxAgeMs = FRESH_TTL_MS)?.let { fresh ->
+                return@synchronized WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(fresh.bytes))
             }
-            try {
-                // Static public JS: never send account Cookie over direct socket (avoids real-IP/proxy session mismatch)
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 10000
-                    readTimeout = 15000
-                    instanceFollowRedirects = true
-                    requestMethod = "GET"
-                    val ua = userAgent ?: request.requestHeaders?.get("User-Agent")
-                    if (!ua.isNullOrBlank()) setRequestProperty("User-Agent", ua)
-                    request.requestHeaders?.forEach { (k, v) ->
-                        if (!k.equals("Accept-Encoding", true) && !k.equals("Cookie", true) && !k.equals("Authorization", true)) {
-                            setRequestProperty(k, v)
+            val stale = readEntry(url, cacheDir, maxAgeMs = STALE_FALLBACK_TTL_MS)
+            for (attempt in 0..1) {
+                var conn: HttpURLConnection? = null
+                try {
+                    // Static public JS: never send account Cookie over direct socket (avoids real-IP/proxy session mismatch)
+                    conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 15000
+                        readTimeout = 45000
+                        instanceFollowRedirects = true
+                        requestMethod = "GET"
+                        val ua = userAgent ?: request.requestHeaders?.get("User-Agent")
+                        if (!ua.isNullOrBlank()) setRequestProperty("User-Agent", ua)
+                        if (stale != null) {
+                            if (stale.etag.isNotEmpty()) setRequestProperty("If-None-Match", stale.etag)
+                            if (stale.lastModified.isNotEmpty()) setRequestProperty("If-Modified-Since", stale.lastModified)
+                        }
+                        request.requestHeaders?.forEach { (k, v) ->
+                            if (!k.equals("Accept-Encoding", true) && !k.equals("Cookie", true) && !k.equals("Authorization", true)) {
+                                setRequestProperty(k, v)
+                            }
                         }
                     }
+                    val code = conn.responseCode
+                    if (code == HttpURLConnection.HTTP_NOT_MODIFIED && stale != null) {
+                        touchEntry(url, stale, cacheDir)
+                        return@synchronized WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(stale.bytes))
+                    }
+                    if (code !in 200..299) {
+                        if (attempt == 0) continue
+                        return@synchronized stale?.let {
+                            WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(it.bytes))
+                        }
+                    }
+                    val etag = conn.getHeaderField("ETag").orEmpty().trim()
+                    val lastMod = conn.getHeaderField("Last-Modified").orEmpty().trim()
+                    val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val patched = patchGameScriptSource(raw)
+                    val bytes = patched.toByteArray(Charsets.UTF_8)
+                    writeCachedPatchedBytes(url, bytes, cacheDir, etag = etag, lastModified = lastMod)
+                    return@synchronized WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(bytes))
+                } catch (_: Throwable) {
+                    if (attempt == 0) continue
+                } finally {
+                    try { conn?.disconnect() } catch (_: Throwable) {}
                 }
-                val code = conn.responseCode
-                if (code !in 200..299) {
-                    conn.disconnect()
-                    return@synchronized null
-                }
-                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                conn.disconnect()
-                val patched = patchGameScriptSource(raw)
-                val bytes = patched.toByteArray(Charsets.UTF_8)
-                writeCachedPatchedBytes(url, bytes, cacheDir)
-                WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(bytes))
-            } catch (_: Throwable) {
-                null
+            }
+            stale?.let {
+                WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(it.bytes))
             }
         }
     }

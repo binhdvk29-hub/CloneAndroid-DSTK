@@ -1724,8 +1724,12 @@ class CoordinatorService : Service() {
             rt.effectiveProxyGroupId = pg?.id ?: chosenGroupId
             emitState()
 
+            val hostAct = com.volam.cloneandroid.ui.MainActivity.activeInstance?.get()
+                ?.takeIf { !it.isFinishing && !it.isDestroyed }
             val intent = Intent(this, InspectActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
+                if (hostAct == null) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
+                }
                 putExtra(InspectActivity.EXTRA_ACCOUNT_ID, acc.id)
                 putExtra(InspectActivity.EXTRA_DASHBOARD_PORT, settings.port)
                 putExtra(InspectActivity.EXTRA_USERNAME, acc.username)
@@ -1743,7 +1747,18 @@ class CoordinatorService : Service() {
                 putExtra(InspectActivity.EXTRA_WAS_RUNNING, wasRunning)
                 putExtra(InspectActivity.EXTRA_DEVICE_SEED, settings.deviceIdSeed)
             }
-            startActivity(intent)
+            if (hostAct != null) {
+                hostAct.runOnUiThread {
+                    try {
+                        hostAct.startActivity(intent)
+                    } catch (_: Throwable) {
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
+                        startActivity(intent)
+                    }
+                }
+            } else {
+                startActivity(intent)
+            }
             logMsg(accountId, "Đã mở màn hình Xem trực tiếp — AutoPilot vẫn đang điều khiển & đồng bộ realtime")
         } catch (err: Throwable) {
             rt.inspectOpenedAt = 0L

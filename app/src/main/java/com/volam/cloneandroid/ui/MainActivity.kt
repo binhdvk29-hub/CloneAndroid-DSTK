@@ -34,6 +34,8 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_OPEN_FILE = 201
         private const val REQ_SAVE_FILE = 202
+        @Volatile
+        var activeInstance: java.lang.ref.WeakReference<MainActivity>? = null
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -248,7 +250,13 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        activeInstance = java.lang.ref.WeakReference(this)
+    }
+
     override fun onPause() {
+        if (activeInstance?.get() === this) activeInstance = null
         applyScreenDim(false)
         super.onPause()
     }
@@ -300,6 +308,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (activeInstance?.get() === this) activeInstance = null
         applyScreenDim(false)
         bgReleaseRunnable?.let { mainHandler.removeCallbacks(it) }
         bgReleaseRunnable = null
