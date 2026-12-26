@@ -1754,8 +1754,10 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(inspectKt.contains("finishAndRemoveTask()"))
         assertTrue(inspectKt.contains("compactSettings=1"))
         assertTrue(inspectKt.contains("ACTION_INSPECT_VUOT_AI_OP") && inspectKt.contains("ACTION_INSPECT_VUOT_AI_RESULT"))
-        assertTrue(coordKt.contains("fun isVuotAiOnline") && coordKt.contains("fun joinVuotAiByCode") && coordKt.contains("fun prepareVuotAiRoom") && coordKt.contains("fun beginVuotAiBattle"))
+        assertTrue(coordKt.contains("fun isVuotAiOnline") && coordKt.contains("fun joinVuotAiByCode") && coordKt.contains("fun prepareVuotAiRoom") && coordKt.contains("fun beginVuotAiBattle") && coordKt.contains("fun recallMissingVuotAiMembers") && coordKt.contains("serverInRoom") && coordKt.contains("vuotAiJoinErrors"))
+        val srvKt = File(base, "java/com/volam/cloneandroid/server/LocalDashboardServer.kt").readText(Charsets.UTF_8)
+        assertTrue(srvKt.contains("/api/vuotai/recall"))
         assertTrue(uiHtml.contains("body.compact-settings #listWrap"))
-        assertTrue(uiJs.contains("compactSettings") && uiJs.contains("inspectAcc") && uiJs.contains("vaBtnJoinCode") && uiJs.contains("vaBtnBegin") && uiJs.contains("aTowerDailyLimit"))
+        assertTrue(uiJs.contains("compactSettings") && uiJs.contains("inspectAcc") && uiJs.contains("vaBtnJoinCode") && uiJs.contains("vaBtnBegin") && uiJs.contains("vaBtnRecall") && uiJs.contains("Chưa vào phòng") && uiJs.contains("aTowerDailyLimit") && !uiJs.contains("rt.mapName"))
     }
 }

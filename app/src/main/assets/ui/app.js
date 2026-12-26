@@ -1652,17 +1652,33 @@ function renderVuotAiTab(body) {
     const vac = typeof sn.chests === 'number' ? sn.chests : (Number(tel.vuotAiChests) || 0);
     const vak = typeof sn.keys === 'number' ? sn.keys : (Number(tel.vuotAiKeys) || 0);
     const hpTxt = typeof sn.hpPct === 'number' ? `${sn.hpPct}%` : '?';
+    const rawAct = String(rt.actionStatus || rt.phase || '').trim();
+    const inRoom = Boolean(sn.inRoom || sn.roomJoined || sn.phase === 'lobby' || sn.serverInRoom);
+    const inLobbyNow = va.phase === 'lobby' && Boolean(va.code);
     let locBadge = '';
     if (!isOnline) locBadge = '<span style="color:#999;">Ngoại tuyến</span>';
     else if (sn.isDead) locBadge = '<b style="color:#b91c1c;">💀 Đã gục</b>';
     else if (sn.inVuotAi && (Number(sn.stage) === 27 || sn.mode === 'reflect')) locBadge = `<b style="color:#c62828;">🛡 Ải 27 Phản dame</b>`;
     else if (sn.inVuotAi || sn.phase === 'active') locBadge = `<b style="color:#0f766e;">⚔️ Ải ${Number(sn.stage) || Number(va.stage) || 0}/29</b>`;
-    else if (sn.phase === 'lobby' || sn.roomJoined) locBadge = `<b style="color:#2563eb;">🚪 Phòng #${esc(sn.code || va.code || '')}</b>`;
-    else if (sn.inTower) locBadge = '<span style="color:#b45309;">⚠️ Đang ở Tháp</span>';
+    else if (inRoom && (sn.inTower || sn.inDungeon)) locBadge = `<b style="color:#b45309;">🚪 Phòng #${esc(sn.code || va.code || '')} · ⚠️ Còn ở ${sn.inTower ? 'Tháp' : 'PB'}</b>`;
+    else if (inRoom) locBadge = `<b style="color:#2563eb;">🚪 Phòng #${esc(sn.code || va.code || '')} ✓</b>`;
+    else if (sn.ok === false && sn.error && sn.error !== 'offline') locBadge = `<b style="color:#b91c1c;">⚠️ Lỗi đọc tab (${esc(sn.error)})</b>`;
+    else if (inLobbyNow && selectedMembers.has(a.id)) {
+      const hint = sn.inTower ? ' · Đang ở Tháp'
+        : (sn.inDungeon ? ' · Đang ở PB'
+          : (sn.inTown ? ' · Biện Kinh'
+            : (sn.mapName ? ` · ${esc(sn.mapName)}`
+              : (rawAct ? ` · ${esc(rawAct.slice(0, 28))}` : ''))));
+      locBadge = `<b style="color:#b91c1c;">❌ Chưa vào phòng</b><span style="color:#64748b;">${hint}</span>`;
+    } else if (sn.inTower) locBadge = '<span style="color:#b45309;">⚠️ Đang ở Tháp</span>';
     else if (sn.inDungeon) locBadge = '<span style="color:#b45309;">⚠️ Đang ở PB/Boss</span>';
     else if (sn.inTown) locBadge = '<span style="color:#15803d;">📍 Biện Kinh</span>';
     else if (sn.mapName) locBadge = `<span>🗺 ${esc(sn.mapName)}</span>`;
-    else if (rt.mapName) locBadge = `<span>🗺 ${esc(rt.mapName)}</span>`;
+    else if (rawAct) locBadge = `<span style="color:#475569;">${esc(rawAct.slice(0, 34))}</span>`;
+    else locBadge = '<span style="color:#64748b;">⏳ Chờ làm mới</span>';
+    const joinErrHtml = (sn.joinError && !inRoom)
+      ? `<div class="note" style="margin:0 0 0 20px;color:#b91c1c;">⚠️ Lỗi vào phòng: ${esc(sn.joinError)}</div>`
+      : '';
     return `
       <label style="display:flex;flex-direction:column;gap:2px;padding:5px 6px;border:1px solid #e5e7eb;border-radius:4px;margin-bottom:4px;background:#fff;font-weight:normal;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
@@ -1670,6 +1686,7 @@ function renderVuotAiTab(body) {
           <span style="font-size:11px;white-space:nowrap;">${statusBadge} · ${locBadge}</span>
         </div>
         <div class="note" style="margin:0 0 0 20px;">❤️ ${hpTxt} · ${goldV.toLocaleString('vi-VN')}v · ${knb.toLocaleString('vi-VN')} KNB · MP:${freeTxt} Mua:${paidTxt} · Rương:${vac} Chìa:${vak}</div>
+        ${joinErrHtml}
       </label>
     `;
   }).join('') || '<div class="note">Chưa có tài khoản nào.</div>';
@@ -1690,6 +1707,8 @@ function renderVuotAiTab(body) {
     setTimeout(() => toast(`🔔 ĐỦ ${va.readyCount}/${va.expectedCount} ACC SẴN SÀNG phòng #${va.code} — Bấm Bắt đầu!`), 50);
   }
   const canBegin = Boolean(va.readyToStart && va.phase === 'lobby');
+  const missingCnt = va.phase === 'lobby' ? Math.max(0, (Number(va.expectedCount) || 0) - (Number(va.readyCount) || 0)) : 0;
+  const canRecall = Boolean(va.phase === 'lobby' && va.code && missingCnt > 0);
   body.innerHTML = `
     <div id="vaLiveBox" class="group" style="margin-bottom:8px;">
       <div class="group-title">⛩️ Trạng thái & Điều khiển nhanh</div>
@@ -1699,6 +1718,7 @@ function renderVuotAiTab(body) {
         <button type="button" id="vaBtnRefresh" class="sm">🔄 Làm mới</button>
         <button type="button" id="vaBtnPrepareFree" class="sm btn-primary">🚪 1. Tạo phòng & Gom đội (MP)</button>
         <button type="button" id="vaBtnPreparePaid" class="sm">💰 1. Tạo phòng (+100 Kim)</button>
+        <button type="button" id="vaBtnRecall" class="sm" ${canRecall ? '' : 'disabled'} style="${canRecall ? 'background:#fef3c7;border-color:#d97706;color:#92400e;font-weight:700;' : ''}">📢 Gọi lại acc chưa vào${canRecall ? ` (${missingCnt})` : ''}</button>
         <button type="button" id="vaBtnBegin" class="sm ${canBegin ? 'success' : ''}" ${canBegin ? '' : 'disabled'} style="${canBegin ? 'font-weight:700;border-width:2px;' : ''}">⚔️ 2. Bắt đầu Vượt Ải${va.phase === 'lobby' ? ` (${Number(va.readyCount) || 0}/${Number(va.expectedCount) || 0})` : ''}</button>
         <button type="button" id="vaBtnLeave" class="sm btn-danger">■ Hủy/Rời</button>
         <button type="button" id="vaBtnClaim" class="sm">🎁 Nhận EXP</button>
@@ -1806,6 +1826,14 @@ function renderVuotAiTab(body) {
     if (!confirm('Xác nhận mở phòng Vượt Ải TỐN 100 KIM mỗi thành viên?')) return;
     try { await saveVa(); const r = await api('/api/vuotai/prepare', 'POST', { pay: true }); toast(r.readyToStart ? `🔔 Đủ ${r.readyCount}/${r.expectedCount} acc sẵn sàng — bấm Bắt đầu!` : `Đã mở phòng #${r.code} (${r.readyCount}/${r.expectedCount} acc đang vào...)`); await reloadVa(); }
     catch (e) { toast(e.message, true); }
+  });
+  document.getElementById('vaBtnRecall')?.addEventListener('click', async () => {
+    try {
+      const r = await api('/api/vuotai/recall', 'POST', {});
+      const failTxt = (r.failed && r.failed.length) ? ` · Lỗi: ${r.failed.map((x) => `${x.name || x.id} (${x.error})`).join(', ')}` : '';
+      toast(`📢 Gọi lại #${r.code}: bỏ qua ${r.skipped || 0} acc trong phòng, gọi thêm ${r.recalled || 0} acc (${r.readyCount}/${r.expectedCount})${failTxt}`, Boolean(r.failed && r.failed.length));
+      await reloadVa();
+    } catch (e) { toast(e.message, true); }
   });
   document.getElementById('vaBtnBegin')?.addEventListener('click', async () => {
     try { await api('/api/vuotai/begin', 'POST', {}); toast('⚔️ Đã bắt đầu Vượt Ải!'); await reloadVa(); }

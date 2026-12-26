@@ -506,6 +506,14 @@ class LocalDashboardServer(
             sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
             return
         }
+        if (method == "POST" && p == "/api/vuotai/recall") {
+            val r = runBlocking {
+                coordinator.recallMissingVuotAiMembers(payOverride = if (body.has("pay")) body.optBoolean("pay") else null)
+            }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
+            return
+        }
         if (method == "POST" && p == "/api/vuotai/leave") {
             val r = runBlocking { coordinator.leaveVuotAiRun() }
             broadcastSse("state", coordinator.getDashboardSnapshot().toString())
