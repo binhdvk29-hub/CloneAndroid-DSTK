@@ -849,6 +849,9 @@ data class VuotAiSettings(
     val autoAntiReflect: Boolean = true,
     val autoClaimXpAndMail: Boolean = true,
     val autoOpenChests: Boolean = false,
+    val autoUnlockAndFunnel: Boolean = true,
+    val funnelChestsToMain: Boolean = true,
+    val chestMaxExpPctPerDay: Int = 95,
     val paidBlockedTodayDate: String = "",
     val lastRunDate: String = ""
 ) {
@@ -865,6 +868,9 @@ data class VuotAiSettings(
         put("autoAntiReflect", autoAntiReflect)
         put("autoClaimXpAndMail", autoClaimXpAndMail)
         put("autoOpenChests", autoOpenChests)
+        put("autoUnlockAndFunnel", autoUnlockAndFunnel)
+        put("funnelChestsToMain", funnelChestsToMain)
+        put("chestMaxExpPctPerDay", chestMaxExpPctPerDay)
         put("paidBlockedTodayDate", paidBlockedTodayDate)
         put("lastRunDate", lastRunDate)
     }
@@ -891,6 +897,9 @@ data class VuotAiSettings(
             autoAntiReflect = if (patch.has("autoAntiReflect")) patch.optBoolean("autoAntiReflect", autoAntiReflect) else autoAntiReflect,
             autoClaimXpAndMail = if (patch.has("autoClaimXpAndMail")) patch.optBoolean("autoClaimXpAndMail", autoClaimXpAndMail) else autoClaimXpAndMail,
             autoOpenChests = if (patch.has("autoOpenChests")) patch.optBoolean("autoOpenChests", autoOpenChests) else autoOpenChests,
+            autoUnlockAndFunnel = if (patch.has("autoUnlockAndFunnel")) patch.optBoolean("autoUnlockAndFunnel", autoUnlockAndFunnel) else autoUnlockAndFunnel,
+            funnelChestsToMain = if (patch.has("funnelChestsToMain")) patch.optBoolean("funnelChestsToMain", funnelChestsToMain) else funnelChestsToMain,
+            chestMaxExpPctPerDay = (if (patch.has("chestMaxExpPctPerDay")) patch.optInt("chestMaxExpPctPerDay", chestMaxExpPctPerDay) else chestMaxExpPctPerDay).coerceIn(0, 100),
             paidBlockedTodayDate = if (patch.has("paidBlockedTodayDate")) patch.optString("paidBlockedTodayDate", paidBlockedTodayDate).trim() else paidBlockedTodayDate,
             lastRunDate = if (patch.has("lastRunDate")) patch.optString("lastRunDate", lastRunDate).trim() else lastRunDate
         )
@@ -961,6 +970,7 @@ data class AppSettings(
     val staggerLoginMs: Int = 5000,
     val softReloadMinutes: Int = 60,
     val goldRebalanceEnabled: Boolean = false,
+    val goldSetShareEnabled: Boolean = false,
     val horseShareEnabled: Boolean = false,
     val horseAutoOpenChests: Boolean = false,
     val horseAutoSellExcess: Boolean = false,
@@ -998,6 +1008,7 @@ data class AppSettings(
         put("staggerLoginMs", staggerLoginMs)
         put("softReloadMinutes", softReloadMinutes)
         put("goldRebalanceEnabled", goldRebalanceEnabled)
+        put("goldSetShareEnabled", goldSetShareEnabled)
         put("horseShareEnabled", horseShareEnabled)
         put("horseAutoOpenChests", horseAutoOpenChests)
         put("horseAutoSellExcess", horseAutoSellExcess)
@@ -1042,6 +1053,7 @@ data class AppSettings(
             staggerLoginMs = (if (patch.has("staggerLoginMs")) patch.optInt("staggerLoginMs", staggerLoginMs) else staggerLoginMs).coerceIn(1000, 30000),
             softReloadMinutes = (if (patch.has("softReloadMinutes")) patch.optInt("softReloadMinutes", softReloadMinutes) else softReloadMinutes).coerceIn(30, 1440),
             goldRebalanceEnabled = if (patch.has("goldRebalanceEnabled")) patch.optBoolean("goldRebalanceEnabled", goldRebalanceEnabled) else goldRebalanceEnabled,
+            goldSetShareEnabled = if (patch.has("goldSetShareEnabled")) patch.optBoolean("goldSetShareEnabled", goldSetShareEnabled) else goldSetShareEnabled,
             horseShareEnabled = if (patch.has("horseShareEnabled")) patch.optBoolean("horseShareEnabled", horseShareEnabled) else horseShareEnabled,
             horseAutoOpenChests = if (patch.has("horseAutoOpenChests")) patch.optBoolean("horseAutoOpenChests", horseAutoOpenChests) else horseAutoOpenChests,
             horseAutoSellExcess = if (patch.has("horseAutoSellExcess")) patch.optBoolean("horseAutoSellExcess", horseAutoSellExcess) else horseAutoSellExcess,

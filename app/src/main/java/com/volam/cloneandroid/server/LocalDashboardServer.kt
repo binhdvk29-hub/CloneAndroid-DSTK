@@ -472,6 +472,19 @@ class LocalDashboardServer(
             sendJson(out, 200, r)
             return
         }
+        if (method == "POST" && p == "/api/gold-set-share/run") {
+            val r = runBlocking { coordinator.maybeRunGoldSetShare(coordinator.store.getSettings(), manual = true) }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, 200, r)
+            return
+        }
+        if (method == "POST" && p == "/api/vuot-ai/funnel-loot") {
+            val inc = if (body.has("includeChests")) body.optBoolean("includeChests", true) else null
+            val r = runBlocking { coordinator.unlockAndFunnelVuotAiLoot(inc) }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, 200, r)
+            return
+        }
         if (method == "POST" && p == "/api/hkmp-shards/scan") {
             val r = runBlocking { coordinator.scanHkmpShards() }
             broadcastSse("state", coordinator.getDashboardSnapshot().toString())

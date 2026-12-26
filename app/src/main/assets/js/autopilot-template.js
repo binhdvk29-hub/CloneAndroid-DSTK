@@ -2131,7 +2131,8 @@
                              (hasWbNotice && now >= state.worldBossNoticeCheckAt);
         if (shouldPollWb) {
           const jitter = ap.humanMode ? Math.floor((Math.random() - 0.5) * 12000) : 0;
-          state.worldBossNextAt = now + Math.max(15000, 35000 + jitter);
+          const under1m = Boolean(state.wbActiveEventId && !state.wbLastHit1m);
+          state.worldBossNextAt = now + (under1m ? 12000 : Math.max(15000, 35000 + jitter));
           state.worldBossNoticeCheckAt = now + 20000;
           const wbSt = await wbBridge.getStatus().catch(() => null);
           if (wbSt && wbSt.ok && wbSt.enabled) {
@@ -2148,17 +2149,36 @@
               }
             }
             if (wbSt.live) {
+              state.wbActiveEventId = wbSt.eventId || state.wbActiveEventId || '';
+              state.wbLastDamage = Number(wbSt.myDamage) || 0;
+              state.wbLastHit1m = Boolean(wbSt.hit1m);
+              if (wbSt.participating) {
+                state.wbParticipatedEventId = wbSt.eventId || state.wbActiveEventId || 'live';
+              }
               if (!state.worldBossPrevMode && currentMode && currentMode !== 'dg') {
                 state.worldBossPrevMode = currentMode;
               }
               if (!wbSt.participating && !wbSt.inArena && !overlayBusy && typeof wbBridge.openAndJoin === 'function') {
                 await withStealth(() => wbBridge.openAndJoin());
               }
-              setAction('Đang săn Boss Hoàng Kim Thế Giới');
+              if (wbSt.participating && !wbSt.hit1m) {
+                state.worldBossNextAt = Math.min(state.worldBossNextAt, now + 12000);
+              }
+              const dmgTxt = state.wbLastDamage > 0 ? ` (${Math.round(state.wbLastDamage / 1000).toLocaleString('vi-VN')}K${state.wbLastHit1m ? ' ✓1M' : ''})` : '';
+              setAction('Đang săn Boss Hoàng Kim Thế Giới' + dmgTxt);
               return;
             }
-            if (!wbSt.live && wbSt.inArena && typeof wbBridge.closeArenaIfEnded === 'function') {
-              wbBridge.closeArenaIfEnded();
+            if (!wbSt.live) {
+              if (wbSt.inArena && typeof wbBridge.closeArenaIfEnded === 'function') {
+                wbBridge.closeArenaIfEnded();
+              }
+              if (state.wbParticipatedEventId && state.wbClaimedMailEventId !== state.wbParticipatedEventId) {
+                state.wbClaimedMailEventId = state.wbParticipatedEventId;
+                state.wbActiveEventId = '';
+                if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimAllMail === 'function') {
+                  window.__VLM_EXTRAS__.claimAllMail().catch(() => null);
+                }
+              }
             }
           }
         }
@@ -2221,6 +2241,8 @@
         state.lastGoldSetAt = now;
         const exRes = await runWithTxLock(() => actionsGold.exchangeGoldSets(keepGoldSetIds).catch(() => null), 5000);
         if (exRes && exRes.exchanged > 0) {
+          if (!Array.isArray(window.__VLM_GOLD_SET_LEDGER_QUEUE__)) window.__VLM_GOLD_SET_LEDGER_QUEUE__ = [];
+          window.__VLM_GOLD_SET_LEDGER_QUEUE__.push({ exchanged: exRes.exchanged, kim: Number(exRes.kim) || 0, sets: exRes.sets || [] });
           log(`👑 Đã đổi ${exRes.exchanged} bộ HKC (${(exRes.sets || []).join(', ')}) → +${exRes.kim} KNB qua Thư (${exRes.used}/${exRes.daily})`);
           setAction(`Đổi ${exRes.exchanged} bộ HKC (+${exRes.kim} KNB)`);
           return;
@@ -3818,6 +3840,18 @@
           vuotAiCode: (live && live.vuotAiCode) ? String(live.vuotAiCode) : '',
           vuotAiChests: (live && Number(live.vuotAiChests)) || 0,
           vuotAiKeys: (live && Number(live.vuotAiKeys)) || 0,
+          vuotAiSouls: (live && Number(live.vuotAiSouls)) || 0,
+          vacLocked: (live && Number(live.vacLocked)) || 0,
+          ttchLocked: (live && Number(live.ttchLocked)) || 0,
+          wbDamage: Math.max((live && Number(live.wbDamage)) || 0, (st && Number(st.wbLastDamage)) || 0),
+          wbHit1m: Boolean((live && live.wbHit1m) || (st && st.wbLastHit1m)),
+          wbEventId: String((live && live.wbEventId) || (st && st.wbActiveEventId) || ''),
+          goldSetLedgerEvents: (() => {
+            if (!Array.isArray(window.__VLM_GOLD_SET_LEDGER_QUEUE__) || window.__VLM_GOLD_SET_LEDGER_QUEUE__.length === 0) return [];
+            const batch = window.__VLM_GOLD_SET_LEDGER_QUEUE__.slice();
+            window.__VLM_GOLD_SET_LEDGER_QUEUE__.length = 0;
+            return batch;
+          })(),
           adHocWorldBoss: window.__VLM_ADHOC_BOSS__ || null,
           silverBells: xmasCache ? xmasCache.bells : null,
           christmasShop: xmasCache ? xmasCache.shop : null,

@@ -955,18 +955,19 @@ window.__VLM_GAME_STATE__ = {
       const stage = Number((isVaBt && wbObj && wbObj.stage) || (room && room.stage) || 0) || 0;
       const mode = String((isVaBt && wbObj && wbObj.mode) || (room && room.mode) || "").toLowerCase();
       const code = String((room && room.code) || "");
-      let vac = 0, vak = 0;
+      let vac = 0, vak = 0, ttch = 0, vacLocked = 0, ttchLocked = 0;
       if (typeof o !== "undefined" && o && Array.isArray(o.inv)) {
         for (const it of o.inv) {
           const k = it && (it.ktc ? it.ktc.k : it.k);
           const c = it && (it.ktc ? (it.ktc.c | 0) : (it.c | 0 || it.qty | 0 || 1));
-          if (k === "vac") vac += c;
+          if (k === "vac") { vac += c; if (it.lock) vacLocked += c; }
           else if (k === "vak") vak += c;
+          else if (k === "ttch") { ttch += c; if (it.lock) ttchLocked += c; }
         }
       }
       const holdActive = Date.now() < (Number(window.__VLM_VA_HOLD_UNTIL__) || 0);
-      return { inVuotAi: inVa, vaPreparing: Boolean(inVa || phase === "lobby" || holdActive), stage: stage, mode: mode, phase: phase, code: code, chests: vac, keys: vak };
-    }, { inVuotAi: false, vaPreparing: false, stage: 0, mode: "", phase: "", code: "", chests: 0, keys: 0 });
+      return { inVuotAi: inVa, vaPreparing: Boolean(inVa || phase === "lobby" || holdActive), stage: stage, mode: mode, phase: phase, code: code, chests: vac, keys: vak, souls: ttch, vacLocked: vacLocked, ttchLocked: ttchLocked };
+    }, { inVuotAi: false, vaPreparing: false, stage: 0, mode: "", phase: "", code: "", chests: 0, keys: 0, souls: 0, vacLocked: 0, ttchLocked: 0 });
     const posX = safe(function () {
       return typeof v !== "undefined" && v && typeof v.x === "number" ? Math.round(v.x) : null;
     }, null);
@@ -1162,6 +1163,12 @@ window.__VLM_GAME_STATE__ = {
       vuotAiCode: String((vaLive && vaLive.code) || ""),
       vuotAiChests: Number(vaLive && vaLive.chests) || 0,
       vuotAiKeys: Number(vaLive && vaLive.keys) || 0,
+      vuotAiSouls: Number(vaLive && vaLive.souls) || 0,
+      vacLocked: Number(vaLive && vaLive.vacLocked) || 0,
+      ttchLocked: Number(vaLive && vaLive.ttchLocked) || 0,
+      wbDamage: (window.__VLM_WB_LIVE__ && Date.now() - (Number(window.__VLM_WB_LIVE__.at) || 0) <= 600000) ? (Number(window.__VLM_WB_LIVE__.damage) || 0) : 0,
+      wbHit1m: Boolean(window.__VLM_WB_LIVE__ && Date.now() - (Number(window.__VLM_WB_LIVE__.at) || 0) <= 600000 && window.__VLM_WB_LIVE__.hit1m),
+      wbEventId: (window.__VLM_WB_LIVE__ && Date.now() - (Number(window.__VLM_WB_LIVE__.at) || 0) <= 600000) ? String(window.__VLM_WB_LIVE__.eventId || "") : "",
       towerDailyCapped: Boolean((() => {
         const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
         if (window.__VLM_TOWER_DAILY_CAPPED__ && window.__VLM_TOWER_DAILY_CAPPED__.day === __day) return true;
@@ -1468,6 +1475,54 @@ window.__VLM_GAME_ACTIONS__ = {
       }
     }
     return { ok: true, exchanged: exchanged, kim: totalKim, used: used, daily: daily, sets: doneSets, errors: errors };
+  },
+  getGoldSetPieceSnapshot: async function () {
+    if (typeof o === "undefined" || !o || !o.fac || !Array.isArray(o.inv)) {
+      return { ok: false, reason: "no_char", pieces: [] };
+    }
+    if (typeof GOLD_SET_EXCHANGE === "undefined" || !Array.isArray(GOLD_SET_EXCHANGE) ||
+        typeof goldSetOf !== "function" || typeof goldSetPieces !== "function") {
+      return { ok: false, reason: "no_gold_set_api", pieces: [] };
+    }
+    const st = await this.getGoldSetStatus(false);
+    const keyToId = {
+      kimphong: "kim_phong",
+      thienhoang: "thien_hoang",
+      dinhquoc: "dinh_quoc",
+      dongsat: "dong_sat",
+      anbang: "an_bang"
+    };
+    const rej = window.__VLM_GOLD_SET_REJECTED__ instanceof Set ? window.__VLM_GOLD_SET_REJECTED__ : null;
+    const pieces = [];
+    for (const it of o.inv) {
+      if (!it) continue;
+      const set = goldSetOf(it);
+      if (!set) continue;
+      if (typeof goldSetRefusal === "function" && goldSetRefusal(it)) continue;
+      const eid = String(it.equipmentId || it.uid || "");
+      if (rej && eid && rej.has(eid)) continue;
+      const total = goldSetPieces(set).length;
+      if (total <= 0) continue;
+      pieces.push({
+        uid: it.uid,
+        equipmentId: String(it.equipmentId || ""),
+        setKey: set.key,
+        setId: keyToId[set.key] || set.key,
+        setName: set.n,
+        pieceName: it.n,
+        kim: Number(set.kim) || 0,
+        totalPieces: total
+      });
+    }
+    const maxInv = typeof INV_MAX === "number" && INV_MAX > 0 ? INV_MAX : 60;
+    return {
+      ok: true,
+      charName: String(o.name || ""),
+      used: st && Number.isSafeInteger(st.used) ? st.used : 0,
+      daily: st && Number.isSafeInteger(st.daily) && st.daily > 0 ? st.daily : 10,
+      freeSlots: Math.max(0, maxInv - o.inv.length),
+      pieces: pieces
+    };
   },
   switchMode: function (targetMode) {
     if (typeof o === "undefined" || !o || !o.fac || typeof rg !== "function") {
@@ -1928,6 +1983,18 @@ window.__VLM_WORLD_BOSS__ = {
         (typeof l !== "undefined" && l && l.worldBoss && l.worldBoss.eventId)
       );
       const refTimes = live ? boss : (sched || boss || {});
+      const myDamage = Math.max(0, Number(data && data.me && data.me.damage) || 0);
+      const bossHp = Math.max(0, Number(boss && boss.hp) || 0);
+      const bossMaxHp = Math.max(0, Number(boss && boss.maxHp) || 0);
+      const eventId = String((boss && (boss.id || boss.eventId)) || "");
+      const hit1m = myDamage >= 1000000;
+      window.__VLM_WB_LIVE__ = {
+        eventId: eventId,
+        damage: myDamage,
+        hit1m: hit1m,
+        phase: boss ? boss.phase : "none",
+        at: Date.now()
+      };
       return {
         ok: true,
         enabled: Boolean(data && data.enabled),
@@ -1935,6 +2002,11 @@ window.__VLM_WORLD_BOSS__ = {
         live: live,
         continuous: Boolean(data && data.continuous),
         phase: boss ? boss.phase : "none",
+        eventId: eventId,
+        myDamage: myDamage,
+        hit1m: hit1m,
+        bossHp: bossHp,
+        bossMaxHp: bossMaxHp,
         serverNow: Number(data && data.serverNow) || Date.now(),
         startsAt: Number(refTimes && refTimes.startsAt) || 0,
         endsAt: Number(refTimes && refTimes.endsAt) || 0,
@@ -2669,13 +2741,14 @@ window.__VLM_VUOT_AI__ = {
     try {
       const ids = this._ids();
       const meta = __vlmVuotAiMeta();
-      let vac = 0, vak = 0;
+      let vac = 0, vak = 0, ttch = 0, vacLocked = 0, ttchLocked = 0;
       if (typeof o !== "undefined" && o && Array.isArray(o.inv)) {
         for (const it of o.inv) {
           const k = it && (it.ktc ? it.ktc.k : it.k);
           const c = it && (it.ktc ? (it.ktc.c | 0) : (it.c | 0 || it.qty | 0 || 1));
-          if (k === "vac") vac += c;
+          if (k === "vac") { vac += c; if (it.lock) vacLocked += c; }
           else if (k === "vak") vak += c;
+          else if (k === "ttch") { ttch += c; if (it.lock) ttchLocked += c; }
         }
       }
       let srv = null;
@@ -2713,6 +2786,9 @@ window.__VLM_VUOT_AI__ = {
         paidLeft: paidLeft,
         chests: vac,
         keys: vak,
+        souls: ttch,
+        vacLocked: vacLocked,
+        ttchLocked: ttchLocked,
         goldVan: (typeof o !== "undefined" && o) ? Math.floor((Number(o.gold) || 0) / 10000) : 0,
         knb: (typeof Q === "function" && Q() && Q().stat) ? (Number(Q().stat.knb) || 0) : ((typeof o !== "undefined" && o) ? (Number(o.knb) || 0) : 0),
         level: (typeof o !== "undefined" && o) ? (Number(o.lvl) || 0) : 0,
@@ -2787,8 +2863,135 @@ window.__VLM_VUOT_AI__ = {
   claimXp: async function () {
     return this._post("/api/vuot-ai/claim-xp", {}, true);
   },
-  openChests: async function (count) {
-    return this._post("/api/vuot-ai/open-chest", { count: Math.max(1, Math.min(20, Number(count) || 1)) }, true);
+  unlockAndCollectValuables: async function (opts) {
+    try {
+      const includeChests = !opts || opts.includeChests !== false;
+      if (typeof o === "undefined" || !o || !Array.isArray(o.inv)) {
+        return { ok: false, reason: "no_char", unlockedCount: 0, transferableUids: [], vacQty: 0, ttchQty: 0 };
+      }
+      if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+          (window.localGameStorage && window.localGameStorage.frozen)) {
+        return { ok: false, reason: "tx_busy", unlockedCount: 0, transferableUids: [], vacQty: 0, ttchQty: 0 };
+      }
+      const wantedKeys = includeChests ? ["ttch", "vac"] : ["ttch"];
+      let unlockedCount = 0;
+      let unlockedVac = 0;
+      let unlockedTtch = 0;
+      if (typeof localProgressionSplitAll === "function") {
+        const lockedStacks = o.inv.filter(function (it) {
+          return it && it.lock && it.ktc && wantedKeys.includes(it.ktc.k);
+        });
+        for (const st of lockedStacks) {
+          const k = st.ktc.k;
+          const q = Math.max(1, Number(st.ktc.c) || 1);
+          const r = await localProgressionSplitAll(st);
+          if (r) {
+            unlockedCount++;
+            if (k === "vac") unlockedVac += q;
+            else if (k === "ttch") unlockedTtch += q;
+          }
+        }
+      }
+      const transferableUids = [];
+      let vacQty = 0;
+      let ttchQty = 0;
+      for (const it of o.inv) {
+        if (!it || it.lock || !it.ktc || !wantedKeys.includes(it.ktc.k)) continue;
+        if (it.uid != null) transferableUids.push(it.uid);
+        const q = Math.max(1, Number(it.ktc.c) || 1);
+        if (it.ktc.k === "vac") vacQty += q;
+        else if (it.ktc.k === "ttch") ttchQty += q;
+      }
+      return {
+        ok: true,
+        unlockedCount: unlockedCount,
+        unlockedVac: unlockedVac,
+        unlockedTtch: unlockedTtch,
+        transferableUids: transferableUids,
+        vacQty: vacQty,
+        ttchQty: ttchQty
+      };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err), unlockedCount: 0, transferableUids: [], vacQty: 0, ttchQty: 0 };
+    }
+  },
+  openChests: async function (count, maxExpPctPerDay) {
+    const qty = Math.max(1, Math.min(20, Number(count) || 1));
+    const maxPct = Number.isFinite(Number(maxExpPctPerDay)) ? Math.max(0, Math.min(100, Number(maxExpPctPerDay))) : 95;
+    const dayNow = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    const cid = String((typeof o !== "undefined" && o && (o.characterId || o.name)) || "default");
+    const storeKey = "vlm_vac_exp_day_v1_" + cid;
+    let curPct = 0;
+    try {
+      const raw = localStorage.getItem(storeKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.day === dayNow) curPct = Math.max(0, Number(parsed.pct) || 0);
+      }
+    } catch {}
+    const savePct = function (p) {
+      try { localStorage.setItem(storeKey, JSON.stringify({ day: dayNow, pct: Math.round(p * 100) / 100 })); } catch {}
+    };
+    const countBag = function (k) {
+      let n = 0;
+      if (typeof o !== "undefined" && o && Array.isArray(o.inv)) {
+        for (const it of o.inv) {
+          if (it && it.ktc && it.ktc.k === k) n += Math.max(1, Number(it.ktc.c) || 1);
+        }
+      }
+      return n;
+    };
+    let opened = 0;
+    let stoppedByExpCap = false;
+    let lastMsg = "";
+    for (let i = 0; i < qty; i++) {
+      if (maxPct > 0 && curPct >= maxPct) {
+        stoppedByExpCap = true;
+        break;
+      }
+      if (countBag("vac") <= 0 || countBag("vak") <= 0) break;
+      const prevLvl = (typeof o !== "undefined" && o) ? (Number(o.lvl) || 0) : 0;
+      const prevXp = (typeof o !== "undefined" && o) ? (Number(o.xp) || 0) : 0;
+      const prevNext = (typeof S !== "undefined" && S && Array.isArray(S.exp) && prevLvl > 0) ? (Number(S.exp[prevLvl - 1]) || 0) : 0;
+      const res = await this._post("/api/vuot-ai/open-chest", { count: 1 }, true);
+      const txt = String((res && (res.error || (res.data && (res.data.message || res.data.error)))) || "");
+      lastMsg = txt;
+      if (!res || !res.ok) {
+        if (/tối đa|giới hạn|1 cấp/i.test(txt)) {
+          curPct = 100;
+          savePct(curPct);
+          stoppedByExpCap = true;
+        }
+        break;
+      }
+      opened++;
+      const nextLvl = (typeof o !== "undefined" && o) ? (Number(o.lvl) || prevLvl) : prevLvl;
+      const nextXp = (typeof o !== "undefined" && o) ? (Number(o.xp) || 0) : 0;
+      let gainedPct = 0;
+      if (prevNext > 0) {
+        if (nextLvl > prevLvl) {
+          gainedPct = Math.max(2, Math.min(20, ((prevNext - prevXp) / prevNext) * 100 + 2));
+        } else if (nextXp > prevXp) {
+          gainedPct = Math.max(0, Math.min(20, ((nextXp - prevXp) / prevNext) * 100));
+        }
+      }
+      if (gainedPct <= 0) gainedPct = 6;
+      curPct += gainedPct;
+      savePct(curPct);
+      if (/tối đa|giới hạn|1 cấp/i.test(txt)) {
+        curPct = Math.max(curPct, 100);
+        savePct(curPct);
+        stoppedByExpCap = true;
+        break;
+      }
+    }
+    return {
+      ok: true,
+      opened: opened,
+      stoppedByExpCap: stoppedByExpCap,
+      expPctToday: Math.round(curPct * 10) / 10,
+      lastMsg: lastMsg
+    };
   }
 };
 

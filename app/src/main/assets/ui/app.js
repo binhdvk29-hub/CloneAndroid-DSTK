@@ -855,6 +855,7 @@ function captureActiveTabIntoDraft() {
       if (!draftSettings) resetDraftSettings();
       if (draftSettings) {
         const gOn = el('setGoldRebalOn');
+        const gsOn = el('setGoldSetShareOn');
         const hOn = el('setHorseShareOn');
         const hOpen = el('setHorseAutoOpen');
         const hSell = el('setHorseAutoSell');
@@ -862,6 +863,7 @@ function captureActiveTabIntoDraft() {
         const gTop = el('setGoldTargetTopup');
         const gDon = el('setGoldDonorReserve');
         if (gOn) draftSettings.goldRebalanceEnabled = Boolean(gOn.checked);
+        if (gsOn) draftSettings.goldSetShareEnabled = Boolean(gsOn.checked);
         if (hOn) draftSettings.horseShareEnabled = Boolean(hOn.checked);
         if (hOpen) draftSettings.horseAutoOpenChests = Boolean(hOpen.checked);
         if (hSell) draftSettings.horseAutoSellExcess = Boolean(hSell.checked);
@@ -1234,10 +1236,12 @@ function renderMailTab(body, acc) {
         <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin:4px 0 6px 20px;">
           ${exOpts.map(([id, lbl]) => `<label class="ck" style="margin:0;"><input type="checkbox" class="aExchangeGoldSet" value="${id}" ${exList.has(id) ? 'checked' : ''} /> ${lbl}</label>`).join('')}
         </div>
-        <div class="form-row" style="margin-bottom:6px;">
+        <div class="form-row" style="margin-bottom:6px;gap:6px;flex-wrap:wrap;">
           <button type="button" class="sm" id="btnExchangeGoldSetsNow">⚡ Đổi bộ HKC ngay</button>
+          <button type="button" class="sm" id="btnRunGoldSetShare">🔄 Ghép bộ HKC 6 acc ngay</button>
           <span class="note" style="margin:0;">Kim tự gửi qua Thư · bỏ qua đồ khóa, đã cường hóa (+1 trở lên) và đồ Giftcode/GM.</span>
         </div>
+        <label class="ck" style="margin:2px 0 6px;"><input type="checkbox" id="setGoldSetShareOn" ${s.goldSetShareEnabled ? 'checked' : ''} /> 🤝 Tự ghép bộ HKC thiếu liên tài khoản qua Thư rồi đổi Kim (tối đa 10 bộ/acc/ngày)</label>
         <div style="font-weight:600;margin:6px 0 3px;">Tự bán trang bị Bộ Hoàng Kim chung lấy Bạc:</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-left:4px;">
           ${sellOpts.map(([id, lbl]) => `<label class="ck" style="margin:0;"><input type="checkbox" class="aSellSharedGoldSet" value="${id}" ${sellList.has(id) ? 'checked' : ''} /> ${lbl}</label>`).join('')}
@@ -1247,6 +1251,24 @@ function renderMailTab(body, acc) {
     })()}
   `;
   bindHkmpShardEvents();
+  const gsBtn = document.getElementById('btnRunGoldSetShare');
+  if (gsBtn) {
+    gsBtn.onclick = async () => {
+      gsBtn.disabled = true;
+      try {
+        const r = await api('/api/gold-set-share/run', 'POST');
+        if (r && (r.sent > 0 || r.exchanged > 0)) {
+          toast(`🟡 [Ghép HKC] Gửi ${r.sent || 0} món · Đổi ${r.exchanged || 0} bộ (+${r.kim || 0} KNB qua Thư)!`);
+        } else {
+          toast('Chưa có bộ HKC nào ghép đủ từ các acc đang online.');
+        }
+      } catch (e) {
+        alert(e.message);
+      } finally {
+        gsBtn.disabled = false;
+      }
+    };
+  }
   const exGoldBtn = document.getElementById('btnExchangeGoldSetsNow');
   if (exGoldBtn) {
     exGoldBtn.onclick = async () => {
@@ -1751,6 +1773,57 @@ function renderSummaryTab(body) {
       </div>`
     : '<div class="note">Chưa ghi nhận chiến lợi phẩm hiếm (Đồ Phổ / Nhẫn +Kỹ năng / Đồ HKMP) nào.</div>';
 
+  const ldg = qSum.knbLedger || { byAccount: {}, totals: {} };
+  const ldgT = ldg.totals || {};
+  const ldgByAcc = ldg.byAccount || {};
+  const ldgRows = auditRows.map((a) => {
+    const r = ldgByAcc[a.id] || {};
+    const ktc = Number(r.ktcBought) || Number(a.runtime?.telemetry?.knbBoughtToday) || 0;
+    const ktcColor = ktc >= 1000 ? 'var(--green)' : (ktc > 0 ? '#b45309' : '#b91c1c');
+    const wbDmg = Number(r.wbDamage) || Number(a.runtime?.telemetry?.wbDamage) || 0;
+    const wbSlots = Array.isArray(r.wbHit1mSlots) ? r.wbHit1mSlots.length : 0;
+    const wbTxt = wbSlots > 0 ? `<b style="color:var(--green);">✓ ${wbSlots}× (+${wbSlots * 50}K)</b>` : (wbDmg > 0 ? `<span style="color:#b45309;">${Math.round(wbDmg / 1000).toLocaleString('vi-VN')}K</span>` : '—');
+    const lootTxt = ((Number(r.vaFunneledVac) || 0) + (Number(r.vaFunneledTtch) || 0)) > 0
+      ? `${Number(r.vaFunneledVac) || 0}R / ${Number(r.vaFunneledTtch) || 0}H`
+      : '—';
+    return `<tr>
+      <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;"><b>${esc(a.charName || a.username)}</b></td>
+      <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;color:${ktcColor};font-weight:600;">${ktc}/1000</td>
+      <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${Number(r.goldSetCount) ? `${r.goldSetCount} bộ (+${fmtNum(r.goldSetKim || 0)}K)` : '—'}</td>
+      <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${wbTxt}</td>
+      <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${(Number(r.vaPaidSpent) || 0) + (Number(r.vaChestsOpened) || 0) * 25 > 0 ? `-${fmtNum((Number(r.vaPaidSpent) || 0) + (Number(r.vaChestsOpened) || 0) * 25)}K` : '—'}</td>
+      <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${Number(r.mailSentKnb) > 0 ? fmtNum(r.mailSentKnb) : '—'}</td>
+      <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${lootTxt}</td>
+    </tr>`;
+  }).join('');
+  const knbLedgerHtml = `
+    <fieldset><legend>💹 Sổ Cái KNB &amp; Boss Thế Giới 1M Hôm Nay (${esc(ldg.vnDate || qSum.vnDate || '')})</legend>
+      <div class="grid-3" style="margin-bottom:6px;">
+        <div>Mua KTC (Bạc→KNB): <b class="st-g">+${fmtNum(ldgT.ktcBought || 0)} KNB</b></div>
+        <div>Thu hồi bộ HKC: <b class="st-g">+${fmtNum(ldgT.goldSetKim || 0)} KNB</b> (${ldgT.goldSetCount || 0} bộ)</div>
+        <div>Boss TG mốc 1M: <b class="st-g">+${fmtNum(ldgT.wbKimEst || 0)} KNB</b> (${ldgT.wbHit1mCount || 0} lượt)</div>
+        <div>Chi VA (lượt + chìa): <b style="color:#b91c1c;">-${fmtNum((ldgT.vaPaidSpent || 0) + (ldgT.vaChestsOpened || 0) * 25)} KNB</b></div>
+        <div>Lãi ròng ước tính: <b style="color:${(ldgT.netKnbEst || 0) >= 0 ? 'var(--green)' : '#b91c1c'};">${(ldgT.netKnbEst || 0) >= 0 ? '+' : ''}${fmtNum(ldgT.netKnbEst || 0)} KNB</b></div>
+        <div>VA đã gom về Main: <b>${ldgT.vaFunneledVac || 0} Rương · ${ldgT.vaFunneledTtch || 0} Hồn</b></div>
+      </div>
+      <div style="overflow:auto;max-height:160px;border:1px solid #e5e7eb;">
+        <table style="width:100%;border-collapse:collapse;font-size:11px;">
+          <thead>
+            <tr style="background:#f5f7fa;text-align:left;">
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;">Nhân vật</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">KTC /1000</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">Thu hồi HKC</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">Boss TG 1M</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">Chi VA</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">Dồn Thư</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">Rương/Hồn</th>
+            </tr>
+          </thead>
+          <tbody>${ldgRows}</tbody>
+        </table>
+      </div>
+    </fieldset>`;
+
   body.innerHTML = `
     <fieldset><legend>Thống kê chuẩn 1 ngày (${esc(qSum.vnDate || 'Hôm nay')}) · Toàn phiên</legend>
       <div class="grid-3">
@@ -1778,6 +1851,7 @@ function renderSummaryTab(body) {
         <div id="bossQueueWrap" style="max-height:130px;overflow:auto;">${bossQueueHtml}</div>
       </fieldset>
     </div>
+    ${knbLedgerHtml}
     <fieldset><legend>📊 Sổ Kiểm Toán Nông Dân (${auditRows.length} acc) <button type="button" class="sm" data-sum-act="toggle-audit-expand" style="margin-left:6px;padding:1px 6px;">${auditExpandAll ? '⇕ Thu gọn' : '⇕ Xem hết'}</button></legend>
       ${auditHtml}
     </fieldset>
@@ -1923,6 +1997,7 @@ function renderVuotAiTab(body) {
     const paidTxt = typeof sn.paidLeft === 'number' ? sn.paidLeft : '?';
     const vac = typeof sn.chests === 'number' ? sn.chests : (Number(tel.vuotAiChests) || 0);
     const vak = typeof sn.keys === 'number' ? sn.keys : (Number(tel.vuotAiKeys) || 0);
+    const ttch = typeof sn.souls === 'number' ? sn.souls : (Number(tel.vuotAiSouls) || 0);
     const hpTxt = typeof sn.hpPct === 'number' ? `${sn.hpPct}%` : '?';
     const rawAct = String(rt.actionStatus || rt.phase || '').trim();
     const inRoom = Boolean(sn.inRoom || sn.roomJoined || sn.phase === 'lobby' || sn.serverInRoom);
@@ -1957,7 +2032,7 @@ function renderVuotAiTab(body) {
           <span><input type="checkbox" class="va-member-chk" value="${esc(a.id)}" ${checked}> <b>${esc(label)}</b>${sect ? ` (${esc(sect)})` : ''}${lvl ? ` Lv.${esc(lvl)}` : ''}</span>
           <span style="font-size:11px;white-space:nowrap;">${statusBadge} · ${locBadge}</span>
         </div>
-        <div class="note" style="margin:0 0 0 20px;">❤️ ${hpTxt} · ${goldV.toLocaleString('vi-VN')}v · ${knb.toLocaleString('vi-VN')} KNB · MP:${freeTxt} Mua:${paidTxt} · Rương:${vac} Chìa:${vak}</div>
+        <div class="note" style="margin:0 0 0 20px;">❤️ ${hpTxt} · ${goldV.toLocaleString('vi-VN')}v · ${knb.toLocaleString('vi-VN')} KNB · MP:${freeTxt} Mua:${paidTxt} · Rương:${vac} Chìa:${vak} Hồn:${ttch}</div>
         ${joinErrHtml}
       </label>
     `;
@@ -1995,6 +2070,7 @@ function renderVuotAiTab(body) {
         <button type="button" id="vaBtnLeave" class="sm btn-danger">■ Hủy/Rời</button>
         <button type="button" id="vaBtnClaim" class="sm">🎁 Nhận EXP</button>
         <button type="button" id="vaBtnOpenChest" class="sm">🗝️ Mở Rương (1)</button>
+        <button type="button" id="vaBtnFunnelLoot" class="sm">🔓 Tách khóa &amp; Gom Rương/Hồn</button>
       </div>
       <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center;">
         <input type="text" id="vaRoomCodeInput" inputmode="numeric" maxlength="6" placeholder="Nhập mã 6 số" value="${esc(va.code || '')}" style="width:110px;">
@@ -2035,6 +2111,8 @@ function renderVuotAiTab(body) {
         <label><input type="checkbox" id="vaPaidReq29" ${vaCfg.paidRequireClear29 !== false ? 'checked' : ''}> Chỉ mua khi qua Ải 29</label>
         <label><input type="checkbox" id="vaAutoClaim" ${vaCfg.autoClaimXpAndMail !== false ? 'checked' : ''}> Tự nhận EXP</label>
         <label><input type="checkbox" id="vaAutoChest" ${vaCfg.autoOpenChests ? 'checked' : ''}> Tự mở rương</label>
+        <label><input type="checkbox" id="vaAutoUnlockFunnel" ${vaCfg.autoUnlockAndFunnel !== false ? 'checked' : ''}> Tự tách khóa &amp; gom về Main</label>
+        <label>Trần EXP rương/ngày: <input type="number" id="vaChestMaxExpPct" min="0" max="100" value="${Number.isFinite(Number(vaCfg.chestMaxExpPctPerDay)) ? Number(vaCfg.chestMaxExpPctPerDay) : 95}" style="width:52px;">%</label>
       </div>
       <div class="row" style="margin-top:8px;">
         <button type="button" id="vaBtnSave" class="sm btn-primary">💾 Lưu cài đặt Vượt Ải</button>
@@ -2067,7 +2145,9 @@ function renderVuotAiTab(body) {
       followLeader: Boolean(document.getElementById('vaFollowLeader')?.checked),
       autoAntiReflect: Boolean(document.getElementById('vaAutoAntiReflect')?.checked),
       autoClaimXpAndMail: Boolean(document.getElementById('vaAutoClaim')?.checked),
-      autoOpenChests: Boolean(document.getElementById('vaAutoChest')?.checked)
+      autoOpenChests: Boolean(document.getElementById('vaAutoChest')?.checked),
+      autoUnlockAndFunnel: Boolean(document.getElementById('vaAutoUnlockFunnel')?.checked),
+      chestMaxExpPctPerDay: Number(document.getElementById('vaChestMaxExpPct')?.value ?? 95)
     };
     await api('/api/settings', 'POST', { vuotAi: payload });
     toast('Đã lưu cài đặt Vượt Ải');
@@ -2120,8 +2200,18 @@ function renderVuotAiTab(body) {
     catch (e) { toast(e.message, true); }
   });
   document.getElementById('vaBtnOpenChest')?.addEventListener('click', async () => {
-    try { await api('/api/vuotai/open-chests', 'POST', { count: 1 }); toast('Đã thử mở 1 Rương Vượt Ải'); await reloadVa(); }
-    catch (e) { toast(e.message, true); }
+    try {
+      const r = await api('/api/vuotai/open-chests', 'POST', { count: 1 });
+      toast(r.cappedCount > 0 ? `Đã mở ${r.opened || 0} rương (${r.cappedCount} acc dừng tại trần EXP ngày)` : `Đã mở ${r.opened || 0} Rương Vượt Ải`);
+      await reloadVa();
+    } catch (e) { toast(e.message, true); }
+  });
+  document.getElementById('vaBtnFunnelLoot')?.addEventListener('click', async () => {
+    try {
+      const r = await api('/api/vuot-ai/funnel-loot', 'POST', {});
+      toast(`🔓 Tách khóa ${r.unlocked || 0} chồng · Gom về Main: ${r.sentVac || 0} Rương + ${r.sentTtch || 0} Hồn`);
+      await reloadVa();
+    } catch (e) { toast(e.message, true); }
   });
 }
 

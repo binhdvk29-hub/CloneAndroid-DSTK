@@ -18,6 +18,7 @@ class ConfigStore(private val dataDir: File) {
     private val accounts: MutableList<AccountRecord> = mutableListOf()
     private val rareLootHistory: MutableList<RareLootEntry> = mutableListOf()
     private val vuotAiHistory: MutableList<VuotAiHistoryEntry> = mutableListOf()
+    private var knbLedger: JSONObject = JSONObject().put("vnDate", currentVnDate()).put("byAccount", JSONObject())
 
     fun ensureDirs() {
         if (!dataDir.exists()) dataDir.mkdirs()
@@ -92,6 +93,14 @@ class ConfigStore(private val dataDir: File) {
                     VuotAiHistoryEntry.fromJson(vaArr.optJSONObject(i))?.let { vuotAiHistory.add(it) }
                 }
             }
+            val ldgObj = parsed.optJSONObject("knbLedger")
+            knbLedger = if (ldgObj != null && ldgObj.optJSONObject("byAccount") != null) {
+                JSONObject()
+                    .put("vnDate", ldgObj.optString("vnDate", currentVnDate()))
+                    .put("byAccount", ldgObj.optJSONObject("byAccount") ?: JSONObject())
+            } else {
+                JSONObject().put("vnDate", currentVnDate()).put("byAccount", JSONObject())
+            }
             if (migrated) saveLocked()
         } catch (_: Exception) {
             saveLocked()
@@ -120,6 +129,7 @@ class ConfigStore(private val dataDir: File) {
             })
             put("rareLootHistory", JSONArray().apply { rareLootHistory.forEach { put(it.toJson()) } })
             put("vuotAiHistory", JSONArray().apply { vuotAiHistory.forEach { put(it.toJson()) } })
+            put("knbLedger", knbLedger)
         }
         val tmp = File(dataDir, "db.json.tmp")
         tmp.writeText(root.toString(2), Charsets.UTF_8)
@@ -946,6 +956,7 @@ class ConfigStore(private val dataDir: File) {
         val d = vnDate.ifBlank { currentVnDate() }.trim()
         if (d.isEmpty() || lastStatsVnDate == d) return@synchronized false
         lastStatsVnDate = d
+        knbLedger = JSONObject().put("vnDate", d).put("byAccount", JSONObject())
         for (i in accounts.indices) {
             val acc = accounts[i]
             accounts[i] = acc.copy(
@@ -997,6 +1008,114 @@ class ConfigStore(private val dataDir: File) {
 
     fun listVuotAiHistory(): List<VuotAiHistoryEntry> = synchronized(lock) {
         vuotAiHistory.take(30)
+    }
+
+    private fun ensureKnbLedgerLocked(vnDate: String): JSONObject {
+        val d = vnDate.ifBlank { lastStatsVnDate.ifBlank { currentVnDate() } }.trim()
+        if (knbLedger.optString("vnDate", "") != d || knbLedger.optJSONObject("byAccount") == null) {
+            knbLedger = JSONObject().put("vnDate", d).put("byAccount", JSONObject())
+        }
+        return knbLedger
+    }
+
+    fun recordKnbLedger(accId: String, vnDate: String = "", patch: JSONObject) = synchronized(lock) {
+        val id = accId.trim()
+        if (id.isEmpty()) return@synchronized
+        val ldg = ensureKnbLedgerLocked(vnDate)
+        val byAcc = ldg.optJSONObject("byAccount") ?: JSONObject().also { ldg.put("byAccount", it) }
+        val cur = byAcc.optJSONObject(id) ?: JSONObject().apply {
+            put("ktcBought", 0)
+            put("goldSetKim", 0)
+            put("goldSetCount", 0)
+            put("wbDamage", 0L)
+            put("wbHit1mSlots", JSONArray())
+            put("wbKimEst", 0)
+            put("vaPaidSpent", 0)
+            put("vaChestsOpened", 0)
+            put("vaFunneledVac", 0)
+            put("vaFunneledTtch", 0)
+            put("mailSentKnb", 0L)
+        }
+        var dirty = false
+        if (patch.has("ktcBought")) {
+            val v = patch.optInt("ktcBought", 0)
+            if (v > cur.optInt("ktcBought", 0)) { cur.put("ktcBought", v); dirty = true }
+        }
+        if (patch.has("goldSetKim")) {
+            val v = patch.optInt("goldSetKim", 0)
+            if (v > 0) { cur.put("goldSetKim", cur.optInt("goldSetKim", 0) + v); dirty = true }
+        }
+        if (patch.has("goldSetCount")) {
+            val v = patch.optInt("goldSetCount", 0)
+            if (v > 0) { cur.put("goldSetCount", cur.optInt("goldSetCount", 0) + v); dirty = true }
+        }
+        if (patch.has("wbDamage")) {
+            val v = patch.optLong("wbDamage", 0L)
+            if (v > cur.optLong("wbDamage", 0L)) { cur.put("wbDamage", v); dirty = true }
+        }
+        val slotKey = patch.optString("wbHit1mSlot", "").trim()
+        if (slotKey.isNotEmpty()) {
+            val arr = cur.optJSONArray("wbHit1mSlots") ?: JSONArray().also { cur.put("wbHit1mSlots", it) }
+            var found = false
+            for (i in 0 until arr.length()) if (arr.optString(i) == slotKey) found = true
+            if (!found) {
+                arr.put(slotKey)
+                cur.put("wbKimEst", cur.optInt("wbKimEst", 0) + 50)
+                dirty = true
+            }
+        }
+        for (k in listOf("vaPaidSpent", "vaChestsOpened", "vaFunneledVac", "vaFunneledTtch")) {
+            val v = patch.optInt(k, 0)
+            if (v > 0) { cur.put(k, cur.optInt(k, 0) + v); dirty = true }
+        }
+        val mailKnb = patch.optLong("mailSentKnb", 0L)
+        if (mailKnb > 0L) { cur.put("mailSentKnb", cur.optLong("mailSentKnb", 0L) + mailKnb); dirty = true }
+        if (dirty) {
+            byAcc.put(id, cur)
+            saveLocked()
+        }
+    }
+
+    fun getKnbLedgerJson(vnDate: String = ""): JSONObject = synchronized(lock) {
+        val ldg = ensureKnbLedgerLocked(vnDate)
+        val byAcc = ldg.optJSONObject("byAccount") ?: JSONObject()
+        var ktc = 0; var gsKim = 0; var gsCnt = 0; var wbKim = 0; var wbCnt = 0
+        var vaPaid = 0; var vaOpened = 0; var fVac = 0; var fTtch = 0; var mailKnb = 0L
+        val outByAcc = JSONObject()
+        val keys = byAcc.keys()
+        while (keys.hasNext()) {
+            val id = keys.next()
+            val rec = byAcc.optJSONObject(id) ?: continue
+            val copy = JSONObject(rec.toString())
+            outByAcc.put(id, copy)
+            ktc += copy.optInt("ktcBought", 0)
+            gsKim += copy.optInt("goldSetKim", 0)
+            gsCnt += copy.optInt("goldSetCount", 0)
+            wbKim += copy.optInt("wbKimEst", 0)
+            wbCnt += (copy.optJSONArray("wbHit1mSlots")?.length() ?: 0)
+            vaPaid += copy.optInt("vaPaidSpent", 0)
+            vaOpened += copy.optInt("vaChestsOpened", 0)
+            fVac += copy.optInt("vaFunneledVac", 0)
+            fTtch += copy.optInt("vaFunneledTtch", 0)
+            mailKnb += copy.optLong("mailSentKnb", 0L)
+        }
+        val totals = JSONObject().apply {
+            put("ktcBought", ktc)
+            put("goldSetKim", gsKim)
+            put("goldSetCount", gsCnt)
+            put("wbKimEst", wbKim)
+            put("wbHit1mCount", wbCnt)
+            put("vaPaidSpent", vaPaid)
+            put("vaChestsOpened", vaOpened)
+            put("vaFunneledVac", fVac)
+            put("vaFunneledTtch", fTtch)
+            put("mailSentKnb", mailKnb)
+            put("netKnbEst", ktc + gsKim + wbKim - vaPaid - vaOpened * 25)
+        }
+        JSONObject()
+            .put("vnDate", ldg.optString("vnDate", currentVnDate()))
+            .put("byAccount", outByAcc)
+            .put("totals", totals)
     }
 
     fun resetDailyProgress(accId: String? = null): Int = synchronized(lock) {

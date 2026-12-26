@@ -162,6 +162,10 @@ class CoordinatorService : Service() {
     private val lastKickAlertAt = ConcurrentHashMap<String, Long>()
     private val goldRebalanceRecvAt = ConcurrentHashMap<String, Long>()
     private val goldRebalanceSentAt = ConcurrentHashMap<String, Long>()
+    private val goldSetShareSentAt = ConcurrentHashMap<String, Long>()
+    private var lastGoldSetShareAt: Long = 0L
+    @Volatile
+    private var goldSetShareBusy: Boolean = false
     private val horseShareSentAt = ConcurrentHashMap<String, Long>()
 
     @Volatile
@@ -906,6 +910,29 @@ class CoordinatorService : Service() {
                 if (lbstKills > 0) {
                     val vnDate = getVnClock().vnDate
                     store.recordAccountLbstBossKill(accountId, vnDate, lbstKills)
+                }
+                val ldgDate = getVnClock().vnDate
+                val ldgPatch = JSONObject()
+                val ktcBought = d.optInt("knbBoughtToday", 0)
+                if (ktcBought > 0) ldgPatch.put("ktcBought", ktcBought)
+                val wbDmg = d.optLong("wbDamage", 0L)
+                if (wbDmg > 0L) {
+                    ldgPatch.put("wbDamage", wbDmg)
+                    if (wbDmg >= 1_000_000L || d.optBoolean("wbHit1m", false)) {
+                        ldgPatch.put("wbHit1mSlot", d.optString("wbEventId", "").ifBlank { "$ldgDate-wb" })
+                    }
+                }
+                if (ldgPatch.length() > 0) store.recordKnbLedger(accountId, ldgDate, ldgPatch)
+                val gsEvs = d.optJSONArray("goldSetLedgerEvents")
+                if (gsEvs != null && gsEvs.length() > 0) {
+                    for (gi in 0 until gsEvs.length()) {
+                        val ev = gsEvs.optJSONObject(gi) ?: continue
+                        val ek = ev.optInt("kim", 0)
+                        val ec = ev.optInt("exchanged", 0)
+                        if (ek > 0 || ec > 0) {
+                            store.recordKnbLedger(accountId, ldgDate, JSONObject().put("goldSetKim", ek).put("goldSetCount", ec))
+                        }
+                    }
                 }
                 val newRareArr = d.optJSONArray("newRareLoots")
                 if (newRareArr != null && newRareArr.length() > 0) {
@@ -1914,6 +1941,9 @@ class CoordinatorService : Service() {
                         runtimeFor(targetAcc.id).captainRelayHoldUntil = nowDone + holdMin * 60_000L
                     }
                     store.recordTransferStats(accountId, knb = sentKnb, items = sentItems, vnDate = getVnClock().vnDate)
+                    if (sentKnb > 0L) {
+                        store.recordKnbLedger(accountId, getVnClock().vnDate, JSONObject().put("mailSentKnb", sentKnb))
+                    }
                     if (isMain) {
                         logMsg(accountId, "📦 Nick Chính đã dồn Thư đi [$targetChar]: $sentKnb KNB + $sentItems vật phẩm", "success")
                     } else {
@@ -2240,27 +2270,50 @@ class CoordinatorService : Service() {
             }
         if (running.size < 2) return
 
-        val recipient = running.firstOrNull { (acc, rt, _) ->
-            rt.gold < minKeep && now - (goldRebalanceRecvAt[acc.id] ?: 0L) >= 4 * 3600_000L
-        } ?: return
+        val recipientInfo = running.map { entry ->
+            val (acc, rt, _) = entry
+            val bought = rt.telemetry?.optInt("knbBoughtToday", 0) ?: 0
+            val limit = (rt.telemetry?.optInt("knbDailyLimit", 1000) ?: 1000).coerceAtLeast(1)
+            val knbRem = (limit - bought).coerceAtLeast(0)
+            val knbNeedVan = if (knbRem > 0) knbRem.toLong() * 10L + 2000L else 0L
+            val effMin = maxOf(minKeep, minOf(12000L, knbNeedVan))
+            val effTarget = maxOf(targetTopup, knbNeedVan + 2000L)
+            Pair(entry, Triple(rt.gold < effMin, knbRem, maxOf(0L, effTarget - rt.gold)))
+        }.filter { (entry, info) ->
+            info.first && now - (goldRebalanceRecvAt[entry.first.id] ?: 0L) >= 4 * 3600_000L
+        }.sortedWith(
+            compareByDescending<Pair<Triple<AccountRecord, WorkerRuntimeState, String>, Triple<Boolean, Int, Long>>> {
+                if (it.second.second > 0) 1 else 0
+            }.thenByDescending { it.second.third }
+        ).firstOrNull() ?: return
+        val recipient = recipientInfo.first
         val recGroup = recipient.second.effectiveProxyGroupId.ifBlank { recipient.first.proxyGroupId.ifBlank { "direct" } }
 
-        val donor = running
-            .filter { (acc, rt, _) ->
-                acc.id != recipient.first.id &&
-                    rt.status != "TRANSFERRING" &&
-                    rt.gold > donorReserve &&
-                    now - (goldRebalanceSentAt[acc.id] ?: 0L) >= 3600_000L
+        val donorInfo = running
+            .map { entry ->
+                val (_, rt, _) = entry
+                val bought = rt.telemetry?.optInt("knbBoughtToday", 0) ?: 0
+                val limit = (rt.telemetry?.optInt("knbDailyLimit", 1000) ?: 1000).coerceAtLeast(1)
+                val dRem = (limit - bought).coerceAtLeast(0)
+                val safeRes = maxOf(donorReserve, dRem.toLong() * 10L + 3000L)
+                Pair(entry, safeRes)
+            }
+            .filter { (entry, safeRes) ->
+                entry.first.id != recipient.first.id &&
+                    entry.second.status != "TRANSFERRING" &&
+                    entry.second.gold > safeRes &&
+                    now - (goldRebalanceSentAt[entry.first.id] ?: 0L) >= 3600_000L
             }
             .sortedWith(
-                compareByDescending<Triple<AccountRecord, WorkerRuntimeState, String>> {
-                    if (it.second.effectiveProxyGroupId.ifBlank { it.first.proxyGroupId.ifBlank { "direct" } } == recGroup) 1 else 0
-                }.thenByDescending { it.second.gold }
+                compareByDescending<Pair<Triple<AccountRecord, WorkerRuntimeState, String>, Long>> {
+                    if (it.first.second.effectiveProxyGroupId.ifBlank { it.first.first.proxyGroupId.ifBlank { "direct" } } == recGroup) 1 else 0
+                }.thenByDescending { it.first.second.gold - it.second }
             )
             .firstOrNull() ?: return
+        val donor = donorInfo.first
 
-        val rawNeed = maxOf(1000L, targetTopup - recipient.second.gold)
-        val avail = maxOf(0L, donor.second.gold - donorReserve)
+        val rawNeed = maxOf(1000L, recipientInfo.second.third)
+        val avail = maxOf(0L, donor.second.gold - donorInfo.second)
         var sendVan = (minOf(rawNeed, avail) / 500L) * 500L
         if (sendVan < 1000L) sendVan = minOf(rawNeed, avail)
         if (sendVan < 1000L) return
@@ -2284,6 +2337,158 @@ class CoordinatorService : Service() {
                 logMsg(donor.first.id, "💰 [Luân chuyển Vạn] ${donor.first.username} → ${recipient.first.username} (${recipient.third}): +$sendVan vạn", "success")
             }
         } catch (_: Throwable) {}
+    }
+
+    suspend fun maybeRunGoldSetShare(settings: AppSettings = store.getSettings(), manual: Boolean = false): JSONObject {
+        if (goldSetShareBusy) return JSONObject().put("ok", false).put("sent", 0).put("exchanged", 0).put("kim", 0).put("reason", "busy")
+        if (!manual && !settings.goldSetShareEnabled) return JSONObject().put("ok", true).put("sent", 0).put("exchanged", 0).put("kim", 0).put("reason", "disabled")
+        val now = System.currentTimeMillis()
+        if (!manual && now < lastGoldSetShareAt) return JSONObject().put("ok", true).put("sent", 0).put("exchanged", 0).put("kim", 0).put("reason", "cooldown")
+        if (!manual) lastGoldSetShareAt = now + (20 + kotlin.random.Random.nextInt(11)) * 60_000L
+
+        val running = store.listAccounts()
+            .filter { it.enabled }
+            .mapNotNull { acc ->
+                val rt = workers[acc.id]
+                val name = rt?.charName?.ifBlank { acc.charName } ?: acc.charName
+                if (rt != null && rt.status == "RUNNING" && name.isNotBlank()) Pair(acc, rt) else null
+            }
+        if (running.size < 2) return JSONObject().put("ok", true).put("sent", 0).put("exchanged", 0).put("kim", 0).put("reason", "need_2_running")
+
+        goldSetShareBusy = true
+        try {
+            data class GsPiece(val accId: String, val uid: String, val setId: String, val setName: String, val pieceName: String, val kim: Int, val total: Int)
+            class GsAcc(val accId: String, val username: String, val charName: String, val role: String, var used: Int, val daily: Int, var freeSlots: Int, val busy: Boolean, val pieces: List<GsPiece>)
+            val enabledSets = mutableSetOf<String>()
+            val snaps = mutableListOf<GsAcc>()
+            for ((acc, rt) in running) {
+                val cfgList = if (acc.autoConfig.autoExchangeGoldSets) acc.autoConfig.exchangeGoldSets else emptyList()
+                enabledSets.addAll(cfgList.ifEmpty { listOf("kim_phong", "thien_hoang", "dinh_quoc") })
+                val r = sendVuotAiOp(acc.id, "getGoldSetPieceSnapshot", JSONObject(), 15_000L)
+                if (!r.optBoolean("ok", false)) continue
+                val arr = r.optJSONArray("pieces") ?: JSONArray()
+                val plist = mutableListOf<GsPiece>()
+                for (i in 0 until arr.length()) {
+                    val p = arr.optJSONObject(i) ?: continue
+                    val uid = p.optString("uid", "")
+                    val setId = p.optString("setId", "")
+                    val pieceName = p.optString("pieceName", "")
+                    if (uid.isNotBlank() && setId.isNotBlank() && pieceName.isNotBlank()) {
+                        plist.add(GsPiece(acc.id, uid, setId, p.optString("setName", setId), pieceName, p.optInt("kim", 0), p.optInt("totalPieces", 0)))
+                    }
+                }
+                snaps.add(GsAcc(acc.id, acc.username, r.optString("charName", rt.charName.ifBlank { acc.charName }), acc.role, r.optInt("used", 0), r.optInt("daily", 10).coerceAtLeast(1), r.optInt("freeSlots", 0), rt.status == "TRANSFERRING", plist))
+            }
+            if (snaps.size < 2 || enabledSets.isEmpty()) {
+                return JSONObject().put("ok", true).put("sent", 0).put("exchanged", 0).put("kim", 0).put("reason", "no_pieces")
+            }
+
+            val priority = listOf("an_bang", "dong_sat", "dinh_quoc", "thien_hoang", "kim_phong")
+            val namesBySet = mutableMapOf<String, MutableSet<String>>()
+            val totalBySet = mutableMapOf<String, Int>()
+            for (a in snaps) for (p in a.pieces) {
+                if (p.setId !in enabledSets) continue
+                namesBySet.getOrPut(p.setId) { mutableSetOf() }.add(p.pieceName)
+                totalBySet[p.setId] = maxOf(totalBySet[p.setId] ?: 0, p.total)
+            }
+            val usedUids = mutableSetOf<String>()
+            data class GsMove(val fromId: String, val fromUser: String, val toId: String, val toChar: String, val toUser: String, val setName: String, val uid: String, val pieceName: String)
+            val moves = mutableListOf<GsMove>()
+
+            fun ownedMap(acc: GsAcc, setId: String): Map<String, List<GsPiece>> =
+                acc.pieces.filter { it.setId == setId && "${acc.accId}:${it.uid}" !in usedUids }.groupBy { it.pieceName }
+
+            for (setId in priority) {
+                if (setId !in enabledSets) continue
+                val allNames = namesBySet[setId]?.toList() ?: continue
+                val req = totalBySet[setId] ?: 0
+                if (req <= 0 || allNames.size < req) continue
+                for (a in snaps) {
+                    while (a.used < a.daily) {
+                        val own = ownedMap(a, setId)
+                        if (own.size < req) break
+                        for (nm in allNames) own[nm]?.firstOrNull()?.let { usedUids.add("${a.accId}:${it.uid}") }
+                        a.used++
+                    }
+                }
+                var guard = 15
+                while (guard-- > 0 && moves.size < if (manual) 20 else 6) {
+                    val global = allNames.associateWith { nm ->
+                        snaps.flatMap { a -> a.pieces.filter { it.setId == setId && it.pieceName == nm && "${a.accId}:${it.uid}" !in usedUids }.map { Pair(a, it) } }
+                    }
+                    if (allNames.any { global[it].isNullOrEmpty() }) break
+                    val chosen = snaps
+                        .filter { it.charName.isNotBlank() && it.used < it.daily }
+                        .map { it to allNames.filter { nm -> !ownedMap(it, setId).containsKey(nm) } }
+                        .filter { (a, miss) -> miss.isNotEmpty() && a.freeSlots >= miss.size + 2 }
+                        .sortedWith(compareBy<Pair<GsAcc, List<String>>> { it.second.size }.thenByDescending { it.first.daily - it.first.used }.thenByDescending { if (it.first.role == "MAIN") 1 else 0 })
+                        .firstOrNull() ?: break
+                    val rec = chosen.first
+                    val missing = chosen.second
+                    val temp = mutableSetOf<String>()
+                    val picks = mutableListOf<Pair<GsAcc, GsPiece>>()
+                    var ok = true
+                    for (nm in missing) {
+                        val donor = global[nm].orEmpty()
+                            .filter { (a, p) -> a.accId != rec.accId && !a.busy && (manual || now - (goldSetShareSentAt[a.accId] ?: 0L) >= 15 * 60_000L) && "${a.accId}:${p.uid}" !in temp }
+                            .sortedWith(compareByDescending<Pair<GsAcc, GsPiece>> { if ((ownedMap(it.first, setId)[nm]?.size ?: 0) >= 2) 1 else 0 }.thenByDescending { if (it.first.used >= it.first.daily) 1 else 0 })
+                            .firstOrNull()
+                        if (donor == null) { ok = false; break }
+                        temp.add("${donor.first.accId}:${donor.second.uid}")
+                        picks.add(donor)
+                    }
+                    if (!ok) break
+                    val recOwn = ownedMap(rec, setId)
+                    for (nm in allNames) recOwn[nm]?.firstOrNull()?.let { usedUids.add("${rec.accId}:${it.uid}") }
+                    for ((dAcc, dPiece) in picks) {
+                        usedUids.add("${dAcc.accId}:${dPiece.uid}")
+                        moves.add(GsMove(dAcc.accId, dAcc.username, rec.accId, rec.charName, rec.username, dPiece.setName, dPiece.uid, dPiece.pieceName))
+                        if (!manual) goldSetShareSentAt[dAcc.accId] = now
+                    }
+                    rec.freeSlots -= picks.size
+                    rec.used++
+                }
+            }
+            if (moves.isEmpty()) return JSONObject().put("ok", true).put("sent", 0).put("exchanged", 0).put("kim", 0).put("reason", "no_complete_set")
+
+            var sent = 0
+            val receivers = mutableSetOf<String>()
+            val grouped = moves.groupBy { "${it.fromId}->${it.toId}" }
+            for ((_, group) in grouped) {
+                val first = group.first()
+                val uidArr = JSONArray()
+                group.take(10).forEach { uidArr.put(it.uid) }
+                val payload = JSONObject().put("toName", first.toChar).put("itemUids", uidArr).put("gold", 0).put("knb", 0).put("note", "ghep bo hk")
+                val sr = sendVuotAiOp(first.fromId, "sendItemMail", payload, 20_000L)
+                if (sr.optBoolean("ok", false)) {
+                    sent += uidArr.length()
+                    receivers.add(first.toId)
+                    logMsg(first.fromId, "🟡 [Ghép HKC] ${first.fromUser} → ${first.toUser} (${first.setName}): gửi ${uidArr.length()} món", "success")
+                }
+            }
+            var exchanged = 0
+            var kim = 0
+            if (receivers.isNotEmpty()) {
+                delay(1500L)
+                val vnDate = getVnClock().vnDate
+                val setIdsArr = JSONArray(enabledSets.toList())
+                for (rid in receivers) {
+                    sendVuotAiOp(rid, "claimAllMail", JSONObject(), 20_000L)
+                    val ex = sendVuotAiOp(rid, "exchangeGoldSets", JSONObject().put("setIds", setIdsArr), 25_000L)
+                    val exCnt = ex.optInt("exchanged", 0)
+                    val exKim = ex.optInt("kim", 0)
+                    if (exCnt > 0) {
+                        exchanged += exCnt
+                        kim += exKim
+                        store.recordKnbLedger(rid, vnDate, JSONObject().put("goldSetKim", exKim).put("goldSetCount", exCnt))
+                        logMsg(rid, "👑 [Ghép HKC] Đã đổi $exCnt bộ → +$exKim KNB qua Thư", "success")
+                    }
+                }
+            }
+            return JSONObject().put("ok", true).put("sent", sent).put("exchanged", exchanged).put("kim", kim)
+        } finally {
+            goldSetShareBusy = false
+        }
     }
 
     suspend fun maybeRunHorseShare(settings: AppSettings = store.getSettings(), manual: Boolean = false): JSONObject {
@@ -2953,6 +3158,7 @@ class CoordinatorService : Service() {
         checkVnMidnightRollover(vnClock.vnDate)
         val settings = store.getSettings()
         maybeRunGoldRebalance(settings)
+        maybeRunGoldSetShare(settings, manual = false)
         maybeRunHorseShare(settings, manual = false)
         val topo = getEffectiveTopology()
         val accounts = topo.accounts
@@ -3676,6 +3882,7 @@ class CoordinatorService : Service() {
                 put("pausedVisibleCount", pausedVisibleCount)
                 put("knbSentToday", knbSentToday)
                 put("itemsSentToday", itemsSentToday)
+                put("knbLedger", store.getKnbLedgerJson())
                 put("farmDoneCount", farmDoneCount)
                 put("totalEnabled", enabledAccounts.size)
                 put("dailyDoneCount", dailyDoneCount)
@@ -4163,6 +4370,10 @@ class CoordinatorService : Service() {
         )
         logMsg(null, "⛩️ Vượt Ải kết thúc: đạt ải $peakStage/29 (${if (pay) "lượt 100 Kim" else "miễn phí"})", if (cleared29) "success" else "warn")
         if (cfg.autoClaimXpAndMail) claimVuotAiXp()
+        if (cfg.autoUnlockAndFunnel) {
+            delay(1500L)
+            unlockAndFunnelVuotAiLoot(cfg.funnelChestsToMain)
+        }
         if (cfg.autoOpenChests) openVuotAiChests(1)
         emitState()
     }
@@ -4304,6 +4515,12 @@ class CoordinatorService : Service() {
         vuotAiStartedAt = System.currentTimeMillis()
         vuotAiReadyToStart = false
         vuotAiStepText = "⚔️ Đang Vượt Ải (Mã phòng $code)"
+        if (vuotAiPay) {
+            val vaDate = getVnClock().vnDate
+            for (id in memberIds) {
+                store.recordKnbLedger(id, vaDate, JSONObject().put("vaPaidSpent", 100))
+            }
+        }
         for (id in memberIds) {
             sendVuotAiOp(id, "refreshNative", JSONObject(), 10_000L)
         }
@@ -4545,17 +4762,73 @@ class CoordinatorService : Service() {
     }
 
     suspend fun openVuotAiChests(count: Int = 1): JSONObject {
+        val cfg = store.getSettings().vuotAi
         val (_, memberIds) = getVuotAiTeam()
         val qty = count.coerceIn(1, 20)
+        val maxExpPct = cfg.chestMaxExpPctPerDay.coerceIn(0, 100)
+        val vnDate = getVnClock().vnDate
         val results = JSONArray()
+        var totalOpened = 0
+        var cappedCount = 0
         for (id in memberIds) {
             val snap = vuotAiSnapshots[id]
             if (snap != null && (snap.optInt("chests", 0) <= 0 || snap.optInt("keys", 0) <= 0)) continue
-            val r = sendVuotAiOp(id, "openChests", JSONObject().put("count", qty), 15_000L)
+            val r = sendVuotAiOp(id, "openChests", JSONObject().put("count", qty).put("maxExpPctPerDay", maxExpPct), 25_000L)
+            val opened = r.optInt("opened", 0)
+            totalOpened += opened
+            if (r.optBoolean("stoppedByExpCap", false)) cappedCount++
+            if (opened > 0) store.recordKnbLedger(id, vnDate, JSONObject().put("vaChestsOpened", opened))
             results.put(r.put("accountId", id))
         }
-        logMsg(null, "⛩️ Đã thử mở Rương Vượt Ải ($qty) cho ${results.length()} acc đủ Chìa Khóa.")
-        return JSONObject().put("ok", true).put("results", results)
+        val capNote = if (cappedCount > 0) " · $cappedCount acc dừng tại trần EXP ngày ($maxExpPct%)" else ""
+        logMsg(null, "⛩️ Mở Rương Vượt Ải: đã mở $totalOpened rương trên ${results.length()} acc$capNote.")
+        return JSONObject().put("ok", true).put("opened", totalOpened).put("cappedCount", cappedCount).put("results", results)
+    }
+
+    suspend fun unlockAndFunnelVuotAiLoot(includeChests: Boolean? = null): JSONObject {
+        val cfg = store.getSettings().vuotAi
+        val wantChests = includeChests ?: cfg.funnelChestsToMain
+        val allEnabled = store.listAccounts().filter { it.enabled }
+        val mainAcc = allEnabled.firstOrNull { it.role == "MAIN" }
+        val mainName = (mainAcc?.let { workers[it.id]?.charName?.ifBlank { it.charName } ?: it.charName } ?: "").trim()
+        val online = allEnabled.mapNotNull { acc ->
+            val rt = workers[acc.id]
+            if (rt != null && rt.status == "RUNNING") Pair(acc, rt) else null
+        }
+        if (online.isEmpty()) return JSONObject().put("ok", true).put("unlocked", 0).put("sentVac", 0).put("sentTtch", 0).put("reason", "none_running")
+        val vnDate = getVnClock().vnDate
+        var unlocked = 0
+        var sentVac = 0
+        var sentTtch = 0
+        for ((acc, rt) in online) {
+            if (rt.status == "TRANSFERRING") continue
+            sendVuotAiOp(acc.id, "claimAllMail", JSONObject(), 20_000L)
+            val uRes = sendVuotAiOp(acc.id, "unlockAndCollectValuables", JSONObject().put("includeChests", wantChests), 20_000L)
+            if (uRes.optBoolean("ok", false)) {
+                unlocked += uRes.optInt("unlockedCount", 0)
+                val uids = uRes.optJSONArray("transferableUids") ?: JSONArray()
+                if (acc.role != "MAIN" && mainAcc != null && mainName.isNotBlank() && uids.length() > 0) {
+                    val sendArr = JSONArray()
+                    for (i in 0 until uids.length().coerceAtMost(10)) sendArr.put(uids.get(i))
+                    val payload = JSONObject().put("toName", mainName).put("itemUids", sendArr).put("gold", 0).put("knb", 0).put("note", "do va")
+                    val sr = sendVuotAiOp(acc.id, "sendItemMail", payload, 20_000L)
+                    if (sr.optBoolean("ok", false)) {
+                        val vq = uRes.optInt("vacQty", 0)
+                        val tq = uRes.optInt("ttchQty", 0)
+                        sentVac += vq
+                        sentTtch += tq
+                        store.recordKnbLedger(acc.id, vnDate, JSONObject().put("vaFunneledVac", vq).put("vaFunneledTtch", tq))
+                        logMsg(acc.id, "🔓 [VA Loot] ${acc.username} → $mainName: tách khóa & gửi $vq Rương + $tq Hồn", "success")
+                    }
+                }
+            }
+        }
+        if (mainAcc != null && (sentVac > 0 || sentTtch > 0)) {
+            delay(1200L)
+            claimAllOnMains()
+        }
+        logMsg(null, "🔓 [VA Loot] Đã tách khóa $unlocked chồng · gom về Main $sentVac Rương + $sentTtch Thiên Tứ Chi Hồn.")
+        return JSONObject().put("ok", true).put("unlocked", unlocked).put("sentVac", sentVac).put("sentTtch", sentTtch)
     }
 
     private fun maybeTriggerVuotAiSchedule(vnClock: VnClock) {
