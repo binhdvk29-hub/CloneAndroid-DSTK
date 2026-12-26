@@ -168,6 +168,9 @@
       _towerStartFloorToday: 0,
       _towerFloorDate: '',
       autoSellTown: false,    // Tự bấm #bSellTown khi hành trang gần đầy
+      sellSharedGoldSets: [],
+      autoExchangeGoldSets: true,
+      exchangeGoldSets: ['kim_phong', 'thien_hoang', 'dinh_quoc'],
       autoRide: false,        // Tự lên/xuống ngựa khi cần
       ensureAutoCombat: true, // Đảm bảo #ctrlBtn luôn ở trạng thái Auto
       targetPriority: 'near', // 'near' | 'quest' | 'boss'
@@ -273,6 +276,9 @@
         _towerStartFloorToday: 0,
         _towerFloorDate: '',
         autoSellTown: false,
+        sellSharedGoldSets: [],
+        autoExchangeGoldSets: true,
+        exchangeGoldSets: ['kim_phong', 'thien_hoang', 'dinh_quoc'],
         autoRide: false,
         ensureAutoCombat: true,
         targetPriority: 'near',
@@ -401,6 +407,8 @@
     lastLeaveTownAt: 0,
     lastModeSwitchAt: 0,
     lastSellAt: 0,
+    lastGoldSetAt: 0,
+    lastSellGoldSetsAt: 0,
     lastActionText: 'Sẵn sàng',
     lastError: ''
   };
@@ -1197,7 +1205,7 @@
     if (now - state.healthCacheAt < 4000) return state.healthCacheOk;
     let ok = false;
     try {
-      const r = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(3500) });
+      const r = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
       ok = Boolean(r && r.ok);
     } catch (_) {
       ok = false;
@@ -1516,13 +1524,14 @@
     const effectiveBest = Math.max(curBestFl, Number(td.maxBest) || 0);
     const todayCount = (effectiveBest > 0 && td.startFloor > 0) ? Math.max(0, effectiveBest - td.startFloor) : 0;
     const limit = Math.max(0, Math.floor(Number(ap?.towerDailyLimit ?? 500) || 0));
+    const serverCapped = Boolean(live?.towerDailyCapped === true);
     const reached = Boolean(
       ap?.afterDailyMode === 'tower' &&
       limit > 0 &&
-      todayCount >= limit &&
+      (todayCount >= limit || serverCapped) &&
       ap?.towerAfterLimitMode !== 'keep'
     );
-    return { todayCount, limit, reached, td, tdKey };
+    return { todayCount, limit, serverCapped, reached, td, tdKey };
   }
 
   // ==================== AUTOPILOT v622 ACTIONS ====================
@@ -2004,11 +2013,16 @@
         const eqVisible = Boolean(eqEl && !eqEl.hidden && eqEl.offsetParent !== null);
         const sqlSt = document.getElementById('sqliteStatus');
         const sqlErr = Boolean(sqlSt && !sqlSt.hidden && /khóa|lỗi|chưa|ngắt|mất kết nối/i.test(sqlSt.textContent || ''));
-        if (eqVisible || sqlErr || lockElapsed >= 15000) {
-          setAction(live.storageFrozen ? 'Chờ mở khóa lưu dữ liệu...' : 'Chờ máy chủ xác nhận giao dịch...');
+        const isCanonicalGearErr = /canonical gear|allocation budget/i.test(String(live.rwLastErr || ''));
+        const lockFlags = [live.rewardBusy ? 'busy' : '', live.pendingTx ? 'pending' : '', live.storageFrozen ? 'frozen' : '', live.rwSourceHb ? 'hb' : ''].filter(Boolean).join('/');
+        const lockExtra = [live.pendingUrl || '', live.rwLastErr ? ('err:' + live.rwLastErr) : ''].filter(Boolean).join(' | ');
+        if (isCanonicalGearErr) {
+          setAction('⚠️ Lỗi trang bị trên server (canonical gear) — cần mở Xem kiểm tra đồ / báo Admin');
+        } else if (eqVisible || sqlErr || lockElapsed >= 15000) {
+          setAction((live.storageFrozen ? 'Chờ mở khóa lưu dữ liệu...' : 'Chờ máy chủ xác nhận giao dịch...') + (lockFlags ? ` [${lockFlags}${lockExtra ? ' ' + lockExtra : ''}]` : ''));
         }
         // Tự bấm ngay nút "Xác nhận giao dịch Phần thưởng" / "Thử xác nhận lại" nếu đang hiện
-        if (now - state.lastRewardRetryClickAt >= 4000) {
+        if (!isCanonicalGearErr && now - state.lastRewardRetryClickAt >= 4000) {
           const retryBtn =
             document.getElementById('christmasRewardRetry') ||
             document.getElementById('christmasRetry') ||
@@ -2023,6 +2037,10 @@
           }
         }
         // Phục hồi kẹt giao dịch ngầm (khi reload xong không có popup DOM #localRewardRetry)
+        const reloadWaitMs = (live.rwSourceHb && !live.pendingTx) ? 120000 : 75000;
+        if (isCanonicalGearErr) {
+          return;
+        }
         if (live.pendingTx && !live.rewardBusy && lockElapsed >= 12000 &&
             (state.headlessPendingRetries || 0) < 2 &&
             (now - (state.lastHeadlessPendingRetryAt || 0)) >= 15000) {
@@ -2036,7 +2054,7 @@
               state.headlessPendingRetries = 0;
             }
           }
-        } else if ((live.pendingTx || live.storageFrozen) && lockElapsed >= 45000) {
+        } else if ((live.rewardBusy || live.pendingTx || live.storageFrozen) && lockElapsed >= reloadWaitMs) {
           let rwCnt = 0;
           let rwWin = 0;
           let rwLast = 0;
@@ -2179,6 +2197,49 @@
           const exRes = await window.__VLM_REWARDS__.exchangeEventToken(match.idx).catch(() => null);
           if (exRes && exRes.ok) {
             setAction('Đổi Chuông Vàng (' + match.cost + ' Chuông)');
+            return;
+          }
+        }
+      }
+
+      // 0b. Đồng bộ bảo vệ phôi 5 bộ Hoàng Kim Thu Hồi Sứ + tự đổi đủ bộ lấy KNB + tự bán món trùng dư/bộ không đổi (30s/lần)
+      const actionsGold = window.__VLM_GAME_ACTIONS__;
+      const keepGoldSetIds = (ap.autoExchangeGoldSets !== false && Array.isArray(ap.exchangeGoldSets))
+        ? ap.exchangeGoldSets
+        : [];
+      if (actionsGold && typeof actionsGold.setGoldSetProtectKeys === 'function') {
+        try { actionsGold.setGoldSetProtectKeys(keepGoldSetIds); } catch {}
+      }
+      const canRunGoldSetNow = !isInCombatInstance(live) && !live?.inVuotAi && !live?.inWorldBossArena && !isGameTxBusy() && !overlayBusy;
+      if (canRunGoldSetNow && keepGoldSetIds.length > 0 &&
+          now - (state.lastGoldSetAt || 0) >= 30000 &&
+          actionsGold && typeof actionsGold.exchangeGoldSets === 'function') {
+        state.lastGoldSetAt = now;
+        const exRes = await runWithTxLock(() => actionsGold.exchangeGoldSets(keepGoldSetIds).catch(() => null), 5000);
+        if (exRes && exRes.exchanged > 0) {
+          log(`👑 Đã đổi ${exRes.exchanged} bộ HKC (${(exRes.sets || []).join(', ')}) → +${exRes.kim} KNB qua Thư (${exRes.used}/${exRes.daily})`);
+          setAction(`Đổi ${exRes.exchanged} bộ HKC (+${exRes.kim} KNB)`);
+          return;
+        }
+      }
+      if (canRunGoldSetNow && Array.isArray(ap.sellSharedGoldSets) && ap.sellSharedGoldSets.length > 0 &&
+          now - (state.lastSellGoldSetsAt || 0) >= 30000 &&
+          actionsGold && typeof actionsGold.sellSharedGoldByGroups === 'function') {
+        const sgMap = {
+          kim_phong: [36], dinh_quoc: [32, 33], thien_hoang: [35], nhu_tinh: [38],
+          hiep_cot: [37], an_bang: [34], dong_sat: [30], hong_anh: [40]
+        };
+        const grps = [];
+        for (const sid of ap.sellSharedGoldSets) {
+          const arr = sgMap[sid];
+          if (Array.isArray(arr)) for (const g of arr) if (!grps.includes(g)) grps.push(g);
+        }
+        if (grps.length > 0) {
+          state.lastSellGoldSetsAt = now;
+          const gsRes = await runWithTxLock(() => actionsGold.sellSharedGoldByGroups(grps, keepGoldSetIds).catch(() => null), 4000);
+          if (gsRes && gsRes.sold > 0) {
+            log(`🪙 Tự bán ${gsRes.sold} món HKC thừa (+${gsRes.gold} lượng${gsRes.kept ? `, giữ ${gsRes.kept} phôi đổi Kim` : ''})`);
+            setAction(`Tự bán ${gsRes.sold} món Bộ HK chung (+${gsRes.gold} lượng)`);
             return;
           }
         }
@@ -3649,6 +3710,9 @@
     else if (typeof c.knbMua === 'number') out.autoBuyKnbQty = c.knbMua;
     out.autoSellTown = false;
     out.autoSellJunk = false;
+    if (Array.isArray(c.sellSharedGoldSets)) out.sellSharedGoldSets = c.sellSharedGoldSets.slice();
+    if (typeof c.autoExchangeGoldSets === 'boolean') out.autoExchangeGoldSets = c.autoExchangeGoldSets;
+    if (Array.isArray(c.exchangeGoldSets)) out.exchangeGoldSets = c.exchangeGoldSets.slice();
     if (Array.isArray(c.doiNguyenLieu)) out.doiNguyenLieu = c.doiNguyenLieu.slice();
     if (Array.isArray(c.evChristmasShopItems)) out.evChristmasShopItems = c.evChristmasShopItems.slice();
     if (typeof c.evChristmasContribute === 'boolean') out.evChristmasContribute = c.evChristmasContribute;

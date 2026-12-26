@@ -1023,6 +1023,7 @@ open class BaseSlotWorkerService : Service() {
             "packHkmpShards" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.packHkmpShards ? await window.__VLM_EXTRAS__.packHkmpShards(${payloadObj.optJSONArray("items") ?: org.json.JSONArray()}) : {ok:false,error:'no_bridge',packed:[],uids:[]}"
             "unpackHkmpShards" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.unpackHkmpShards ? await window.__VLM_EXTRAS__.unpackHkmpShards() : {ok:false,unpackedPacks:0,unpackedShards:0,error:'no_bridge'}"
             "claimMainHkmpMail" -> "(async function(){const r=await (${JsScripts.buildMainClaimMailScript(humanize = false, maxPerCall = 20)});let u={ok:true,unpackedPacks:0,unpackedShards:0};try{if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.unpackHkmpShards)u=await window.__VLM_EXTRAS__.unpackHkmpShards();}catch(_){}return {ok:true,claim:r,unpack:u};})()"
+            "exchangeGoldSets" -> "window.__VLM_GAME_ACTIONS__ && window.__VLM_GAME_ACTIONS__.exchangeGoldSets ? await window.__VLM_GAME_ACTIONS__.exchangeGoldSets(${payloadObj.optJSONArray("setIds") ?: org.json.JSONArray()}) : {ok:false,error:'no_bridge'}"
             else -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.getSnapshot() : {ok:false,error:'no_bridge'}"
         }
         val js = "(async function(){try{return $jsExpr;}catch(e){return {ok:false,error:String(e)};}})();"

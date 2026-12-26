@@ -740,9 +740,19 @@ object JsScripts {
   var appLoading = document.getElementById('appLoading');
   if (isVis(appLoading)) {
     var lbl = document.querySelector('[data-loading-label]');
+    var lblTxt = lbl ? String(lbl.textContent || '').trim() : '';
+    if (window.__VLM_SKIP_DRAW__ && window.localGameLoading && typeof window.localGameLoading.finish === 'function' && /chưa tải được/i.test(lblTxt)) {
+      try { window.localGameLoading.finish(); } catch (_) {}
+      return { phase: 'LOADING', action: 'Bỏ qua tài nguyên ảnh bị chặn, vào thẳng game...' };
+    }
+    var retryBtn = appLoading.querySelector('button');
+    if (retryBtn && isVis(retryBtn) && !retryBtn.disabled && /thử tải lại|tải lại trang/i.test(retryBtn.textContent || '') && canClickCooled('appLoadingRetry', 5000)) {
+      realClick(retryBtn);
+      return { phase: 'LOADING', action: 'Tự bấm [' + String(retryBtn.textContent || '').trim() + '] (' + (lblTxt || 'tải tài nguyên') + ')' };
+    }
     return {
       phase: 'LOADING',
-      action: lbl ? String(lbl.textContent || '').trim() : 'Đang tải tài nguyên game...'
+      action: lblTxt || 'Đang tải tài nguyên game...'
     };
   }
 

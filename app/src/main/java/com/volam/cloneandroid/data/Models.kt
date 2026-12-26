@@ -86,6 +86,9 @@ data class AutoConfig(
     val towerDailyLimit: Int = 500,
     val towerAfterLimitMode: String = "farm",
     val autoSellTown: Boolean = false,
+    val sellSharedGoldSets: List<String> = emptyList(),
+    val autoExchangeGoldSets: Boolean = true,
+    val exchangeGoldSets: List<String> = listOf("kim_phong", "thien_hoang", "dinh_quoc"),
     val evChristmasCheckIn: Boolean = true,
     val evChristmasEscort: Boolean = true,
     val evChristmasBoss: Boolean = true,
@@ -189,6 +192,9 @@ data class AutoConfig(
         put("towerDailyLimit", towerDailyLimit)
         put("towerAfterLimitMode", towerAfterLimitMode)
         put("autoSellTown", autoSellTown)
+        put("sellSharedGoldSets", JSONArray(sellSharedGoldSets))
+        put("autoExchangeGoldSets", autoExchangeGoldSets)
+        put("exchangeGoldSets", JSONArray(exchangeGoldSets))
         put("evChristmasCheckIn", evChristmasCheckIn)
         put("evChristmasEscort", evChristmasEscort)
         put("evChristmasBoss", evChristmasBoss)
@@ -332,6 +338,17 @@ data class AutoConfig(
             towerDailyLimit = if (patch.has("towerDailyLimit")) patch.optInt("towerDailyLimit", towerDailyLimit).coerceIn(0, 50000) else towerDailyLimit,
             towerAfterLimitMode = if (patch.has("towerAfterLimitMode")) (if (patch.optString("towerAfterLimitMode") == "keep") "keep" else "farm") else towerAfterLimitMode,
             autoSellTown = false,
+            sellSharedGoldSets = if (patch.has("sellSharedGoldSets")) {
+                val valid = setOf("kim_phong", "dinh_quoc", "thien_hoang", "nhu_tinh", "hiep_cot", "an_bang", "dong_sat", "hong_anh")
+                val arr = patch.optJSONArray("sellSharedGoldSets")
+                if (arr != null) (0 until arr.length()).mapNotNull { arr.optString(it, "").trim().takeIf { id -> id in valid } }.distinct() else sellSharedGoldSets
+            } else sellSharedGoldSets,
+            autoExchangeGoldSets = if (patch.has("autoExchangeGoldSets")) patch.optBoolean("autoExchangeGoldSets", autoExchangeGoldSets) else autoExchangeGoldSets,
+            exchangeGoldSets = if (patch.has("exchangeGoldSets")) {
+                val valid = setOf("kim_phong", "thien_hoang", "dinh_quoc", "dong_sat", "an_bang")
+                val arr = patch.optJSONArray("exchangeGoldSets")
+                if (arr != null) (0 until arr.length()).mapNotNull { arr.optString(it, "").trim().takeIf { id -> id in valid } }.distinct() else exchangeGoldSets
+            } else exchangeGoldSets,
             evChristmasCheckIn = if (patch.has("evChristmasCheckIn")) patch.optBoolean("evChristmasCheckIn", evChristmasCheckIn) else evChristmasCheckIn,
             evChristmasEscort = if (patch.has("evChristmasEscort")) patch.optBoolean("evChristmasEscort", evChristmasEscort) else evChristmasEscort,
             evChristmasBoss = if (patch.has("evChristmasBoss")) patch.optBoolean("evChristmasBoss", evChristmasBoss) else evChristmasBoss,

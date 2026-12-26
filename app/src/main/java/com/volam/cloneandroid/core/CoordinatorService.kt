@@ -2694,6 +2694,23 @@ class CoordinatorService : Service() {
         }
     }
 
+    suspend fun exchangeGoldSetsForAccount(accountId: String): JSONObject {
+        val acc = store.getAccount(accountId)
+            ?: return JSONObject().put("ok", false).put("error", "Không tìm thấy tài khoản.")
+        val rt = workers[accountId]
+        if (rt == null || rt.status != "RUNNING" || rt.slotIndex !in 1..MAX_WORKER_SLOTS) {
+            return JSONObject().put("ok", false).put("error", "Tài khoản chưa online.")
+        }
+        val payload = JSONObject().put("setIds", JSONArray(acc.autoConfig.exchangeGoldSets))
+        val res = sendVuotAiOp(accountId, "exchangeGoldSets", payload, 30_000L)
+        if (res.optInt("exchanged", 0) > 0) {
+            val setsArr = res.optJSONArray("sets")
+            val setsStr = if (setsArr != null) (0 until setsArr.length()).joinToString(", ") { setsArr.optString(it) } else ""
+            logMsg(accountId, "👑 [Thu Hồi Sứ] ${acc.charName.ifBlank { acc.username }}: đổi ${res.optInt("exchanged")} bộ ($setsStr) → +${res.optInt("kim")} KNB qua Thư (${res.optInt("used")}/${res.optInt("daily")})", "success")
+        }
+        return res
+    }
+
     suspend fun scanHkmpShards(): JSONObject {
         val snaps = collectHkmpShardSnapshots()
         val report = aggregateHkmpShards(snaps)

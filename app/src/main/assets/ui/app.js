@@ -841,6 +841,16 @@ function captureActiveTabIntoDraft() {
       if (catBoxes.length > 0) {
         tc.categories = Array.from(catBoxes).filter((c) => c.checked).map((c) => c.value);
       }
+      const exGoldOnEl = document.getElementById('aAutoExchangeGoldSets');
+      if (exGoldOnEl) ac.autoExchangeGoldSets = Boolean(exGoldOnEl.checked);
+      const exGoldEls = document.querySelectorAll('.aExchangeGoldSet');
+      if (exGoldEls.length > 0) {
+        ac.exchangeGoldSets = Array.from(exGoldEls).filter((c) => c.checked).map((c) => c.value);
+      }
+      const sellGoldEls = document.querySelectorAll('.aSellSharedGoldSet');
+      if (sellGoldEls.length > 0) {
+        ac.sellSharedGoldSets = Array.from(sellGoldEls).filter((c) => c.checked).map((c) => c.value);
+      }
       if (!draftSettings) resetDraftSettings();
       if (draftSettings) {
         const gOn = el('setGoldRebalOn');
@@ -1196,8 +1206,68 @@ function renderMailTab(body, acc) {
       </div>
       <div id="hkmpShardBox">${renderHkmpShardBoxHtml(state.hkmpShards)}</div>
     </fieldset>
+    ${(() => {
+      const exOn = ac.autoExchangeGoldSets !== false;
+      const exList = new Set(Array.isArray(ac.exchangeGoldSets) ? ac.exchangeGoldSets : ['kim_phong', 'thien_hoang', 'dinh_quoc']);
+      const sellList = new Set(Array.isArray(ac.sellSharedGoldSets) ? ac.sellSharedGoldSets : []);
+      const exOpts = [
+        ['kim_phong', 'Kim Phong (20K)'],
+        ['thien_hoang', 'Thiên Hoàng (30K)'],
+        ['dinh_quoc', 'Định Quốc (30K)'],
+        ['dong_sat', 'Động Sát (35K)'],
+        ['an_bang', 'An Bang (50K)']
+      ];
+      const sellOpts = [
+        ['kim_phong', 'Kim Phong'],
+        ['dinh_quoc', 'Định Quốc'],
+        ['thien_hoang', 'Thiên Hoàng'],
+        ['nhu_tinh', 'Nhu Tình'],
+        ['hiep_cot', 'Hiệp Cốt'],
+        ['an_bang', 'An Bang'],
+        ['dong_sat', 'Động Sát'],
+        ['hong_anh', 'Hồng Ảnh']
+      ];
+      return `
+      <fieldset style="margin-top:8px;"><legend>🟡 Bộ Hoàng Kim chung (HKC): Thu Hồi Sứ lấy KNB &amp; Tự bán món thừa</legend>
+        <label class="ck"><input type="checkbox" id="aAutoExchangeGoldSets" ${exOn ? 'checked' : ''} /> <b>Tự gom &amp; đổi đủ bộ tại Hoàng Kim Thu Hồi Sứ lấy KNB qua Thư</b> (tối đa 10 bộ/ngày; đủ 10/10 vẫn giữ 1 bộ phôi cho hôm sau)</label>
+        <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin:4px 0 6px 20px;">
+          ${exOpts.map(([id, lbl]) => `<label class="ck" style="margin:0;"><input type="checkbox" class="aExchangeGoldSet" value="${id}" ${exList.has(id) ? 'checked' : ''} /> ${lbl}</label>`).join('')}
+        </div>
+        <div class="form-row" style="margin-bottom:6px;">
+          <button type="button" class="sm" id="btnExchangeGoldSetsNow">⚡ Đổi bộ HKC ngay</button>
+          <span class="note" style="margin:0;">Kim tự gửi qua Thư · bỏ qua đồ khóa, đã cường hóa (+1 trở lên) và đồ Giftcode/GM.</span>
+        </div>
+        <div style="font-weight:600;margin:6px 0 3px;">Tự bán trang bị Bộ Hoàng Kim chung lấy Bạc:</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-left:4px;">
+          ${sellOpts.map(([id, lbl]) => `<label class="ck" style="margin:0;"><input type="checkbox" class="aSellSharedGoldSet" value="${id}" ${sellList.has(id) ? 'checked' : ''} /> ${lbl}</label>`).join('')}
+        </div>
+        <div class="note" style="margin-top:4px;">Chỉ bán đồ chưa khóa, +0 trong Hành trang. <b>Luôn giữ lại 1 bản hợp lệ mỗi món</b> của các bộ đang bật đổi Kim (chỉ bán món trùng dư &amp; bộ không đổi). Không bán đồ đang mặc, đồ khóa, HK Môn Phái, Bạch Kim hay đồ trong Kho.</div>
+      </fieldset>`;
+    })()}
   `;
   bindHkmpShardEvents();
+  const exGoldBtn = document.getElementById('btnExchangeGoldSetsNow');
+  if (exGoldBtn) {
+    exGoldBtn.onclick = async () => {
+      exGoldBtn.disabled = true;
+      try {
+        const r = await api(`/api/accounts/${encodeURIComponent(acc.id)}/exchange-gold-sets`, 'POST');
+        if (r && r.exchanged > 0) {
+          toast(`👑 Đã đổi ${r.exchanged} bộ (${(r.sets || []).join(', ')}) → +${r.kim} KNB qua Thư (${r.used}/${r.daily})`);
+        } else if (r && r.capped) {
+          toast(`Đã đạt giới hạn hôm nay (${r.used}/${r.daily} bộ). Đang giữ phôi cho ngày mai.`);
+        } else if (r && r.errors && r.errors.length) {
+          toast(`⚠️ ${r.errors.join(' | ')}`);
+        } else {
+          toast(`Chưa đủ bộ hợp lệ để đổi (${r?.used ?? 0}/${r?.daily ?? 10} bộ hôm nay).`);
+        }
+      } catch (e) {
+        alert(e.message);
+      } finally {
+        exGoldBtn.disabled = false;
+      }
+    };
+  }
   const hBtn = document.getElementById('btnRunHorseShare');
   if (hBtn) {
     hBtn.onclick = async () => {

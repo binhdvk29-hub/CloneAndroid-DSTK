@@ -478,6 +478,15 @@ class LocalDashboardServer(
             sendJson(out, 200, r)
             return
         }
+        val exGoldRegex = Regex("^/api/accounts/([^/]+)/exchange-gold-sets$")
+        val exGoldMatch = if (method == "POST") exGoldRegex.matchEntire(p) else null
+        if (exGoldMatch != null) {
+            val id = URLDecoder.decode(exGoldMatch.groupValues[1], "UTF-8")
+            val r = runBlocking { coordinator.exchangeGoldSetsForAccount(id) }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
+            return
+        }
         if (method == "POST" && p == "/api/hkmp-shards/send") {
             val r = runBlocking { coordinator.runHkmpShardTransfer() }
             broadcastSse("state", coordinator.getDashboardSnapshot().toString())

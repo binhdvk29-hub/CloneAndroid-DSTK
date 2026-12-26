@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p48"
+    private const val PATCHER_CACHE_VER = "p50"
 
     private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
 
@@ -912,6 +912,16 @@ window.__VLM_GAME_STATE__ = {
     const invCount = Array.isArray(o.inv) ? o.inv.length : 0;
     const invMax = safe(function () { return typeof INV_MAX === "number" ? INV_MAX : 0; }, 0);
     const pendingTx = safe(function () { return typeof localRewardPending === "function" && !!localRewardPending(); }, false);
+    const pendingUrl = safe(function () {
+      const p = typeof localRewardPending === "function" ? localRewardPending() : null;
+      return p ? String(p.url || "") + (p.payload && p.payload.action ? ":" + p.payload.action : "") : "";
+    }, "");
+    const rwLastErr = safe(function () {
+      return (typeof localRewardAction === "function" && localRewardAction.lastError) ? String(localRewardAction.lastError).slice(0, 80) : "";
+    }, "");
+    const rwSourceHb = safe(function () {
+      return Boolean(typeof localRewardAction === "function" && localRewardAction.sourceHeartbeat);
+    }, false);
     const rewardBusy = safe(function () { return typeof localRewardBusy !== "undefined" && !!localRewardBusy; }, false);
     const storageFrozen = safe(function () { return !!(window.localGameStorage && window.localGameStorage.frozen); }, false);
     const aroundActive = safe(function () { return typeof localAroundEnabled === "function" && !!localAroundEnabled(); }, false);
@@ -1092,6 +1102,9 @@ window.__VLM_GAME_STATE__ = {
       inSat: Boolean(typeof l !== "undefined" && l && l.sat),
       inBattlefield: inBattleNow,
       tpCd: tpCdNow,
+      pendingUrl: pendingUrl,
+      rwLastErr: rwLastErr,
+      rwSourceHb: rwSourceHb,
       dtToday: dtToday,
       dtLimit: dtLimit,
       dtCon: Math.max(0, dtLimit - dtToday),
@@ -1149,6 +1162,10 @@ window.__VLM_GAME_STATE__ = {
       vuotAiCode: String((vaLive && vaLive.code) || ""),
       vuotAiChests: Number(vaLive && vaLive.chests) || 0,
       vuotAiKeys: Number(vaLive && vaLive.keys) || 0,
+      towerDailyCapped: Boolean(
+        window.__VLM_TOWER_DAILY_CAPPED__ &&
+        window.__VLM_TOWER_DAILY_CAPPED__.day === new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
+      ),
       posX: posX,
       posY: posY,
       totalKills: totalKills,
@@ -1158,6 +1175,276 @@ window.__VLM_GAME_STATE__ = {
 };
 
 window.__VLM_GAME_ACTIONS__ = {
+  setGoldSetProtectKeys: function (setIds) {
+    const map = {
+      kim_phong: "kimphong",
+      thien_hoang: "thienhoang",
+      dinh_quoc: "dinhquoc",
+      dong_sat: "dongsat",
+      an_bang: "anbang"
+    };
+    const keys = [];
+    if (Array.isArray(setIds)) {
+      for (const id of setIds) {
+        const k = map[String(id || "").trim()];
+        if (k && !keys.includes(k)) keys.push(k);
+      }
+    }
+    window.__VLM_PROTECT_GOLD_SET_KEYS__ = keys;
+    return { ok: true, keys: keys.slice() };
+  },
+  sellSharedGoldByGroups: async function (grpList, keepSetIds) {
+    if (typeof o === "undefined" || !o || !o.fac || !Array.isArray(o.inv)) {
+      return { ok: false, reason: "no_char", sold: 0, gold: 0 };
+    }
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (window.localGameStorage && window.localGameStorage.frozen) ||
+        (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0)) {
+      return { ok: false, reason: "tx_busy", sold: 0, gold: 0 };
+    }
+    const grpSet = new Set(
+      (Array.isArray(grpList) ? grpList : [])
+        .map(function (g) { return Number(g) | 0; })
+        .filter(function (g) { return g > 0; })
+    );
+    if (!grpSet.size) return { ok: true, sold: 0, gold: 0 };
+    const idToKey = {
+      kim_phong: "kimphong",
+      thien_hoang: "thienhoang",
+      dinh_quoc: "dinhquoc",
+      dong_sat: "dongsat",
+      an_bang: "anbang"
+    };
+    let keepKeys = [];
+    if (Array.isArray(keepSetIds)) {
+      for (const sid of keepSetIds) {
+        const k = idToKey[String(sid || "").trim()] || String(sid || "").trim();
+        if (k && !keepKeys.includes(k)) keepKeys.push(k);
+      }
+      window.__VLM_PROTECT_GOLD_SET_KEYS__ = keepKeys.filter(function (k) {
+        return ["kimphong", "thienhoang", "dinhquoc", "dongsat", "anbang"].includes(k);
+      });
+    } else if (Array.isArray(window.__VLM_PROTECT_GOLD_SET_KEYS__)) {
+      keepKeys = window.__VLM_PROTECT_GOLD_SET_KEYS__.slice();
+    }
+    const keepKeySet = new Set(keepKeys);
+    const rej = window.__VLM_GOLD_SET_REJECTED__ instanceof Set ? window.__VLM_GOLD_SET_REJECTED__ : null;
+    const keptUids = new Set();
+    const seenPieceKeys = new Set();
+    if (keepKeySet.size > 0 && typeof goldSetOf === "function") {
+      for (const it of o.inv) {
+        if (!it || it.lock || (Number(it.enh) || 0) > 0) continue;
+        if (typeof goldSetRefusal === "function" && goldSetRefusal(it)) continue;
+        const eid = String(it.equipmentId || it.uid || "");
+        if (rej && eid && rej.has(eid)) continue;
+        const gs = goldSetOf(it);
+        if (!gs || !keepKeySet.has(gs.key)) continue;
+        const pk = gs.key + "::" + String(it.n || "");
+        if (!seenPieceKeys.has(pk)) {
+          seenPieceKeys.add(pk);
+          keptUids.add(it.uid);
+        }
+      }
+    }
+    const candidates = o.inv.filter(function (item) {
+      if (!item || !item.set || item.set.kind !== "gold") return false;
+      if (keptUids.has(item.uid)) return false;
+      if (item.lock || (Number(item.enh) || 0) > 0) return false;
+      if (typeof lootAlwaysProtected === "function" && lootAlwaysProtected(item)) return false;
+      if (typeof autoLootEquipment === "function" && !autoLootEquipment(item)) return false;
+      const isCommon = typeof autoLootCommonGold === "function"
+        ? autoLootCommonGold(item)
+        : !(Array.isArray(item.req) && item.req.some(function (r) { return r && r[0] === 39; }));
+      if (!isCommon) return false;
+      return grpSet.has(Number(item.set.grp));
+    });
+    if (!candidates.length) return { ok: true, sold: 0, gold: 0, kept: keptUids.size };
+    if (typeof localEquipmentAuthority === "function" && localEquipmentAuthority() &&
+        typeof localEquipmentRun === "function" && typeof localEquipmentSell === "function") {
+      try {
+        const res = await localEquipmentRun("sell-shared-gold", function () {
+          return localEquipmentSell(candidates);
+        });
+        return { ok: true, sold: Number(res && res.n) || 0, gold: Number(res && res.gold) || 0, kept: keptUids.size };
+      } catch (err) {
+        return { ok: false, reason: String(err && err.message ? err.message : err), sold: 0, gold: 0 };
+      }
+    }
+    return { ok: false, reason: "no_sell_api", sold: 0, gold: 0 };
+  },
+  getGoldSetStatus: async function (forceRefresh) {
+    if (typeof o === "undefined" || !o || !o.fac || !Array.isArray(o.inv)) {
+      return { ok: false, reason: "no_char" };
+    }
+    const dayNow = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    const slotNow = typeof m0 === "undefined" ? "" : String(m0);
+    const dailyFallback = (typeof GOLD_SET_EXCHANGE_DAILY === "number" && GOLD_SET_EXCHANGE_DAILY > 0) ? GOLD_SET_EXCHANGE_DAILY : 10;
+    let quota = window.__VLM_GOLD_SET_QUOTA__;
+    if (!quota || quota.day !== dayNow || quota.slot !== slotNow) {
+      quota = { used: 0, daily: dailyFallback, day: dayNow, slot: slotNow, at: 0 };
+    }
+    if ((forceRefresh || Date.now() - (quota.at || 0) >= 45000) &&
+        window.localGameAuth && typeof localTradeApi === "function") {
+      try {
+        const res = await localTradeApi("/api/equipment/shard-exchange?slot=" + encodeURIComponent(slotNow));
+        if (res && Number.isSafeInteger(res.goldSetUsed) && Number.isSafeInteger(res.goldSetDaily)) {
+          quota = { used: res.goldSetUsed, daily: res.goldSetDaily, day: dayNow, slot: slotNow, at: Date.now() };
+          window.__VLM_GOLD_SET_QUOTA__ = quota;
+        }
+      } catch {}
+    }
+    const keyToId = {
+      kimphong: "kim_phong",
+      thienhoang: "thien_hoang",
+      dinhquoc: "dinh_quoc",
+      dongsat: "dong_sat",
+      anbang: "an_bang"
+    };
+    const rej = window.__VLM_GOLD_SET_REJECTED__ instanceof Set ? window.__VLM_GOLD_SET_REJECTED__ : null;
+    const list = [];
+    if (typeof GOLD_SET_EXCHANGE !== "undefined" && Array.isArray(GOLD_SET_EXCHANGE) &&
+        typeof goldSetOf === "function" && typeof goldSetPieces === "function") {
+      for (const set of GOLD_SET_EXCHANGE) {
+        const pieces = goldSetPieces(set);
+        let have = 0;
+        for (const piece of pieces) {
+          const found = o.inv.find(function (it) {
+            if (!it || goldSetOf(it) !== set || it.n !== piece.n) return false;
+            if (typeof goldSetRefusal === "function" && goldSetRefusal(it)) return false;
+            const eid = String(it.equipmentId || it.uid || "");
+            if (rej && eid && rej.has(eid)) return false;
+            return true;
+          });
+          if (found) have++;
+        }
+        list.push({
+          id: keyToId[set.key] || set.key,
+          key: set.key,
+          name: set.n,
+          kim: set.kim,
+          have: have,
+          total: pieces.length,
+          complete: pieces.length > 0 && have >= pieces.length
+        });
+      }
+    }
+    return { ok: true, used: quota.used, daily: quota.daily, sets: list };
+  },
+  exchangeGoldSets: async function (setIds) {
+    if (typeof o === "undefined" || !o || !o.fac || !Array.isArray(o.inv)) {
+      return { ok: false, reason: "no_char", exchanged: 0, kim: 0 };
+    }
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (window.localGameStorage && window.localGameStorage.frozen) ||
+        (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0)) {
+      return { ok: false, reason: "tx_busy", exchanged: 0, kim: 0 };
+    }
+    if (typeof GOLD_SET_EXCHANGE === "undefined" || !Array.isArray(GOLD_SET_EXCHANGE) ||
+        typeof goldSetOf !== "function" || typeof goldSetPieces !== "function" ||
+        typeof goldSetCheck !== "function" || typeof localEquipmentCommand !== "function") {
+      return { ok: false, reason: "no_gold_set_api", exchanged: 0, kim: 0 };
+    }
+    const idToKey = {
+      kim_phong: "kimphong",
+      thien_hoang: "thienhoang",
+      dinh_quoc: "dinhquoc",
+      dong_sat: "dongsat",
+      an_bang: "anbang"
+    };
+    const enabledKeys = [];
+    if (Array.isArray(setIds)) {
+      for (const sid of setIds) {
+        const k = idToKey[String(sid || "").trim()] || String(sid || "").trim();
+        if (k && !enabledKeys.includes(k)) enabledKeys.push(k);
+      }
+    }
+    window.__VLM_PROTECT_GOLD_SET_KEYS__ = enabledKeys.slice();
+    if (!enabledKeys.length) return { ok: true, exchanged: 0, kim: 0, sets: [] };
+    if (!(window.__VLM_GOLD_SET_REJECTED__ instanceof Set)) {
+      window.__VLM_GOLD_SET_REJECTED__ = new Set();
+    }
+    const rej = window.__VLM_GOLD_SET_REJECTED__;
+    const st = await this.getGoldSetStatus(false);
+    let used = st && Number.isSafeInteger(st.used) ? st.used : 0;
+    const daily = st && Number.isSafeInteger(st.daily) && st.daily > 0 ? st.daily : 10;
+    if (used >= daily) {
+      return { ok: true, exchanged: 0, kim: 0, used: used, daily: daily, capped: true, sets: [] };
+    }
+    let exchanged = 0;
+    let totalKim = 0;
+    const doneSets = [];
+    const errors = [];
+    const dayNow = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    const slotNow = typeof m0 === "undefined" ? "" : String(m0);
+    for (const set of GOLD_SET_EXCHANGE) {
+      if (exchanged >= 2 || used >= daily) break;
+      if (!enabledKeys.includes(set.key)) continue;
+      const pieces = goldSetPieces(set);
+      if (!pieces.length) continue;
+      const picked = [];
+      let complete = true;
+      for (const piece of pieces) {
+        const found = o.inv.find(function (it) {
+          if (!it || goldSetOf(it) !== set || it.n !== piece.n) return false;
+          if (typeof goldSetRefusal === "function" && goldSetRefusal(it)) return false;
+          const eid = String(it.equipmentId || it.uid || "");
+          if (eid && rej.has(eid)) return false;
+          return true;
+        });
+        if (!found) { complete = false; break; }
+        picked.push(found);
+      }
+      if (!complete) continue;
+      const chk = goldSetCheck(picked);
+      if (!chk || chk.error) continue;
+      const ids = picked.map(function (it) { return it.equipmentId; });
+      try {
+        const res = await localEquipmentCommand("gold-set-exchange", [ids], function () {
+          const r = typeof goldSetExchange === "function" ? goldSetExchange(picked) : { ok: false, msg: "no_fn" };
+          if (r && r.ok) o.knb = (o.knb || 0) + (Number(r.kim) || set.kim || 0);
+          return r;
+        });
+        if (res && res.ok) {
+          exchanged++;
+          totalKim += Number(res.kim) || set.kim || 0;
+          used++;
+          doneSets.push(set.n);
+          window.__VLM_GOLD_SET_QUOTA__ = { used: used, daily: daily, day: dayNow, slot: slotNow, at: Date.now() };
+        } else {
+          const msg = String((res && (res.msg || res.error)) || "");
+          errors.push(set.n + ": " + msg);
+          if (/tối đa|giới hạn|10 bộ|hôm nay/i.test(msg)) {
+            used = daily;
+            window.__VLM_GOLD_SET_QUOTA__ = { used: daily, daily: daily, day: dayNow, slot: slotNow, at: Date.now() };
+            break;
+          }
+          if (/giftcode|gm|quà|không nhận/i.test(msg)) {
+            for (const it of picked) {
+              const eid = String(it.equipmentId || it.uid || "");
+              if (eid) rej.add(eid);
+            }
+          }
+        }
+      } catch (err) {
+        const msg = String((err && err.message) || err);
+        errors.push(set.n + ": " + msg);
+        if (/tối đa|giới hạn|10 bộ|hôm nay/i.test(msg)) {
+          used = daily;
+          window.__VLM_GOLD_SET_QUOTA__ = { used: daily, daily: daily, day: dayNow, slot: slotNow, at: Date.now() };
+          break;
+        }
+        if (/giftcode|gm|quà|không nhận/i.test(msg)) {
+          for (const it of picked) {
+            const eid = String(it.equipmentId || it.uid || "");
+            if (eid) rej.add(eid);
+          }
+        }
+      }
+    }
+    return { ok: true, exchanged: exchanged, kim: totalKim, used: used, daily: daily, sets: doneSets, errors: errors };
+  },
   switchMode: function (targetMode) {
     if (typeof o === "undefined" || !o || !o.fac || typeof rg !== "function") {
       return { ok: false, reason: "no_fn" };
@@ -1487,6 +1774,9 @@ window.__VLM_GAME_ACTIONS__ = {
         (typeof localRewardPending === "function" && localRewardPending())) {
       return { ok: false, reason: "reward_busy" };
     }
+    if (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0) {
+      return { ok: false, reason: "equip_busy" };
+    }
     const key = String(itemKey || "");
     const entry = J0.find(function (x) { return x && x.k === key; });
     if (!entry) return { ok: false, reason: "not_found" };
@@ -1561,6 +1851,9 @@ window.__VLM_GAME_ACTIONS__ = {
     if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
         (typeof localRewardPending === "function" && localRewardPending())) {
       return { ok: false, reason: "reward_busy" };
+    }
+    if (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0) {
+      return { ok: false, reason: "equip_busy" };
     }
     const limit = typeof q7 === "number" ? (q7 | 0) : 1000;
     const amt = Math.max(1, Math.min(limit, Math.floor(Number(amount) || 0)));
@@ -2337,6 +2630,7 @@ window.__VLM_EXTRAS__ = {
       return Boolean(
         (typeof localRewardBusy !== "undefined" && localRewardBusy) ||
         (typeof localRewardPending === "function" && localRewardPending()) ||
+        (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0) ||
         (storage && storage.frozen) ||
         (modal && !modal.classList.contains("hidden"))
       );
@@ -2849,6 +3143,7 @@ window.__VLM_REWARDS__ = {
       if (typeof m0 !== "number") return { ok: false, reason: "no_slot" };
       if (typeof localRewardBusy !== "undefined" && localRewardBusy) return { ok: false, reason: "busy" };
       if (typeof localRewardPending === "function" && localRewardPending()) return { ok: false, reason: "pending" };
+      if (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0) return { ok: false, reason: "equip_busy" };
       if (window.localGameStorage && window.localGameStorage.frozen) return { ok: false, reason: "frozen" };
       if (typeof localRewardAction === "function") {
         const r = await localRewardAction("/api/reward-wallet/event", { slot: m0, item: idx });
@@ -3245,16 +3540,6 @@ var __vlmRestoreScrolls = function (saved) {
             patched = patched.replace(tradeApiAnchor, tradeApiRepl)
         }
 
-        val flushAnchor = "    if (!retry && !sourceBatchId) await storage.flush();"
-        val flushRepl =
-            "    if (!combatIndependent && typeof localEquipmentJobs !== \"undefined\" && localEquipmentJobs && localEquipmentJobs.size > 0) {\n" +
-            "      try { await Promise.allSettled(Array.from(localEquipmentJobs.values())); } catch (_) {}\n" +
-            "    }\n" +
-            "    if (!retry && !sourceBatchId) await storage.flush();"
-        if (patched.contains(flushAnchor)) {
-            patched = patched.replace(flushAnchor, flushRepl)
-        }
-
         val preloadPrepareAnchor =
             "  prepare: async function () {\n" +
             "    if (!window.localGameLoading) return;\n" +
@@ -3281,6 +3566,43 @@ var __vlmRestoreScrolls = function (saved) {
             "    const urls = new Set(Object.keys(of));"
         if (patched.contains(preloadCollectAnchor)) {
             patched = patched.replace(preloadCollectAnchor, preloadCollectRepl)
+        }
+
+        val sharedGoldSellAnchor =
+            "var lootSharedGoldSellable = item =>\n" +
+            "  WA().autoSellSharedGold === true && autoLootEquipment(item) && !lootAlwaysProtected(item) &&\n" +
+            "  autoLootCommonGold(item) && [32,33,35,36,37,38].includes(item.set.grp);"
+        val sharedGoldSellRepl =
+            "var __vlmShouldKeepGoldSetPiece = function (item) {\n" +
+            "  try {\n" +
+            "    const keys = window.__VLM_PROTECT_GOLD_SET_KEYS__;\n" +
+            "    if (!Array.isArray(keys) || !keys.length) return false;\n" +
+            "    if (typeof goldSetOf !== \"function\" || typeof goldSetRefusal !== \"function\") return false;\n" +
+            "    const set = goldSetOf(item);\n" +
+            "    if (!set || !keys.includes(set.key)) return false;\n" +
+            "    if (item.lock || (Number(item.enh) || 0) > 0) return false;\n" +
+            "    const rej = window.__VLM_GOLD_SET_REJECTED__;\n" +
+            "    const eid = String(item.equipmentId || item.uid || \"\");\n" +
+            "    if (rej && eid && rej.has(eid)) return false;\n" +
+            "    const inv = Array.isArray(o && o.inv) ? o.inv : [];\n" +
+            "    const validCopies = inv.filter(x => x && goldSetOf(x) === set && x.n === item.n && !goldSetRefusal(x) && !(rej && rej.has(String(x.equipmentId || x.uid || \"\"))));\n" +
+            "    if (!inv.includes(item)) return validCopies.length === 0;\n" +
+            "    return validCopies.length > 0 && validCopies[0] === item;\n" +
+            "  } catch { return false; }\n" +
+            "};\n" +
+            "var lootSharedGoldSellable = item =>\n" +
+            "  WA().autoSellSharedGold === true && autoLootEquipment(item) && !lootAlwaysProtected(item) &&\n" +
+            "  autoLootCommonGold(item) && [32,33,35,36,37,38].includes(item.set.grp) && !__vlmShouldKeepGoldSetPiece(item);"
+        if (patched.contains(sharedGoldSellAnchor)) {
+            patched = patched.replace(sharedGoldSellAnchor, sharedGoldSellRepl)
+        }
+
+        val towerCapAnchor = "if (Number.isSafeInteger(outcome.towerDailyCapped)) {"
+        val towerCapRepl =
+            "if (Number.isSafeInteger(outcome.towerDailyCapped)) {\n" +
+            "    try { window.__VLM_TOWER_DAILY_CAPPED__ = { count: outcome.towerDailyCapped, day: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10), at: Date.now() }; } catch {}"
+        if (patched.contains(towerCapAnchor)) {
+            patched = patched.replace(towerCapAnchor, towerCapRepl)
         }
 
         return patched
