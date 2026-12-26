@@ -259,7 +259,7 @@ class MainActivity : Activity() {
             bgReleaseRunnable?.let { mainHandler.removeCallbacks(it) }
             val r = Runnable { releaseDashboardWebView() }
             bgReleaseRunnable = r
-            mainHandler.postDelayed(r, 10_000L)
+            mainHandler.postDelayed(r, 45_000L)
         }
     }
 

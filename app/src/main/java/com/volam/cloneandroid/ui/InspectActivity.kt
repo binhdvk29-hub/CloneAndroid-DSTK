@@ -846,8 +846,14 @@ class InspectActivity : Activity() {
         closeFinalized = true
         cleanupInspectStorage()
         notifyClosed(snap)
-        finishAndRemoveTask()
-        scheduleKillProcess(1000L)
+        // Kéo MainActivity lên foreground trước khi finish() để tránh ROM coi removeTask() là vuốt tắt app.
+        try {
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+        } catch (_: Throwable) {}
+        finish()
+        scheduleKillProcess(2500L)
     }
 
     private fun closeAndReturnToHeadless() {
@@ -933,7 +939,7 @@ class InspectActivity : Activity() {
         webView = null
         super.onDestroy()
         if (isFinishing) {
-            scheduleKillProcess(1000L)
+            scheduleKillProcess(2500L)
         }
     }
 }

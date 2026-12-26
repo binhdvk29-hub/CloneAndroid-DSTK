@@ -36,6 +36,7 @@
 
         <activity
             android:name=".ui.InspectActivity"
+            android:autoRemoveFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:exported="false"
             android:process=":inspect"
@@ -45,7 +46,8 @@
         <service
             android:name=".core.CoordinatorService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="24/7 background multi-account game idle manager" />
@@ -54,35 +56,43 @@
         <service
             android:name=".worker.SlotWorkerService1"
             android:exported="false"
-            android:process=":slot1" />
+            android:process=":slot1"
+            android:stopWithTask="false" />
         <service
             android:name=".worker.SlotWorkerService2"
             android:exported="false"
-            android:process=":slot2" />
+            android:process=":slot2"
+            android:stopWithTask="false" />
         <service
             android:name=".worker.SlotWorkerService3"
             android:exported="false"
-            android:process=":slot3" />
+            android:process=":slot3"
+            android:stopWithTask="false" />
         <service
             android:name=".worker.SlotWorkerService4"
             android:exported="false"
-            android:process=":slot4" />
+            android:process=":slot4"
+            android:stopWithTask="false" />
         <service
             android:name=".worker.SlotWorkerService5"
             android:exported="false"
-            android:process=":slot5" />
+            android:process=":slot5"
+            android:stopWithTask="false" />
         <service
             android:name=".worker.SlotWorkerService6"
             android:exported="false"
-            android:process=":slot6" />
+            android:process=":slot6"
+            android:stopWithTask="false" />
         <service
             android:name=".worker.SlotWorkerService7"
             android:exported="false"
-            android:process=":slot7" />
+            android:process=":slot7"
+            android:stopWithTask="false" />
         <service
             android:name=".worker.SlotWorkerService8"
             android:exported="false"
-            android:process=":slot8" />
+            android:process=":slot8"
+            android:stopWithTask="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

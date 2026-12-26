@@ -354,6 +354,11 @@ class CoordinatorService : Service() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Giữ nguyên dịch vụ nền & toàn bộ worker slot khi 1 cửa sổ UI đóng/rời khỏi đa nhiệm.
+        logMsg(null, "ℹ️ Cửa sổ UI đã đóng — giữ nguyên dịch vụ nền & toàn bộ tab đang chạy.", "info")
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     fun addEventListener(cb: (String, JSONObject) -> Unit): () -> Unit {
@@ -602,7 +607,11 @@ class CoordinatorService : Service() {
         }
         sc.connection = conn
         val intent = Intent(this, slotServiceClassForIndex(slotIndex))
-        val ok = bindService(intent, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
+        var bindFlags = Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT or Context.BIND_ABOVE_CLIENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            bindFlags = bindFlags or Context.BIND_INCLUDE_CAPABILITIES
+        }
+        val ok = bindService(intent, conn, bindFlags)
         if (!ok) {
             sc.bindReadyDeferred = null
             throw IllegalStateException("Không thể khởi tạo dịch vụ WebView :slot$slotIndex")
