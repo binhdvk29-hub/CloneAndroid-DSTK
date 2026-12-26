@@ -165,6 +165,8 @@
       towerStuckCooldownMin: 10, // Thời gian nghỉ ngoài Tháp (phút) trước khi thử lại
       towerDailyLimit: 500,   // Giới hạn tầng leo / ngày (0 = không giới hạn)
       towerAfterLimitMode: 'farm', // 'farm' | 'keep'
+      _towerStartFloorToday: 0,
+      _towerFloorDate: '',
       autoSellTown: false,    // Tự bấm #bSellTown khi hành trang gần đầy
       autoRide: false,        // Tự lên/xuống ngựa khi cần
       ensureAutoCombat: true, // Đảm bảo #ctrlBtn luôn ở trạng thái Auto
@@ -268,6 +270,8 @@
         towerStuckCooldownMin: 10,
         towerDailyLimit: 500,
         towerAfterLimitMode: 'farm',
+        _towerStartFloorToday: 0,
+        _towerFloorDate: '',
         autoSellTown: false,
         autoRide: false,
         ensureAutoCombat: true,
@@ -1470,6 +1474,55 @@
     return true;
   }
 
+  function evalTowerDailyLimit(live, ap) {
+    const rawBest = Math.max(0, Math.floor(Number(live?.towerBest) || 0));
+    const rawCur = Math.max(0, Math.floor(Number(live?.towerCurFloor) || 0));
+    const curBestFl = rawBest > 0 ? rawBest : (rawCur > 1 ? rawCur - 1 : 0);
+    const vnDayKey = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+    const rawChar = String(live?.name || '').trim().toLowerCase().replace(/[^a-z0-9_\u00c0-\u024f\u1e00-\u1eff]+/gi, '_').slice(0, 40);
+    const tdKey = rawChar ? ('vlm_tower_daily_v1_' + rawChar) : 'vlm_tower_daily_v1';
+    let td = { date: vnDayKey, startFloor: curBestFl, maxBest: curBestFl, logged: false };
+    try {
+      const rawTd = localStorage.getItem(tdKey);
+      if (rawTd) {
+        const parsedTd = JSON.parse(rawTd);
+        if (parsedTd && parsedTd.date === vnDayKey && Number(parsedTd.startFloor) > 0) {
+          td = {
+            date: vnDayKey,
+            startFloor: Math.max(0, Math.floor(Number(parsedTd.startFloor) || 0)),
+            maxBest: Math.max(0, Math.floor(Number(parsedTd.maxBest) || 0)),
+            logged: Boolean(parsedTd.logged)
+          };
+        }
+      }
+    } catch {}
+    if (ap && ap._towerFloorDate === vnDayKey && Number(ap._towerStartFloorToday) > 0) {
+      const syncStart = Math.floor(Number(ap._towerStartFloorToday));
+      if (curBestFl <= 0 || syncStart <= curBestFl) {
+        if (!td.startFloor || td.startFloor <= 0 || syncStart < td.startFloor) {
+          td.startFloor = syncStart;
+        }
+      }
+    }
+    if (curBestFl > 0 && (!td.startFloor || td.startFloor <= 0 || curBestFl < td.startFloor)) {
+      td.startFloor = curBestFl;
+    }
+    td.maxBest = Math.max(Number(td.maxBest) || 0, curBestFl);
+    if (td.startFloor > 0 || td.maxBest > 0) {
+      try { localStorage.setItem(tdKey, JSON.stringify(td)); } catch {}
+    }
+    const effectiveBest = Math.max(curBestFl, Number(td.maxBest) || 0);
+    const todayCount = (effectiveBest > 0 && td.startFloor > 0) ? Math.max(0, effectiveBest - td.startFloor) : 0;
+    const limit = Math.max(0, Math.floor(Number(ap?.towerDailyLimit ?? 500) || 0));
+    const reached = Boolean(
+      ap?.afterDailyMode === 'tower' &&
+      limit > 0 &&
+      todayCount >= limit &&
+      ap?.towerAfterLimitMode !== 'keep'
+    );
+    return { todayCount, limit, reached, td, tdKey };
+  }
+
   // ==================== AUTOPILOT v622 ACTIONS ====================
   async function switchMode(targetMode) {
     const mswBtn = document.getElementById('mswBtn');
@@ -2046,8 +2099,11 @@
           const prevM = state.worldBossPrevMode;
           state.worldBossPrevMode = null;
           if (typeof wbBridge.closeArenaIfEnded === 'function') wbBridge.closeArenaIfEnded();
-          if (prevM && currentMode !== prevM && ['farm', 'tower'].includes(prevM)) {
-            await withStealth(() => switchMode(prevM));
+          const _tdWb = evalTowerDailyLimit(live, ap);
+          const _inTowerCdWb = Boolean(ap.towerAntiStuck !== false && state.towerStuckUntil > now);
+          const targetPrev = (prevM === 'tower' && (_tdWb.reached || _inTowerCdWb)) ? 'farm' : prevM;
+          if (targetPrev && currentMode !== targetPrev && ['farm', 'tower'].includes(targetPrev)) {
+            await withStealth(() => switchMode(targetPrev));
           }
         }
       }
@@ -2461,32 +2517,14 @@
       const inTowerCooldown = Boolean(ap.towerAntiStuck !== false && state.towerStuckUntil > now);
       const towerCdRemMin = inTowerCooldown ? Math.max(1, Math.ceil((state.towerStuckUntil - now) / 60000)) : 0;
 
-      // Đếm số tầng Tháp leo được trong ngày (reset 00:00 giờ VN) & kiểm tra giới hạn (mặc định 500 tầng)
-      const _curBestFl = Math.max(Number(live?.towerBest) || 0, Number(live?.towerCurFloor) || 0);
-      const _vnDayKey = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
-      let _td = { date: _vnDayKey, startFloor: _curBestFl, logged: false };
-      try {
-        const rawTd = localStorage.getItem('vlm_tower_daily_v1');
-        if (rawTd) {
-          const parsedTd = JSON.parse(rawTd);
-          if (parsedTd && parsedTd.date === _vnDayKey && Number(parsedTd.startFloor) > 0) _td = parsedTd;
-        }
-      } catch {}
-      if (_curBestFl > 0 && (!_td.startFloor || _td.startFloor <= 0 || _curBestFl < _td.startFloor)) {
-        _td.startFloor = _curBestFl;
-      }
-      try { localStorage.setItem('vlm_tower_daily_v1', JSON.stringify(_td)); } catch {}
-      const towerTodayCount = (_curBestFl > 0 && _td.startFloor > 0) ? Math.max(0, _curBestFl - _td.startFloor) : 0;
-      const towerDailyLimit = Math.max(0, Math.floor(Number(ap.towerDailyLimit ?? 500) || 0));
-      const reachedTowerDailyLimit = Boolean(
-        ap.afterDailyMode === 'tower' &&
-        towerDailyLimit > 0 &&
-        towerTodayCount >= towerDailyLimit &&
-        ap.towerAfterLimitMode !== 'keep'
-      );
-      if (reachedTowerDailyLimit && !_td.logged) {
-        _td.logged = true;
-        try { localStorage.setItem('vlm_tower_daily_v1', JSON.stringify(_td)); } catch {}
+      // Đếm số tầng Tháp đã vượt trong ngày theo towerBest (reset 00:00 giờ VN, đồng bộ Coordinator)
+      const _towerDaily = evalTowerDailyLimit(live, ap);
+      const towerTodayCount = _towerDaily.todayCount;
+      const towerDailyLimit = _towerDaily.limit;
+      const reachedTowerDailyLimit = _towerDaily.reached;
+      if (reachedTowerDailyLimit && !_towerDaily.td.logged) {
+        _towerDaily.td.logged = true;
+        try { localStorage.setItem(_towerDaily.tdKey, JSON.stringify(_towerDaily.td)); } catch {}
         log(`🗼 Đã đạt mốc ${towerTodayCount}/${towerDailyLimit} tầng Tháp hôm nay → chuyển sang Luyện công!`);
       }
 
@@ -3585,6 +3623,12 @@
     }
     if (c.towerAfterLimitMode === 'keep' || c.towerAfterLimitMode === 'farm') {
       out.towerAfterLimitMode = c.towerAfterLimitMode;
+    }
+    if (c._towerStartFloorToday !== undefined) {
+      out._towerStartFloorToday = Math.max(0, Math.floor(Number(c._towerStartFloorToday) || 0));
+    }
+    if (typeof c._towerFloorDate === 'string') {
+      out._towerFloorDate = c._towerFloorDate.slice(0, 10);
     }
     return out;
   }

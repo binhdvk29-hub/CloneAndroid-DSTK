@@ -1483,7 +1483,7 @@ class CoordinatorService : Service() {
                     putString(SlotProtocol.KEY_PROXY_URL, pg?.proxyUrl ?: "")
                     putString(SlotProtocol.KEY_PROXY_USER, pg?.username ?: "")
                     putString(SlotProtocol.KEY_PROXY_PASS, pg?.password ?: "")
-                    putString(SlotProtocol.KEY_AUTO_CONFIG, freshAcc.autoConfig.toJson().toString())
+                    putString(SlotProtocol.KEY_AUTO_CONFIG, buildAutoConfigJson(freshAcc, workers[freshAcc.id]).toString())
                     putString(SlotProtocol.KEY_SNAPSHOT, snap?.toString() ?: "")
                     putInt(SlotProtocol.KEY_TAB_INDEX, tabCounter++)
                     putInt(SlotProtocol.KEY_FPS_MS, freshSettings.fpsHeadlessMs)
@@ -1699,7 +1699,7 @@ class CoordinatorService : Service() {
                 putExtra(InspectActivity.EXTRA_COOKIES, cookies)
                 putExtra(InspectActivity.EXTRA_LOCAL_JSON, localJson)
                 putExtra(InspectActivity.EXTRA_SESSION_JSON, sessionJson)
-                putExtra(InspectActivity.EXTRA_AUTO_CONFIG_JSON, acc.autoConfig.toJson().toString())
+                putExtra(InspectActivity.EXTRA_AUTO_CONFIG_JSON, buildAutoConfigJson(acc, rt).toString())
                 putExtra(InspectActivity.EXTRA_TAB_INDEX, 0)
                 putExtra(InspectActivity.EXTRA_WAS_RUNNING, wasRunning)
                 putExtra(InspectActivity.EXTRA_DEVICE_SEED, settings.deviceIdSeed)
@@ -1973,6 +1973,21 @@ class CoordinatorService : Service() {
         return results
     }
 
+    private fun buildAutoConfigJson(acc: AccountRecord, rt: WorkerRuntimeState?): JSONObject {
+        val obj = acc.autoConfig.toJson()
+        val vnDate = getVnClock().vnDate
+        val startFloor = when {
+            rt != null && rt.towerTrackDate == vnDate && rt.towerStartFloorToday > 0 -> rt.towerStartFloorToday
+            acc.dailyProgress.towerFloorDate == vnDate && acc.dailyProgress.towerStartFloorToday > 0 -> acc.dailyProgress.towerStartFloorToday
+            else -> 0
+        }
+        if (startFloor > 0) {
+            obj.put("_towerStartFloorToday", startFloor)
+            obj.put("_towerFloorDate", vnDate)
+        }
+        return obj
+    }
+
     fun pushAutoConfigToRunning(accountId: String, immediate: Boolean = true) {
         val acc = store.getAccount(accountId) ?: return
         val rt = workers[accountId] ?: return
@@ -1980,7 +1995,7 @@ class CoordinatorService : Service() {
             try {
                 sendBroadcast(Intent(InspectActivity.ACTION_INSPECT_PUSH_CFG).setPackage(packageName).apply {
                     putExtra(InspectActivity.EXTRA_ACCOUNT_ID, accountId)
-                    putExtra(InspectActivity.EXTRA_AUTO_CONFIG_JSON, acc.autoConfig.toJson().toString())
+                    putExtra(InspectActivity.EXTRA_AUTO_CONFIG_JSON, buildAutoConfigJson(acc, rt).toString())
                 })
                 logMsg(accountId, "Đã cập nhật cấu hình Auto tức thì vào màn hình Xem")
             } catch (_: Throwable) {}
@@ -1993,7 +2008,7 @@ class CoordinatorService : Service() {
                 replyTo = serviceMessenger
                 data = Bundle().apply {
                     putString(SlotProtocol.KEY_ACCOUNT_ID, accountId)
-                    putString(SlotProtocol.KEY_AUTO_CONFIG, acc.autoConfig.toJson().toString())
+                    putString(SlotProtocol.KEY_AUTO_CONFIG, buildAutoConfigJson(acc, rt).toString())
                     putBoolean(SlotProtocol.KEY_IMMEDIATE, immediate)
                 }
             }
