@@ -163,6 +163,8 @@
       towerKiteMode: 'auto',  // 'auto' | 'melee' | 'ranged' | 'corner' | 'off'
       towerAntiStuck: true,   // Tự rút khỏi Tháp khi chết 3 lần hoặc 8p không qua tầng
       towerStuckCooldownMin: 10, // Thời gian nghỉ ngoài Tháp (phút) trước khi thử lại
+      towerDailyLimit: 500,   // Giới hạn tầng leo / ngày (0 = không giới hạn)
+      towerAfterLimitMode: 'farm', // 'farm' | 'keep'
       autoSellTown: false,    // Tự bấm #bSellTown khi hành trang gần đầy
       autoRide: false,        // Tự lên/xuống ngựa khi cần
       ensureAutoCombat: true, // Đảm bảo #ctrlBtn luôn ở trạng thái Auto
@@ -264,6 +266,8 @@
         towerKiteMode: 'auto',
         towerAntiStuck: true,
         towerStuckCooldownMin: 10,
+        towerDailyLimit: 500,
+        towerAfterLimitMode: 'farm',
         autoSellTown: false,
         autoRide: false,
         ensureAutoCombat: true,
@@ -1908,7 +1912,7 @@
       const saveWrap = readSaveState();
       const save = saveWrap?.save || {};
       const live = readLiveGameState(save);
-      if (live && live.inVuotAi) {
+      if (live && (live.inVuotAi || live.vaPreparing)) {
         const stLabel = live.vuotAiStage > 0 ? ('Vượt Ải ' + live.vuotAiStage + '/29') : 'Vượt Ải: chờ phòng';
         setAction(stLabel);
         return;
@@ -2451,7 +2455,36 @@
       const inTowerCooldown = Boolean(ap.towerAntiStuck !== false && state.towerStuckUntil > now);
       const towerCdRemMin = inTowerCooldown ? Math.max(1, Math.ceil((state.towerStuckUntil - now) / 60000)) : 0;
 
-      if (ap.afterDailyMode === 'tower' && !inTowerCooldown) {
+      // Đếm số tầng Tháp leo được trong ngày (reset 00:00 giờ VN) & kiểm tra giới hạn (mặc định 500 tầng)
+      const _curBestFl = Math.max(Number(live?.towerBest) || 0, Number(live?.towerCurFloor) || 0);
+      const _vnDayKey = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+      let _td = { date: _vnDayKey, startFloor: _curBestFl, logged: false };
+      try {
+        const rawTd = localStorage.getItem('vlm_tower_daily_v1');
+        if (rawTd) {
+          const parsedTd = JSON.parse(rawTd);
+          if (parsedTd && parsedTd.date === _vnDayKey && Number(parsedTd.startFloor) > 0) _td = parsedTd;
+        }
+      } catch {}
+      if (_curBestFl > 0 && (!_td.startFloor || _td.startFloor <= 0 || _curBestFl < _td.startFloor)) {
+        _td.startFloor = _curBestFl;
+      }
+      try { localStorage.setItem('vlm_tower_daily_v1', JSON.stringify(_td)); } catch {}
+      const towerTodayCount = (_curBestFl > 0 && _td.startFloor > 0) ? Math.max(0, _curBestFl - _td.startFloor) : 0;
+      const towerDailyLimit = Math.max(0, Math.floor(Number(ap.towerDailyLimit ?? 500) || 0));
+      const reachedTowerDailyLimit = Boolean(
+        ap.afterDailyMode === 'tower' &&
+        towerDailyLimit > 0 &&
+        towerTodayCount >= towerDailyLimit &&
+        ap.towerAfterLimitMode !== 'keep'
+      );
+      if (reachedTowerDailyLimit && !_td.logged) {
+        _td.logged = true;
+        try { localStorage.setItem('vlm_tower_daily_v1', JSON.stringify(_td)); } catch {}
+        log(`🗼 Đã đạt mốc ${towerTodayCount}/${towerDailyLimit} tầng Tháp hôm nay → chuyển sang Luyện công!`);
+      }
+
+      if (ap.afterDailyMode === 'tower' && !inTowerCooldown && !reachedTowerDailyLimit) {
         if (currentMode !== 'tower') {
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
             state.lastModeSwitchAt = now;
@@ -2516,7 +2549,7 @@
           );
         }
       } else {
-        if (ap.afterDailyMode === 'tower' && inTowerCooldown) {
+        if (ap.afterDailyMode === 'tower' && (inTowerCooldown || reachedTowerDailyLimit)) {
           if (live?.inTower) {
             const actions = window.__VLM_GAME_ACTIONS__;
             if (actions && typeof actions.exitTowerForWb === 'function') actions.exitTowerForWb();
@@ -2524,10 +2557,12 @@
               state.lastModeSwitchAt = now;
               await withStealth(() => switchMode('farm'));
             }
-            setAction(`Đang rút khỏi Tháp (tạm nghỉ ${towerCdRemMin}p)...`);
+            setAction(reachedTowerDailyLimit
+              ? `✓ Đủ ${towerTodayCount}/${towerDailyLimit}t Tháp · đang chuyển Luyện công...`
+              : `Đang rút khỏi Tháp (tạm nghỉ ${towerCdRemMin}p)...`);
             return;
           }
-          if (ap.doAssassinBoat !== false && live?.lb > 0 && live?.lbOk && !live?.dead) {
+          if (!reachedTowerDailyLimit && ap.doAssassinBoat !== false && live?.lb > 0 && live?.lbOk && !live?.dead) {
             if (currentMode !== 'quest' && now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
               state.lastModeSwitchAt = now;
               await withStealth(() => switchMode('quest'));
@@ -2536,7 +2571,9 @@
             return;
           }
         }
-        const cdSuffix = (ap.afterDailyMode === 'tower' && inTowerCooldown) ? ` · Nghỉ Tháp ${towerCdRemMin}p` : '';
+        const cdSuffix = reachedTowerDailyLimit
+          ? ` · Đủ ${towerTodayCount}/${towerDailyLimit}t Tháp`
+          : ((ap.afterDailyMode === 'tower' && inTowerCooldown) ? ` · Nghỉ Tháp ${towerCdRemMin}p` : '');
         if (currentMode !== 'farm') {
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
             state.lastModeSwitchAt = now;
@@ -3536,6 +3573,12 @@
       out.afterDailyMode = 'tower';
     } else {
       out.afterDailyMode = 'farm';
+    }
+    if (c.towerDailyLimit !== undefined) {
+      out.towerDailyLimit = Math.max(0, Math.min(50000, Math.floor(Number(c.towerDailyLimit) || 0)));
+    }
+    if (c.towerAfterLimitMode === 'keep' || c.towerAfterLimitMode === 'farm') {
+      out.towerAfterLimitMode = c.towerAfterLimitMode;
     }
     return out;
   }

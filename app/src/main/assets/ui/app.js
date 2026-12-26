@@ -573,7 +573,9 @@ function buildActivitySummary(acc) {
   if (acc.autoConfig?.wb && tel.wbSummary) progressLines.push(`• BT: ${tel.wbSummary}`);
   if (tel.bossHoangKim) progressLines.push(`• HK: ${tel.bossHoangKim}`);
   if (absFloor > 0 || todayFloor > 0) {
-    progressLines.push(`• Tháp: Tầng ${absFloor}${todayFloor > 0 ? ` (+${todayFloor} hôm nay)` : ''}${startFloor >= 0 ? ` · mốc ${startFloor}` : ''}${liveFpm > 0 ? ` · ${liveFpm} t/p` : ''}`);
+    const tLim = Math.max(0, Math.floor(Number(acc.autoConfig?.towerDailyLimit ?? 500) || 0));
+    const limTxt = tLim > 0 ? `/${tLim}` : '';
+    progressLines.push(`• Tháp: Tầng ${absFloor}${todayFloor > 0 ? ` (+${todayFloor}${limTxt} hôm nay)` : ''}${startFloor >= 0 ? ` · mốc ${startFloor}` : ''}${liveFpm > 0 ? ` · ${liveFpm} t/p` : ''}`);
   }
   if (rt.horseSummary && rt.horseSummary.total > 0) {
     progressLines.push(`• Mã Trường: 🐎 ${rt.horseSummary.owned}/${rt.horseSummary.total} (+${rt.horseSummary.hpPct}% HP · +${rt.horseSummary.xpPct}% EXP)`);
@@ -861,8 +863,12 @@ function captureActiveTabIntoDraft() {
       if (skillEl) ac.mainSkillName = String(skillEl.value || '').trim();
       const tasEl = document.getElementById('aTowerAntiStuck');
       const tcdEl = document.getElementById('aTowerStuckCooldown');
+      const tLimEl = document.getElementById('aTowerDailyLimit');
+      const tAfterEl = document.getElementById('aTowerAfterLimit');
       if (tasEl) ac.towerAntiStuck = Boolean(tasEl.checked);
       if (tcdEl) ac.towerStuckCooldownMin = Math.max(2, Math.min(180, Math.floor(Number(tcdEl.value) || 10)));
+      if (tLimEl) ac.towerDailyLimit = Math.max(0, Math.min(50000, Math.floor(Number(tLimEl.value) || 0)));
+      if (tAfterEl) ac.towerAfterLimitMode = tAfterEl.value === 'keep' ? 'keep' : 'farm';
       if (draftSettings) {
         const bOn = document.getElementById('setBossHkOn');
         const bMode = document.getElementById('setBossHkMode');
@@ -1227,6 +1233,18 @@ function renderTowerTab(body, acc) {
         <div class="form-row" style="margin-top:6px;">
           <label class="ck" style="margin:0"><input type="checkbox" id="aTowerAntiStuck" ${ac.towerAntiStuck !== false ? 'checked' : ''} /> 🛡️ Chống kẹt Tháp (chết 3 lần / 8p) → ra ngoài:</label>
           <input type="number" id="aTowerStuckCooldown" min="2" max="180" value="${ac.towerStuckCooldownMin ?? 10}" style="width:52px" /> phút
+        </div>
+        <div class="form-row" style="margin-top:6px;">
+          <span class="lbl">Giới hạn tầng / ngày:</span>
+          <input type="number" id="aTowerDailyLimit" min="0" max="50000" step="50" value="${ac.towerDailyLimit ?? 500}" style="width:72px" />
+          <span class="note" style="margin:0">(0 = không giới hạn · mặc định 500)</span>
+        </div>
+        <div class="form-row">
+          <span class="lbl">Đủ tầng ngày thì:</span>
+          <select id="aTowerAfterLimit">
+            <option value="farm" ${ac.towerAfterLimitMode !== 'keep' ? 'selected' : ''}>⚔️ Chuyển sang Luyện công (Map)</option>
+            <option value="keep" ${ac.towerAfterLimitMode === 'keep' ? 'selected' : ''}>🗼 Tiếp tục Leo Tháp</option>
+          </select>
         </div>
         <div class="note" style="margin-top:6px;">Tháp trên <code>volamidle.vn</code> là vô tận; khi chọn <b>Sau xong HĐ ngày = Leo Tháp</b> ở tab Auto, nhân vật sẽ tự leo &amp; thả diều theo chiêu đã chọn.</div>
       </fieldset>
@@ -1664,15 +1682,24 @@ function renderVuotAiTab(body) {
     }).join('')
     : '<div class="note">Chưa có lịch sử Vượt Ải.</div>';
 
+  const readyBannerHtml = va.readyToStart && va.phase === 'lobby'
+    ? `<div style="margin:6px 0 0;padding:6px 8px;border:1px solid #16a34a;border-radius:4px;background:#dcfce7;color:#14532d;font-weight:700;font-size:12px;">🔔 ĐỦ ${Number(va.readyCount) || 0}/${Number(va.expectedCount) || 0} ACC SẴN SÀNG TRONG PHÒNG #${esc(va.code || '')} — Bấm [⚔️ 2. Bắt đầu Vượt Ải] ngay!</div>`
+    : '';
+  if (va.readyToStart && va.phase === 'lobby' && va.code && window.__vaLastNotifiedCode !== va.code) {
+    window.__vaLastNotifiedCode = va.code;
+    setTimeout(() => toast(`🔔 ĐỦ ${va.readyCount}/${va.expectedCount} ACC SẴN SÀNG phòng #${va.code} — Bấm Bắt đầu!`), 50);
+  }
+  const canBegin = Boolean(va.readyToStart && va.phase === 'lobby');
   body.innerHTML = `
     <div id="vaLiveBox" class="group" style="margin-bottom:8px;">
       <div class="group-title">⛩️ Trạng thái & Điều khiển nhanh</div>
       <div style="font-size:12px;">Trạng thái: ${phaseLabel}</div>
-      ${stepHtml}${codeHtml}${issuesHtml}${warnHtml}${errHtml}
+      ${readyBannerHtml}${stepHtml}${codeHtml}${issuesHtml}${warnHtml}${errHtml}
       <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:8px;">
         <button type="button" id="vaBtnRefresh" class="sm">🔄 Làm mới</button>
-        <button type="button" id="vaBtnStartFree" class="sm btn-primary">▶ Lập phòng & Chạy (MP)</button>
-        <button type="button" id="vaBtnStartPaid" class="sm">💰 Chạy (+100 Kim)</button>
+        <button type="button" id="vaBtnPrepareFree" class="sm btn-primary">🚪 1. Tạo phòng & Gom đội (MP)</button>
+        <button type="button" id="vaBtnPreparePaid" class="sm">💰 1. Tạo phòng (+100 Kim)</button>
+        <button type="button" id="vaBtnBegin" class="sm ${canBegin ? 'success' : ''}" ${canBegin ? '' : 'disabled'} style="${canBegin ? 'font-weight:700;border-width:2px;' : ''}">⚔️ 2. Bắt đầu Vượt Ải${va.phase === 'lobby' ? ` (${Number(va.readyCount) || 0}/${Number(va.expectedCount) || 0})` : ''}</button>
         <button type="button" id="vaBtnLeave" class="sm btn-danger">■ Hủy/Rời</button>
         <button type="button" id="vaBtnClaim" class="sm">🎁 Nhận EXP</button>
         <button type="button" id="vaBtnOpenChest" class="sm">🗝️ Mở Rương (1)</button>
@@ -1771,13 +1798,17 @@ function renderVuotAiTab(body) {
     try { await api('/api/vuotai/refresh', 'POST', {}); toast('Đã làm mới trạng thái Vượt Ải'); await reloadVa(); }
     catch (e) { toast(e.message, true); }
   });
-  document.getElementById('vaBtnStartFree')?.addEventListener('click', async () => {
-    try { await saveVa(); await api('/api/vuotai/start', 'POST', { pay: false }); toast('Đã gửi lệnh lập phòng Vượt Ải'); await reloadVa(); }
+  document.getElementById('vaBtnPrepareFree')?.addEventListener('click', async () => {
+    try { await saveVa(); const r = await api('/api/vuotai/prepare', 'POST', { pay: false }); toast(r.readyToStart ? `🔔 Đủ ${r.readyCount}/${r.expectedCount} acc sẵn sàng — bấm Bắt đầu!` : `Đã mở phòng #${r.code} (${r.readyCount}/${r.expectedCount} acc đang vào...)`); await reloadVa(); }
     catch (e) { toast(e.message, true); }
   });
-  document.getElementById('vaBtnStartPaid')?.addEventListener('click', async () => {
-    if (!confirm('Xác nhận mở lượt Vượt Ải TỐN 100 KIM mỗi thành viên?')) return;
-    try { await saveVa(); await api('/api/vuotai/start', 'POST', { pay: true }); toast('Đã gửi lệnh lập phòng (+100 Kim)'); await reloadVa(); }
+  document.getElementById('vaBtnPreparePaid')?.addEventListener('click', async () => {
+    if (!confirm('Xác nhận mở phòng Vượt Ải TỐN 100 KIM mỗi thành viên?')) return;
+    try { await saveVa(); const r = await api('/api/vuotai/prepare', 'POST', { pay: true }); toast(r.readyToStart ? `🔔 Đủ ${r.readyCount}/${r.expectedCount} acc sẵn sàng — bấm Bắt đầu!` : `Đã mở phòng #${r.code} (${r.readyCount}/${r.expectedCount} acc đang vào...)`); await reloadVa(); }
+    catch (e) { toast(e.message, true); }
+  });
+  document.getElementById('vaBtnBegin')?.addEventListener('click', async () => {
+    try { await api('/api/vuotai/begin', 'POST', {}); toast('⚔️ Đã bắt đầu Vượt Ải!'); await reloadVa(); }
     catch (e) { toast(e.message, true); }
   });
   document.getElementById('vaBtnLeave')?.addEventListener('click', async () => {

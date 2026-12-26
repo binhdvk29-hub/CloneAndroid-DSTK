@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p42"
+    private const val PATCHER_CACHE_VER = "p43"
 
     private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
 
@@ -954,8 +954,9 @@ window.__VLM_GAME_STATE__ = {
           else if (k === "vak") vak += c;
         }
       }
-      return { inVuotAi: inVa, stage: stage, mode: mode, phase: phase, code: code, chests: vac, keys: vak };
-    }, { inVuotAi: false, stage: 0, mode: "", phase: "", code: "", chests: 0, keys: 0 });
+      const holdActive = Date.now() < (Number(window.__VLM_VA_HOLD_UNTIL__) || 0);
+      return { inVuotAi: inVa, vaPreparing: Boolean(inVa || phase === "lobby" || holdActive), stage: stage, mode: mode, phase: phase, code: code, chests: vac, keys: vak };
+    }, { inVuotAi: false, vaPreparing: false, stage: 0, mode: "", phase: "", code: "", chests: 0, keys: 0 });
     const posX = safe(function () {
       return typeof v !== "undefined" && v && typeof v.x === "number" ? Math.round(v.x) : null;
     }, null);
@@ -1141,6 +1142,7 @@ window.__VLM_GAME_STATE__ = {
       inTransition: inTransition,
       inWorldBossArena: inWorldBossArena,
       inVuotAi: Boolean(vaLive && vaLive.inVuotAi),
+      vaPreparing: Boolean(vaLive && vaLive.vaPreparing),
       vuotAiStage: Number(vaLive && vaLive.stage) || 0,
       vuotAiMode: String((vaLive && vaLive.mode) || ""),
       vuotAiPhase: String((vaLive && vaLive.phase) || ""),
@@ -1676,8 +1678,12 @@ function __vlmVuotAiMeta() {
     const isVaBt = eid.startsWith("vuotai-");
     const hud = Boolean(document.getElementById("vuotAiHud"));
     const inVa = Boolean((room && room.phase === "active") || isVaBt || hud);
+    const inLobby = Boolean(room && room.phase === "lobby");
+    const holdActive = Date.now() < (Number(window.__VLM_VA_HOLD_UNTIL__) || 0);
     return {
       inVa: inVa,
+      inLobby: inLobby,
+      vaPreparing: Boolean(inVa || inLobby || holdActive),
       room: room,
       bt: isVaBt ? wbObj : null,
       stage: Number((isVaBt && wbObj && wbObj.stage) || (room && room.stage) || 0) || 0,
@@ -1685,7 +1691,7 @@ function __vlmVuotAiMeta() {
       hud: hud
     };
   } catch {
-    return { inVa: false, room: null, bt: null, stage: 0, mode: "", hud: false };
+    return { inVa: false, inLobby: false, vaPreparing: false, room: null, bt: null, stage: 0, mode: "", hud: false };
   }
 }
 
@@ -1769,6 +1775,7 @@ function __vlmVuotAiCombatStep(dt) {
           l.dirty = true;
         }
         if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
+        if (!meta.inLobby) window.__VLM_VA_HOLD_UNTIL__ = 0;
         l.__vlmVaState = null;
       }
       return;
@@ -1787,6 +1794,7 @@ function __vlmVuotAiCombatStep(dt) {
         origMainLock: o.mainLock,
         origRot: o.rot,
         pickedReflect: null,
+        bestSingleReflect: null,
         vaHold: false,
         lastPulseAt: 0
       };
@@ -1825,7 +1833,7 @@ function __vlmVuotAiCombatStep(dt) {
     const isReflect = meta.mode === "reflect" || meta.stage === 27;
     const isPreReflect = Boolean(
       meta.stage === 26 && meta.room && Number(meta.room.stageMaxHp) > 0 &&
-      (Number(meta.room.stageHp) / Number(meta.room.stageMaxHp)) <= 0.15
+      (Number(meta.room.stageHp) / Number(meta.room.stageMaxHp)) <= 0.35
     );
 
     if (followLeader && typeof v !== "undefined" && v && !(l.deadT > 0) && !(l.stunT > 0)) {
@@ -1844,35 +1852,50 @@ function __vlmVuotAiCombatStep(dt) {
             return mn.split(" · ")[0] === leaderName || mn.startsWith(leaderName + " ·");
           });
           if (leaderMate) {
-            let gx = leaderMate.x;
-            let gy = leaderMate.y;
+            const nonLeaders = meta.room.members
+              .filter((m) => m && !m.leader && m.name)
+              .map((m) => String(m.name).trim())
+              .sort();
+            const myName = String(o.name || "").trim();
+            let myIdx = nonLeaders.indexOf(myName);
+            if (myIdx < 0) {
+              let h = 0;
+              for (let i = 0; i < myName.length; i++) h = (h * 31 + myName.charCodeAt(i)) | 0;
+              myIdx = Math.abs(h) % 5;
+            }
+            const fanAngles = [-1.13, -0.56, 0, 0.56, 1.13];
+            const angle = fanAngles[myIdx % fanAngles.length];
             const enemies = Array.isArray(l.enemies) ? l.enemies.filter((e) => e && !e.dead && Number.isFinite(e.x) && Number.isFinite(e.y)) : [];
+            let ux = 0, uy = 1;
             if (enemies.length > 0) {
               let sx = 0, sy = 0;
               for (const e of enemies) { sx += e.x; sy += e.y; }
               const mx = sx / enemies.length, my = sy / enemies.length;
               const dx = leaderMate.x - mx, dy = leaderMate.y - my;
               const dLen = Math.hypot(dx, dy) || 1;
-              const backPx = (isReflect && hpRatio < 0.65) ? 85 : 55;
-              let candX = leaderMate.x + (dx / dLen) * backPx;
-              let candY = leaderMate.y + (dy / dLen) * backPx;
-              if (typeof X0 === "function") {
-                const clamped = X0(candX, candY);
-                if (clamped && Number.isFinite(clamped[0]) && Number.isFinite(clamped[1])) {
-                  candX = clamped[0];
-                  candY = clamped[1];
-                }
-              }
-              if (typeof wt !== "function" || wt(candX, candY)) {
-                gx = candX;
-                gy = candY;
+              ux = dx / dLen;
+              uy = dy / dLen;
+            }
+            const rx = ux * Math.cos(angle) - uy * Math.sin(angle);
+            const ry = ux * Math.sin(angle) + uy * Math.cos(angle);
+            const radius = (isReflect && hpRatio < 0.65) ? 135 : 78;
+            let gx = leaderMate.x + rx * radius;
+            let gy = leaderMate.y + ry * radius;
+            if (typeof X0 === "function") {
+              const clamped = X0(gx, gy);
+              if (clamped && Number.isFinite(clamped[0]) && Number.isFinite(clamped[1])) {
+                gx = clamped[0];
+                gy = clamped[1];
               }
             }
+            if (typeof wt === "function" && !wt(gx, gy)) {
+              gx = leaderMate.x;
+              gy = leaderMate.y;
+            }
             const distHero = Math.hypot(gx - v.x, gy - v.y);
-            const engageDist = (isReflect && hpRatio < 0.65) ? 65 : 135;
-            if (distHero > engageDist) {
+            if (distHero > 50) {
               if (typeof __vlmSetAuthMoveTarget === "function") __vlmSetAuthMoveTarget(gx, gy);
-            } else if (distHero <= 75 && !(isReflect && hpRatio < 0.65)) {
+            } else if (distHero <= 28) {
               if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
             }
           }
@@ -1898,7 +1921,8 @@ function __vlmVuotAiCombatStep(dt) {
         st.origMain = o.main;
         st.origMainLock = o.mainLock;
         st.origRot = o.rot;
-        st.pickedReflect = __vlmPickSafeReflectSkill();
+        st.bestSingleReflect = __vlmPickSafeReflectSkill();
+        st.pickedReflect = st.bestSingleReflect;
         st.reflectSwitched = true;
         o.rot = false;
         o.main = st.pickedReflect.id;
@@ -1913,7 +1937,7 @@ function __vlmVuotAiCombatStep(dt) {
         l.petPos.t = 0.5;
       }
 
-      if (isReflect && hpRatio < 0.65) {
+      if (isReflect && hpRatio < 0.60) {
         if (o.main !== "basic") {
           o.main = "basic";
           o.mainLock = true;
@@ -1921,24 +1945,45 @@ function __vlmVuotAiCombatStep(dt) {
           l.dirty = true;
         }
         st.vaHold = true;
+      } else if (isReflect && hpRatio >= 0.80 && o.main === "basic" && st.bestSingleReflect &&
+                 st.bestSingleReflect.estTargets === 1 && st.bestSingleReflect.id && st.bestSingleReflect.id !== "basic") {
+        o.main = st.bestSingleReflect.id;
+        o.mainLock = true;
+        st.pickedReflect = st.bestSingleReflect;
+        l.dirty = true;
       }
 
       if (isReflect) {
         const picked = st.pickedReflect || { id: o.main, estTargets: 1, hasLeech: false };
         const singleClean = (Number(picked.estTargets) || 1) === 1;
-        const holdBelow = (singleClean && picked.hasLeech) ? 0.72 : 0.82;
-        const releaseAt = (singleClean && picked.hasLeech) ? 0.88 : 0.92;
-        const potWaiting = Boolean(l.potCd && l.potCd.life > 0.05 && hpRatio < 0.90);
+        const holdBelow = (singleClean && picked.hasLeech) ? 0.55 : 0.65;
+        const releaseAt = (singleClean && picked.hasLeech) ? 0.75 : 0.80;
+        const potWaiting = Boolean(l.potCd && l.potCd.life > 0.05 && hpRatio < 0.65);
 
         if (hpRatio < holdBelow) st.vaHold = true;
         else if (hpRatio >= releaseAt) st.vaHold = false;
 
         if (st.vaHold || potWaiting) {
-          l.atkT = Math.max(Number(l.atkT) || 0, 0.35);
+          l.atkT = Math.max(Number(l.atkT) || 0, 0.30);
+          if (st.vaHold && typeof v !== "undefined" && v && !(l.deadT > 0) && Array.isArray(l.enemies)) {
+            const near = l.enemies.filter((e) => e && !e.dead && Number.isFinite(e.x) && Number.isFinite(e.y) && Math.hypot(e.x - v.x, e.y - v.y) < 115);
+            if (near.length > 0 && typeof __vlmSetAuthMoveTarget === "function") {
+              let sx = 0, sy = 0;
+              for (const e of near) { sx += e.x; sy += e.y; }
+              const dx = v.x - sx / near.length, dy = v.y - sy / near.length;
+              const dLen = Math.hypot(dx, dy) || 1;
+              let kx = v.x + (dx / dLen) * 140, ky = v.y + (dy / dLen) * 140;
+              if (typeof X0 === "function") {
+                const cl = X0(kx, ky);
+                if (cl && Number.isFinite(cl[0]) && Number.isFinite(cl[1])) { kx = cl[0]; ky = cl[1]; }
+              }
+              if (typeof wt !== "function" || wt(kx, ky)) __vlmSetAuthMoveTarget(kx, ky);
+            }
+          }
         } else {
           const minGapMs = (Number(picked.estTargets) || 1) > 1
             ? Number(picked.estTargets) * 450
-            : (picked.hasLeech ? 420 : 650);
+            : (picked.hasLeech ? 260 : 360);
           const nowMs = Date.now();
           if ((Number(l.atkT) || 0) <= 0.05) {
             const gap = nowMs - (st.lastPulseAt || 0);
@@ -2098,6 +2143,8 @@ window.__VLM_VUOT_AI__ = {
         inDungeon: Boolean(typeof l !== "undefined" && l && l.dg),
         isDead: Boolean(typeof l !== "undefined" && l && (l.deadT > 0 || (l.life != null && l.life <= 0))),
         roomJoined: Boolean(room && (room.phase === "lobby" || room.phase === "active")),
+        inLobby: Boolean(meta.inLobby),
+        vaPreparing: Boolean(meta.vaPreparing),
         memberCount: (room && Array.isArray(room.members)) ? room.members.length : 0,
         serverState: srv
       };
@@ -2105,8 +2152,13 @@ window.__VLM_VUOT_AI__ = {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }
   },
+  clearHold: function () {
+    window.__VLM_VA_HOLD_UNTIL__ = 0;
+    return { ok: true };
+  },
   leaveInstances: function () {
     try {
+      window.__VLM_VA_HOLD_UNTIL__ = Date.now() + 180000;
       if (typeof window.__VLM_WORLD_BOSS__ !== "undefined" && window.__VLM_WORLD_BOSS__.leaveInstanceIfNeeded) {
         window.__VLM_WORLD_BOSS__.leaveInstanceIfNeeded();
       }
@@ -2121,16 +2173,19 @@ window.__VLM_VUOT_AI__ = {
   },
   openRoom: async function (isPrivate, pay) {
     this.leaveInstances();
+    window.__VLM_VA_HOLD_UNTIL__ = Date.now() + 180000;
     return this._post("/api/vuot-ai/open", { private: Boolean(isPrivate), pay: Boolean(pay) }, Boolean(pay));
   },
   joinRoom: async function (code, pay) {
     this.leaveInstances();
+    window.__VLM_VA_HOLD_UNTIL__ = Date.now() + 180000;
     return this._post("/api/vuot-ai/join", { code: String(code || "").trim(), pay: Boolean(pay) }, Boolean(pay));
   },
   startRoom: async function () {
     return this._post("/api/vuot-ai/start", {}, false);
   },
   leaveRoom: async function () {
+    window.__VLM_VA_HOLD_UNTIL__ = 0;
     return this._post("/api/vuot-ai/leave", {}, false);
   },
   claimXp: async function () {

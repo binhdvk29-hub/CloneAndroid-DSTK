@@ -83,6 +83,8 @@ data class AutoConfig(
     val towerKiteMode: String = "auto",
     val towerAntiStuck: Boolean = true,
     val towerStuckCooldownMin: Int = 10,
+    val towerDailyLimit: Int = 500,
+    val towerAfterLimitMode: String = "farm",
     val autoSellTown: Boolean = false,
     val evChristmasCheckIn: Boolean = true,
     val evChristmasEscort: Boolean = true,
@@ -184,6 +186,8 @@ data class AutoConfig(
         put("towerKiteMode", towerKiteMode)
         put("towerAntiStuck", towerAntiStuck)
         put("towerStuckCooldownMin", towerStuckCooldownMin)
+        put("towerDailyLimit", towerDailyLimit)
+        put("towerAfterLimitMode", towerAfterLimitMode)
         put("autoSellTown", autoSellTown)
         put("evChristmasCheckIn", evChristmasCheckIn)
         put("evChristmasEscort", evChristmasEscort)
@@ -325,6 +329,8 @@ data class AutoConfig(
             towerKiteMode = if (patch.has("towerKiteMode")) patch.optString("towerKiteMode", towerKiteMode) else towerKiteMode,
             towerAntiStuck = if (patch.has("towerAntiStuck")) patch.optBoolean("towerAntiStuck", towerAntiStuck) else towerAntiStuck,
             towerStuckCooldownMin = if (patch.has("towerStuckCooldownMin")) patch.optInt("towerStuckCooldownMin", towerStuckCooldownMin).coerceIn(2, 180) else towerStuckCooldownMin,
+            towerDailyLimit = if (patch.has("towerDailyLimit")) patch.optInt("towerDailyLimit", towerDailyLimit).coerceIn(0, 50000) else towerDailyLimit,
+            towerAfterLimitMode = if (patch.has("towerAfterLimitMode")) (if (patch.optString("towerAfterLimitMode") == "keep") "keep" else "farm") else towerAfterLimitMode,
             autoSellTown = false,
             evChristmasCheckIn = if (patch.has("evChristmasCheckIn")) patch.optBoolean("evChristmasCheckIn", evChristmasCheckIn) else evChristmasCheckIn,
             evChristmasEscort = if (patch.has("evChristmasEscort")) patch.optBoolean("evChristmasEscort", evChristmasEscort) else evChristmasEscort,

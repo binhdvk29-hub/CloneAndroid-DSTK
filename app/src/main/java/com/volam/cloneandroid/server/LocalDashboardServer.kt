@@ -494,6 +494,18 @@ class LocalDashboardServer(
             sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
             return
         }
+        if (method == "POST" && p == "/api/vuotai/prepare") {
+            val r = runBlocking { coordinator.prepareVuotAiRoom(pay = body.optBoolean("pay", false), force = body.optBoolean("force", false)) }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
+            return
+        }
+        if (method == "POST" && p == "/api/vuotai/begin") {
+            val r = runBlocking { coordinator.beginVuotAiBattle(force = body.optBoolean("force", false)) }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
+            return
+        }
         if (method == "POST" && p == "/api/vuotai/leave") {
             val r = runBlocking { coordinator.leaveVuotAiRun() }
             broadcastSse("state", coordinator.getDashboardSnapshot().toString())

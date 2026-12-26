@@ -252,6 +252,7 @@ class InspectActivity : Activity() {
             val jsExpr = when (op) {
                 "setCfg" -> "window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.setCfg($payloadObj) : {ok:false,error:'no_bridge'}"
                 "leaveInstances" -> "window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.leaveInstances() : {ok:false,error:'no_bridge'}"
+                "clearHold" -> "window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.clearHold ? window.__VLM_VUOT_AI__.clearHold() : {ok:true}"
                 "refreshNative" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.refreshNative() : {ok:false,error:'no_bridge'}"
                 "openRoom" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.openRoom(${payloadObj.optBoolean("private", true)}, ${payloadObj.optBoolean("pay", false)}) : {ok:false,error:'no_bridge'}"
                 "joinRoom" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.joinRoom(${JSONObject.quote(payloadObj.optString("code", ""))}, ${payloadObj.optBoolean("pay", false)}) : {ok:false,error:'no_bridge'}"
