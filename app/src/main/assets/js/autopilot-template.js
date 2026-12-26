@@ -335,6 +335,8 @@
     adHocWorldBoss: null,
     worldBossPrevMode: null,
     lastRewardRetryClickAt: 0,
+    headlessPendingRetries: 0,
+    lastHeadlessPendingRetryAt: 0,
     lastTokenExchangeAt: 0,
     rewardsBusy: false,
     rewardsNextAt: 0,
@@ -1247,7 +1249,7 @@
       const keys = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith('vltk_reward_pending:')) keys.push(k);
+        if (k && (k.startsWith('vltk_reward_pending:') || k.startsWith('vltk_christmas_pending:'))) keys.push(k);
       }
       for (const k of keys) {
         localStorage.removeItem(k);
@@ -1997,11 +1999,12 @@
 
       if (live && (live.rewardBusy || live.pendingTx || live.storageFrozen)) {
         if (!state.storageLockSince) state.storageLockSince = now;
+        const lockElapsed = now - state.storageLockSince;
         const eqEl = document.getElementById('equipmentRecoveryNotice');
         const eqVisible = Boolean(eqEl && !eqEl.hidden && eqEl.offsetParent !== null);
         const sqlSt = document.getElementById('sqliteStatus');
         const sqlErr = Boolean(sqlSt && !sqlSt.hidden && /khóa|lỗi|chưa|ngắt|mất kết nối/i.test(sqlSt.textContent || ''));
-        if (eqVisible || sqlErr || (now - state.storageLockSince) >= 15000) {
+        if (eqVisible || sqlErr || lockElapsed >= 15000) {
           setAction(live.storageFrozen ? 'Chờ mở khóa lưu dữ liệu...' : 'Chờ máy chủ xác nhận giao dịch...');
         }
         // Tự bấm ngay nút "Xác nhận giao dịch Phần thưởng" / "Thử xác nhận lại" nếu đang hiện
@@ -2019,9 +2022,51 @@
             setAction('Tự xác nhận giao dịch Phần thưởng');
           }
         }
+        // Phục hồi kẹt giao dịch ngầm (khi reload xong không có popup DOM #localRewardRetry)
+        if (live.pendingTx && !live.rewardBusy && lockElapsed >= 12000 &&
+            (state.headlessPendingRetries || 0) < 2 &&
+            (now - (state.lastHeadlessPendingRetryAt || 0)) >= 15000) {
+          if (window.__VLM_REWARDS__ && typeof window.__VLM_REWARDS__.retryPending === 'function' && await checkServerHealthy()) {
+            state.lastHeadlessPendingRetryAt = now;
+            state.headlessPendingRetries = (state.headlessPendingRetries || 0) + 1;
+            setAction(`Tự xác nhận lại giao dịch ngầm (${state.headlessPendingRetries}/2)...`);
+            const rr = await window.__VLM_REWARDS__.retryPending().catch(() => null);
+            if (rr && rr.cleared) {
+              state.storageLockSince = 0;
+              state.headlessPendingRetries = 0;
+            }
+          }
+        } else if ((live.pendingTx || live.storageFrozen) && lockElapsed >= 45000) {
+          let rwCnt = 0;
+          let rwWin = 0;
+          let rwLast = 0;
+          try {
+            rwCnt = parseInt(sessionStorage.getItem('__vlm_rw_reload_cnt') || '0', 10) || 0;
+            rwWin = parseInt(sessionStorage.getItem('__vlm_rw_reload_win_start') || '0', 10) || 0;
+            rwLast = parseInt(sessionStorage.getItem('__vlm_rw_reload_at') || '0', 10) || 0;
+          } catch (_) {}
+          if (!rwWin || now - rwWin > 600000) {
+            rwWin = now;
+            rwCnt = 0;
+          }
+          const waitMs = rwCnt >= 3 ? 180000 : 12000;
+          if ((!rwLast || now - rwLast >= waitMs) && await checkServerHealthy()) {
+            clearStaleRewardPendingKeys();
+            try {
+              sessionStorage.setItem('__vlm_rw_reload_cnt', String(rwCnt >= 3 ? 0 : rwCnt + 1));
+              sessionStorage.setItem('__vlm_rw_reload_at', String(now));
+              sessionStorage.setItem('__vlm_rw_reload_win_start', String(rwWin));
+            } catch (_) {}
+            state.storageLockSince = 0;
+            state.headlessPendingRetries = 0;
+            setAction('Dọn khóa giao dịch treo (>45s) & tải lại tab...');
+            try { location.reload(); } catch (_) {}
+          }
+        }
         return;
       }
       state.storageLockSince = 0;
+      state.headlessPendingRetries = 0;
 
       // 00. Quét nút cảnh báo nền đỏ nhạt "Xác nhận giao dịch Phần thưởng" ngay cả khi không khóa storage
       if (now - state.lastRewardRetryClickAt >= 4000) {
