@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p43"
+    private const val PATCHER_CACHE_VER = "p44"
 
     private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
 
@@ -1701,46 +1701,66 @@ function __vlmPickSafeReflectSkill() {
     const mounted = Boolean(typeof l !== "undefined" && l && l.mounted);
     const leechVal = (P ? Number(P.leech) : 0) || 0;
     const actives = (P && Array.isArray(P.actives)) ? P.actives : [];
-    const tier1 = [];
-    const tier2 = [];
-    const fallbackAll = [];
+    const SK_1X_IDS = new Set([10, 29, 34, 45, 63, 65, 80, 85, 99, 102, 119, 122, 135, 145, 153, 155, 169]);
+    const tier1xClean = [];
+    const tier1xAny = [];
+    const tierSingleOther = [];
 
     for (const sk of actives) {
       if (!sk || sk.id == null || sk.id === "basic") continue;
+      const sid = Number(sk.id);
       const meta = (typeof T !== "undefined" && T) ? T[sk.id] : null;
       if (meta && typeof E3 === "function" && !E3(meta, mounted)) continue;
+      const req = Number((meta && meta.req) || sk.req || 0) || 0;
+      const is1x = SK_1X_IDS.has(sid) || (req > 0 && req <= 15);
       const geo = sk.geo || (meta && meta.geo) || null;
-      const isHeavyAoe = Boolean(
-        sk.around ||
-        (geo && (geo.pierce || geo.k === "self" || geo.k === "spot" || geo.k === "wall"))
-      );
-      const rawTargets = Math.max(1, Number(sk.targets) || 1, Number(sk.nMis) || 1);
-      const estTargets = isHeavyAoe ? 6 : (rawTargets * (sk.ev ? 2 : 1));
+      const isSelfOrWall = Boolean(sk.around || (meta && meta.form === 7) || (geo && (geo.k === "self" || geo.k === "wall")));
+      const nMis = Math.max(1, Number(sk.nMis) || Number(meta && meta.childN) || 1);
+      const rawTargets = Math.max(1, Number(sk.targets) || 1, nMis);
+      const isHeavyAoe = Boolean(isSelfOrWall || (!is1x && geo && (geo.pierce || geo.k === "spot")));
+      const estTargets = is1x && !isSelfOrWall && nMis <= 1 ? 1 : (isHeavyAoe ? 6 : (rawTargets * (sk.ev ? 2 : 1)));
       const isPoison = Number((sk.parts && sk.parts.poison) || (meta && meta.parts && meta.parts.poison) || 0) > 0;
       const hasLeech = Boolean((sk.wpn || sk.basic || (meta && meta.wpn)) && leechVal >= 3);
       const dps = Number(sk.dps) || 0;
-      const cand = { id: sk.id, estTargets, isPoison, hasLeech, dps };
-      fallbackAll.push(cand);
-      if (estTargets === 1 && !isPoison) {
-        if (hasLeech) tier1.push(cand);
-        else tier2.push(cand);
+      const isSafe1x = Boolean(is1x && !isSelfOrWall && nMis <= 1);
+      const cand = { id: sk.id, estTargets, isPoison, hasLeech, dps, isSafe1x, is1x };
+      if (isSafe1x) {
+        tier1xClean.push(cand);
+      } else if (is1x) {
+        tier1xAny.push(cand);
+      } else if (!isHeavyAoe && estTargets <= 2 && !isPoison) {
+        tierSingleOther.push(cand);
       }
     }
 
-    tier1.sort((a, b) => b.dps - a.dps);
-    if (tier1.length) return tier1[0];
-    tier2.sort((a, b) => b.dps - a.dps);
-    if (tier2.length) return tier2[0];
-    if (P && P.basic) {
-      return { id: "basic", estTargets: 1, isPoison: false, hasLeech: leechVal >= 3, dps: Number(P.basic.dps) || 0 };
+    if (tier1xClean.length) {
+      tier1xClean.sort((a, b) => b.dps - a.dps);
+      const top = tier1xClean[0];
+      if (top.dps > 0) {
+        const leechPick = tier1xClean.find((c) => c.hasLeech && c.dps >= top.dps * 0.6);
+        if (leechPick) return leechPick;
+      }
+      return top;
     }
-    if (fallbackAll.length) {
-      fallbackAll.sort((a, b) => (a.estTargets - b.estTargets) || (Number(a.isPoison) - Number(b.isPoison)) || (b.dps - a.dps));
-      return fallbackAll[0];
+    if (tier1xAny.length) {
+      tier1xAny.sort((a, b) => (a.estTargets - b.estTargets) || (b.dps - a.dps));
+      return tier1xAny[0];
     }
-    return { id: "basic", estTargets: 1, isPoison: false, hasLeech: leechVal >= 3, dps: 0 };
+    if (tierSingleOther.length) {
+      tierSingleOther.sort((a, b) => (Number(b.hasLeech) - Number(a.hasLeech)) || (b.dps - a.dps));
+      return tierSingleOther[0];
+    }
+    return {
+      id: "basic",
+      estTargets: 1,
+      isPoison: false,
+      hasLeech: leechVal >= 3,
+      dps: Number(P && P.basic && P.basic.dps) || 0,
+      isSafe1x: true,
+      is1x: false
+    };
   } catch {
-    return { id: "basic", estTargets: 1, isPoison: false, hasLeech: false, dps: 0 };
+    return { id: "basic", estTargets: 1, isPoison: false, hasLeech: false, dps: 0, isSafe1x: true, is1x: false };
   }
 }
 
@@ -1878,7 +1898,7 @@ function __vlmVuotAiCombatStep(dt) {
             }
             const rx = ux * Math.cos(angle) - uy * Math.sin(angle);
             const ry = ux * Math.sin(angle) + uy * Math.cos(angle);
-            const radius = (isReflect && hpRatio < 0.65) ? 135 : 78;
+            const radius = (isReflect && hpRatio < 0.45) ? 115 : 78;
             let gx = leaderMate.x + rx * radius;
             let gy = leaderMate.y + ry * radius;
             if (typeof X0 === "function") {
@@ -1937,16 +1957,17 @@ function __vlmVuotAiCombatStep(dt) {
         l.petPos.t = 0.5;
       }
 
-      if (isReflect && hpRatio < 0.60) {
+      if (isReflect && hpRatio < 0.42) {
         if (o.main !== "basic") {
           o.main = "basic";
           o.mainLock = true;
-          st.pickedReflect = { id: "basic", estTargets: 1, isPoison: false, hasLeech: Boolean(l.P && Number(l.P.leech) >= 3) };
+          st.pickedReflect = { id: "basic", estTargets: 1, isPoison: false, hasLeech: Boolean(l.P && Number(l.P.leech) >= 3), isSafe1x: true };
           l.dirty = true;
         }
         st.vaHold = true;
-      } else if (isReflect && hpRatio >= 0.80 && o.main === "basic" && st.bestSingleReflect &&
-                 st.bestSingleReflect.estTargets === 1 && st.bestSingleReflect.id && st.bestSingleReflect.id !== "basic") {
+      } else if (isReflect && hpRatio >= 0.58 && o.main === "basic" && st.bestSingleReflect &&
+                 (st.bestSingleReflect.isSafe1x || st.bestSingleReflect.estTargets === 1) &&
+                 st.bestSingleReflect.id && st.bestSingleReflect.id !== "basic") {
         o.main = st.bestSingleReflect.id;
         o.mainLock = true;
         st.pickedReflect = st.bestSingleReflect;
@@ -1954,17 +1975,17 @@ function __vlmVuotAiCombatStep(dt) {
       }
 
       if (isReflect) {
-        const picked = st.pickedReflect || { id: o.main, estTargets: 1, hasLeech: false };
-        const singleClean = (Number(picked.estTargets) || 1) === 1;
-        const holdBelow = (singleClean && picked.hasLeech) ? 0.55 : 0.65;
-        const releaseAt = (singleClean && picked.hasLeech) ? 0.75 : 0.80;
-        const potWaiting = Boolean(l.potCd && l.potCd.life > 0.05 && hpRatio < 0.65);
+        const picked = st.pickedReflect || { id: o.main, estTargets: 1, hasLeech: false, isSafe1x: false };
+        const singleClean = Boolean(picked.isSafe1x || (Number(picked.estTargets) || 1) === 1);
+        const holdBelow = (singleClean && picked.hasLeech) ? 0.38 : (singleClean ? 0.45 : 0.55);
+        const releaseAt = (singleClean && picked.hasLeech) ? 0.55 : (singleClean ? 0.62 : 0.72);
+        const potWaiting = Boolean(l.potCd && l.potCd.life > 0.05 && hpRatio < 0.48);
 
         if (hpRatio < holdBelow) st.vaHold = true;
         else if (hpRatio >= releaseAt) st.vaHold = false;
 
         if (st.vaHold || potWaiting) {
-          l.atkT = Math.max(Number(l.atkT) || 0, 0.30);
+          l.atkT = Math.max(Number(l.atkT) || 0, 0.25);
           if (st.vaHold && typeof v !== "undefined" && v && !(l.deadT > 0) && Array.isArray(l.enemies)) {
             const near = l.enemies.filter((e) => e && !e.dead && Number.isFinite(e.x) && Number.isFinite(e.y) && Math.hypot(e.x - v.x, e.y - v.y) < 115);
             if (near.length > 0 && typeof __vlmSetAuthMoveTarget === "function") {
@@ -1972,7 +1993,7 @@ function __vlmVuotAiCombatStep(dt) {
               for (const e of near) { sx += e.x; sy += e.y; }
               const dx = v.x - sx / near.length, dy = v.y - sy / near.length;
               const dLen = Math.hypot(dx, dy) || 1;
-              let kx = v.x + (dx / dLen) * 140, ky = v.y + (dy / dLen) * 140;
+              let kx = v.x + (dx / dLen) * 130, ky = v.y + (dy / dLen) * 130;
               if (typeof X0 === "function") {
                 const cl = X0(kx, ky);
                 if (cl && Number.isFinite(cl[0]) && Number.isFinite(cl[1])) { kx = cl[0]; ky = cl[1]; }
@@ -1981,9 +2002,9 @@ function __vlmVuotAiCombatStep(dt) {
             }
           }
         } else {
-          const minGapMs = (Number(picked.estTargets) || 1) > 1
-            ? Number(picked.estTargets) * 450
-            : (picked.hasLeech ? 260 : 360);
+          const minGapMs = singleClean
+            ? (picked.hasLeech ? 200 : 260)
+            : Math.min(700, Math.max(360, (Number(picked.estTargets) || 2) * 180));
           const nowMs = Date.now();
           if ((Number(l.atkT) || 0) <= 0.05) {
             const gap = nowMs - (st.lastPulseAt || 0);
