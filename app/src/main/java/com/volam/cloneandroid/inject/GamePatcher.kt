@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p45"
+    private const val PATCHER_CACHE_VER = "p46"
 
     private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
 
@@ -2988,6 +2988,10 @@ var __vlmRestoreScrolls = function (saved) {
             "  }\n" +
             "  throw new Error(\"Không thể kết nối máy chủ.\");\n" +
             "};"
+        val tradeApiAnchorV622 = tradeApiAnchor.replace(
+            "      throw Object.assign(new Error(result.error || `HTTP ${'$'}{response.status}`), { uncertain: response.status >= 500 });",
+            "      throw Object.assign(new Error(result.error || `HTTP ${'$'}{response.status}`),\n        { uncertain: response.status >= 500, status: response.status });"
+        )
         val tradeApiRepl =
             "var localTradeApi = async function (url, options) {\n" +
             "  const isPost = Boolean(options && options.method === \"POST\");\n" +
@@ -3028,12 +3032,14 @@ var __vlmRestoreScrolls = function (saved) {
             "      throw Object.assign(new Error(\"Phản hồi máy chủ không hợp lệ.\"), { uncertain: isPost });\n" +
             "    }\n" +
             "    if (!response.ok)\n" +
-            "      throw Object.assign(new Error(result.error || `HTTP ${'$'}{response.status}`), { uncertain: response.status >= 500 });\n" +
+            "      throw Object.assign(new Error(result.error || `HTTP ${'$'}{response.status}`), { uncertain: response.status >= 500, status: response.status });\n" +
             "    return result;\n" +
             "  }\n" +
             "  throw new Error(\"Không thể kết nối máy chủ.\");\n" +
             "};"
-        if (patched.contains(tradeApiAnchor)) {
+        if (patched.contains(tradeApiAnchorV622)) {
+            patched = patched.replace(tradeApiAnchorV622, tradeApiRepl)
+        } else if (patched.contains(tradeApiAnchor)) {
             patched = patched.replace(tradeApiAnchor, tradeApiRepl)
         }
 
