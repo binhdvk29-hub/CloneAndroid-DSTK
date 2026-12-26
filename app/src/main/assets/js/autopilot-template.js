@@ -1917,6 +1917,12 @@
         setAction(stLabel);
         return;
       }
+      try {
+        if (window.__VLM_VUOT_AI__ && typeof window.__VLM_VUOT_AI__.restoreIfNeeded === 'function') {
+          const rr = window.__VLM_VUOT_AI__.restoreIfNeeded();
+          if (rr && rr.restored) log('🔄 Đã tự khôi phục chiêu thức & aura gốc sau Vượt Ải.');
+        }
+      } catch {}
       const currentMode = live?.mode || save.mode || 'farm';
       const dtLimit = Number(live?.dtLimit) || 140;
       const now = Date.now();

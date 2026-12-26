@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val CACHE_TTL_MS = 30 * 60_000L
-    private const val PATCHER_CACHE_VER = "p44"
+    private const val PATCHER_CACHE_VER = "p45"
 
     private class CachedEntry(val bytes: ByteArray, val cachedAt: Long)
 
@@ -1764,6 +1764,101 @@ function __vlmPickSafeReflectSkill() {
   }
 }
 
+function __vlmVaOrigKey() {
+  const slot = (typeof m0 === "number" ? m0 : ((typeof window !== "undefined" && window.localGameSlot) | 0));
+  const cid = String((typeof o !== "undefined" && o && (o.characterId || o.id || o.name)) || "0");
+  return "vlm_va_orig_v1_" + slot + "_" + cid;
+}
+
+function __vlmReadVaOrig() {
+  try {
+    if (typeof localStorage === "undefined" || !localStorage) return null;
+    const raw = localStorage.getItem(__vlmVaOrigKey());
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    return (obj && typeof obj === "object") ? obj : null;
+  } catch {
+    return null;
+  }
+}
+
+function __vlmWriteVaOrig(st) {
+  try {
+    if (!st || typeof localStorage === "undefined" || !localStorage) return;
+    localStorage.setItem(__vlmVaOrigKey(), JSON.stringify({
+      origPotHp: st.origPotHp,
+      origPotOff: st.origPotOff,
+      origPotBuy: st.origPotBuy,
+      origAutoBuff: st.origAutoBuff,
+      origMain: st.origMain,
+      origMainLock: st.origMainLock,
+      origRot: st.origRot,
+      savedAuraOff: st.savedAuraOff || null,
+      savedNmAura: st.savedNmAura || null,
+      reflectSwitched: Boolean(st.reflectSwitched),
+      savedAt: Date.now()
+    }));
+  } catch {}
+}
+
+function __vlmClearVaOrig() {
+  try {
+    if (typeof localStorage === "undefined" || !localStorage) return;
+    localStorage.removeItem(__vlmVaOrigKey());
+  } catch {}
+}
+
+function __vlmCommitSkillUi() {
+  try {
+    if (typeof l !== "undefined" && l) l.dirty = true;
+    if (typeof D0 === "function") D0();
+    if (typeof Zn === "function") Zn();
+    if (typeof ${'$'} === "function") ${'$'}();
+  } catch {}
+}
+
+function __vlmRestoreVuotAiState(unlockBasicFallback) {
+  try {
+    if (typeof o === "undefined" || !o) return false;
+    const memSt = (typeof l !== "undefined" && l && l.__vlmVaState) ? l.__vlmVaState : null;
+    const st = memSt || __vlmReadVaOrig();
+    if (st) {
+      let changed = false;
+      if (st.origPotHp !== undefined) o.potHp = st.origPotHp;
+      if (st.origPotOff !== undefined) o.potOff = st.origPotOff;
+      if (st.origPotBuy !== undefined) o.potBuy = st.origPotBuy;
+      if (st.origAutoBuff !== undefined) o.autoBuff = st.origAutoBuff;
+      if (o.auraOff && st.savedAuraOff) {
+        for (const k of Object.keys(st.savedAuraOff)) o.auraOff[k] = st.savedAuraOff[k];
+        changed = true;
+      }
+      if (o.auraOff && st.savedNmAura) {
+        for (const k of Object.keys(st.savedNmAura)) o.auraOff[k] = st.savedNmAura[k];
+        changed = true;
+      }
+      if (st.reflectSwitched) {
+        o.main = st.origMain;
+        o.mainLock = st.origMainLock;
+        o.rot = st.origRot;
+        changed = true;
+      }
+      if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
+      if (typeof l !== "undefined" && l) l.__vlmVaState = null;
+      __vlmClearVaOrig();
+      if (changed) __vlmCommitSkillUi();
+      return changed;
+    }
+    if (unlockBasicFallback && o.mainLock === true && o.main === "basic") {
+      o.mainLock = false;
+      __vlmCommitSkillUi();
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function __vlmVuotAiCombatStep(dt) {
   try {
     if (typeof o === "undefined" || !o || typeof l === "undefined" || !l) return;
@@ -1775,34 +1870,29 @@ function __vlmVuotAiCombatStep(dt) {
     let st = l.__vlmVaState || null;
 
     if (!meta.inVa) {
-      if (st) {
-        if (st.origPotHp !== undefined) o.potHp = st.origPotHp;
-        if (st.origPotOff !== undefined) o.potOff = st.origPotOff;
-        if (st.origPotBuy !== undefined) o.potBuy = st.origPotBuy;
-        if (st.origAutoBuff !== undefined) o.autoBuff = st.origAutoBuff;
-        if (o.auraOff && st.savedAuraOff) {
-          for (const k of Object.keys(st.savedAuraOff)) o.auraOff[k] = st.savedAuraOff[k];
-          l.dirty = true;
-        }
-        if (o.auraOff && st.savedNmAura) {
-          for (const k of Object.keys(st.savedNmAura)) o.auraOff[k] = st.savedNmAura[k];
-          l.dirty = true;
-        }
-        if (st.reflectSwitched) {
-          o.main = st.origMain;
-          o.mainLock = st.origMainLock;
-          o.rot = st.origRot;
-          l.dirty = true;
-        }
-        if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
-        if (!meta.inLobby) window.__VLM_VA_HOLD_UNTIL__ = 0;
-        l.__vlmVaState = null;
-      }
+      __vlmRestoreVuotAiState(false);
+      if (!meta.inLobby) window.__VLM_VA_HOLD_UNTIL__ = 0;
       return;
     }
 
     if (!st) {
-      st = {
+      const saved = __vlmReadVaOrig();
+      st = saved ? {
+        origPotHp: saved.origPotHp !== undefined ? saved.origPotHp : o.potHp,
+        origPotOff: saved.origPotOff !== undefined ? saved.origPotOff : o.potOff,
+        origPotBuy: saved.origPotBuy !== undefined ? saved.origPotBuy : o.potBuy,
+        origAutoBuff: saved.origAutoBuff !== undefined ? saved.origAutoBuff : o.autoBuff,
+        savedAuraOff: saved.savedAuraOff || null,
+        savedNmAura: saved.savedNmAura || null,
+        reflectSwitched: Boolean(saved.reflectSwitched),
+        origMain: saved.origMain !== undefined ? saved.origMain : o.main,
+        origMainLock: saved.origMainLock !== undefined ? saved.origMainLock : o.mainLock,
+        origRot: saved.origRot !== undefined ? saved.origRot : o.rot,
+        pickedReflect: null,
+        bestSingleReflect: null,
+        vaHold: false,
+        lastPulseAt: 0
+      } : {
         origPotHp: o.potHp,
         origPotOff: o.potOff,
         origPotBuy: o.potBuy,
@@ -1818,6 +1908,7 @@ function __vlmVuotAiCombatStep(dt) {
         vaHold: false,
         lastPulseAt: 0
       };
+      if (!saved) __vlmWriteVaOrig(st);
       l.__vlmVaState = st;
     }
 
@@ -1838,6 +1929,7 @@ function __vlmVuotAiCombatStep(dt) {
         o.auraOff = o.auraOff || {};
         if (!st.savedNmAura) {
           st.savedNmAura = { 282: Boolean(o.auraOff[282]), 332: Boolean(o.auraOff[332]) };
+          __vlmWriteVaOrig(st);
         }
         if (o.auraOff[wantId] || ((o.sk[otherId] | 0) > 0 && !o.auraOff[otherId])) {
           o.auraOff[wantId] = false;
@@ -1930,7 +2022,10 @@ function __vlmVuotAiCombatStep(dt) {
           o.auraOff = o.auraOff || {};
           if (!o.auraOff[k]) {
             if (!st.savedAuraOff) st.savedAuraOff = {};
-            if (st.savedAuraOff[k] === undefined) st.savedAuraOff[k] = false;
+            if (st.savedAuraOff[k] === undefined) {
+              st.savedAuraOff[k] = false;
+              __vlmWriteVaOrig(st);
+            }
             o.auraOff[k] = true;
             l.dirty = true;
           }
@@ -1944,6 +2039,7 @@ function __vlmVuotAiCombatStep(dt) {
         st.bestSingleReflect = __vlmPickSafeReflectSkill();
         st.pickedReflect = st.bestSingleReflect;
         st.reflectSwitched = true;
+        __vlmWriteVaOrig(st);
         o.rot = false;
         o.main = st.pickedReflect.id;
         o.mainLock = true;
@@ -2022,14 +2118,16 @@ function __vlmVuotAiCombatStep(dt) {
       if (o.auraOff && st.savedAuraOff) {
         for (const k of Object.keys(st.savedAuraOff)) o.auraOff[k] = st.savedAuraOff[k];
         st.savedAuraOff = null;
-        l.dirty = true;
+        __vlmWriteVaOrig(st);
+        __vlmCommitSkillUi();
       }
       if (st.reflectSwitched) {
         o.main = st.origMain;
         o.mainLock = st.origMainLock;
         o.rot = st.origRot;
         st.reflectSwitched = false;
-        l.dirty = true;
+        __vlmWriteVaOrig(st);
+        __vlmCommitSkillUi();
       }
     }
   } catch {}
@@ -2173,8 +2271,15 @@ window.__VLM_VUOT_AI__ = {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }
   },
+  restoreIfNeeded: function () {
+    const meta = __vlmVuotAiMeta();
+    if (meta.inVa) return { ok: true, restored: false, inVa: true };
+    const restored = __vlmRestoreVuotAiState(true);
+    return { ok: true, restored: Boolean(restored) };
+  },
   clearHold: function () {
     window.__VLM_VA_HOLD_UNTIL__ = 0;
+    if (!__vlmVuotAiMeta().inVa) __vlmRestoreVuotAiState(true);
     return { ok: true };
   },
   leaveInstances: function () {
@@ -2207,7 +2312,9 @@ window.__VLM_VUOT_AI__ = {
   },
   leaveRoom: async function () {
     window.__VLM_VA_HOLD_UNTIL__ = 0;
-    return this._post("/api/vuot-ai/leave", {}, false);
+    const res = await this._post("/api/vuot-ai/leave", {}, false);
+    if (!__vlmVuotAiMeta().inVa) __vlmRestoreVuotAiState(true);
+    return res;
   },
   claimXp: async function () {
     return this._post("/api/vuot-ai/claim-xp", {}, true);
