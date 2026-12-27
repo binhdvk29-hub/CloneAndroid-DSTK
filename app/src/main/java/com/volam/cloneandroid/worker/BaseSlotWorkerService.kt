@@ -105,6 +105,7 @@ open class BaseSlotWorkerService : Service() {
         var lastAttachedSurface: Bundle? = null
         var lastSurfaceW: Int = 0
         var lastSurfaceH: Int = 0
+        var lastSurfaceGen: Int = 0
         var pendingSurface: Bundle? = null
 
         var currentStatus: String = "STOPPED"
@@ -471,7 +472,7 @@ open class BaseSlotWorkerService : Service() {
         destroyWebView(sess)
 
         val wv = KeepAliveWebView(themedCtx()).apply {
-            keepAliveInBackground = true
+            keepAliveInBackground = !sess.activeVisible
         }
         if (sess.useMultiProfile && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             try {
@@ -507,6 +508,8 @@ open class BaseSlotWorkerService : Service() {
         wv.setBackgroundColor(android.graphics.Color.parseColor("#0d1117"))
         wv.isVerticalScrollBarEnabled = false
         wv.isHorizontalScrollBarEnabled = false
+        wv.isFocusable = true
+        wv.isFocusableInTouchMode = true
         wv.overScrollMode = View.OVER_SCROLL_NEVER
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             wv.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
@@ -523,7 +526,6 @@ open class BaseSlotWorkerService : Service() {
         ws.setSupportZoom(false)
         ws.builtInZoomControls = false
         ws.displayZoomControls = false
-        ws.setNeedInitialFocus(false)
         ws.setGeolocationEnabled(false)
         ws.allowFileAccess = false
         ws.allowContentAccess = false
@@ -1369,6 +1371,7 @@ open class BaseSlotWorkerService : Service() {
         sess.fpsMs = fpsMs.coerceIn(16, 500)
         sess.lightCanvas = lightCanvas
         val wv = sess.webView ?: return
+        (wv as? KeepAliveWebView)?.keepAliveInBackground = !activeVisible
         try {
             applyRendererPriority(sess, wv)
             if (activeVisible) wv.onResume()
@@ -1390,6 +1393,7 @@ open class BaseSlotWorkerService : Service() {
         val fpsMs = b.getInt(SlotProtocol.KEY_FPS_MS, 33).coerceIn(16, 500)
         val lightCanvas = b.getBoolean(SlotProtocol.KEY_LIGHT_CANVAS, false)
         val paneWidthDp = b.getInt(SlotProtocol.KEY_PANE_WIDTH_DP, 0)
+        val surfaceGen = b.getInt(SlotProtocol.KEY_SURFACE_GEN, 0)
         sess.lastAttachedSurface = Bundle(b)
         if (wv == null) {
             sess.pendingSurface = Bundle(b)
@@ -1397,7 +1401,7 @@ open class BaseSlotWorkerService : Service() {
         }
         try {
             val existingHost = sess.surfaceHost as? android.view.SurfaceControlViewHost
-            if (existingHost != null && sess.surfaceHostToken === hostToken) {
+            if (existingHost != null && sess.surfaceHostToken === hostToken && surfaceGen > 0 && sess.lastSurfaceGen == surfaceGen) {
                 if (sess.lastSurfaceW != w || sess.lastSurfaceH != h) {
                     wv.layoutParams = android.widget.FrameLayout.LayoutParams(w, h)
                     existingHost.relayout(w, h)
@@ -1436,6 +1440,7 @@ open class BaseSlotWorkerService : Service() {
             sess.surfaceHostToken = hostToken
             sess.lastSurfaceW = w
             sess.lastSurfaceH = h
+            sess.lastSurfaceGen = surfaceGen
             sess.pendingSurface = null
             applyRenderMode(sess, true, fpsMs, lightCanvas, paneWidthDp)
             val pkg = host.surfacePackage ?: return
@@ -1464,6 +1469,7 @@ open class BaseSlotWorkerService : Service() {
         sess.surfaceHostToken = null
         sess.lastSurfaceW = 0
         sess.lastSurfaceH = 0
+        sess.lastSurfaceGen = 0
         sess.pendingSurface = null
         applyRenderMode(sess, false, 220, true, 0)
     }

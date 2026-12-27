@@ -84,5 +84,6 @@ object SlotProtocol {
     const val KEY_ACTIVE_VISIBLE = "activeVisible"
     const val KEY_SURFACE_PACKAGE = "surfacePackage"
     const val KEY_PANE_WIDTH_DP = "paneWidthDp"
+    const val KEY_SURFACE_GEN = "surfaceGen"
     const val KEY_PROFILE_FALLBACK = "profileFallback"
 }

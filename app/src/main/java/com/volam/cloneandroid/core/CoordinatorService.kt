@@ -146,7 +146,8 @@ class CoordinatorService : Service() {
         val displayId: Int,
         val width: Int,
         val height: Int,
-        val paneWidthDp: Int = 0
+        val paneWidthDp: Int = 0,
+        val surfaceGen: Int = 0
     )
 
     private class PendingSurfaceRequest(
@@ -157,7 +158,8 @@ class CoordinatorService : Service() {
         val height: Int,
         val fpsMs: Int = 33,
         val lightCanvas: Boolean = false,
-        val paneWidthDp: Int = 0
+        val paneWidthDp: Int = 0,
+        val surfaceGen: Int = 0
     )
     private val recordedMissSlotIds = Collections.synchronizedSet(HashSet<String>())
     private var bossStatsDate: String = ""
@@ -1763,7 +1765,7 @@ class CoordinatorService : Service() {
                         if (cur != null) {
                             sendSurfaceAttachToWorker(
                                 accountId, slotIdx, cur.hostToken, cur.displayId,
-                                cur.width, cur.height, cur.fpsMs, cur.lightCanvas, cur.paneWidthDp
+                                cur.width, cur.height, cur.fpsMs, cur.lightCanvas, cur.paneWidthDp, cur.surfaceGen
                             )
                         }
                     }, 150L)
@@ -1905,7 +1907,8 @@ class CoordinatorService : Service() {
         height: Int,
         fpsMs: Int = 33,
         lightCanvas: Boolean = false,
-        paneWidthDp: Int = 0
+        paneWidthDp: Int = 0,
+        surfaceGen: Int = 0
     ) {
         val messenger = slotConns[slotIdx]?.serviceMessenger ?: return
         if (!messenger.binder.isBinderAlive) return
@@ -1921,9 +1924,32 @@ class CoordinatorService : Service() {
                     putInt(SlotProtocol.KEY_FPS_MS, fpsMs)
                     putBoolean(SlotProtocol.KEY_LIGHT_CANVAS, lightCanvas)
                     putInt(SlotProtocol.KEY_PANE_WIDTH_DP, paneWidthDp)
+                    putInt(SlotProtocol.KEY_SURFACE_GEN, surfaceGen)
                 }
             })
         } catch (_: Throwable) {}
+    }
+
+    fun setVisiblePanesFps(fpsMs: Int) {
+        val safeFps = fpsMs.coerceIn(16, 500)
+        for (req in visibleSurfaceRequests.values) {
+            val rt = workers[req.accountId] ?: continue
+            if (rt.slotIndex !in 1..MAX_WORKER_SLOTS) continue
+            val m = slotConns[rt.slotIndex]?.serviceMessenger ?: continue
+            if (!m.binder.isBinderAlive) continue
+            try {
+                m.send(Message.obtain(null, SlotProtocol.CMD_SET_RENDER_MODE).apply {
+                    replyTo = serviceMessenger
+                    data = Bundle().apply {
+                        putString(SlotProtocol.KEY_ACCOUNT_ID, req.accountId)
+                        putBoolean(SlotProtocol.KEY_ACTIVE_VISIBLE, true)
+                        putInt(SlotProtocol.KEY_FPS_MS, safeFps)
+                        putBoolean(SlotProtocol.KEY_LIGHT_CANVAS, false)
+                        putInt(SlotProtocol.KEY_PANE_WIDTH_DP, req.paneWidthDp)
+                    }
+                })
+            } catch (_: Throwable) {}
+        }
     }
 
     fun syncLiveTabSurfaces(specs: List<SurfaceAttachSpec>, fpsMs: Int, lightCanvas: Boolean = false) {
@@ -1947,14 +1973,14 @@ class CoordinatorService : Service() {
         for (spec in specs) {
             val req = PendingSurfaceRequest(
                 spec.accountId, spec.hostToken, spec.displayId,
-                spec.width, spec.height, fpsMs, lightCanvas, spec.paneWidthDp
+                spec.width, spec.height, fpsMs, lightCanvas, spec.paneWidthDp, spec.surfaceGen
             )
             visibleSurfaceRequests[spec.accountId] = req
             val rt = workers[spec.accountId]
             if (rt != null && rt.slotIndex in 1..MAX_WORKER_SLOTS && rt.status in listOf("LOGGING_IN", "RUNNING", "TRANSFERRING")) {
                 sendSurfaceAttachToWorker(
                     spec.accountId, rt.slotIndex, spec.hostToken, spec.displayId,
-                    spec.width, spec.height, fpsMs, lightCanvas, spec.paneWidthDp
+                    spec.width, spec.height, fpsMs, lightCanvas, spec.paneWidthDp, spec.surfaceGen
                 )
             }
         }

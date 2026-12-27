@@ -67,7 +67,7 @@ class MainActivity : Activity() {
 
     private class PaneHolder(
         val accountId: String,
-        val container: FrameLayout,
+        val container: LinearLayout,
         val surfaceView: SurfaceView,
         val touchShield: View,
         val headerTitle: TextView,
@@ -81,6 +81,7 @@ class MainActivity : Activity() {
         var surfaceReady: Boolean = false,
         var surfaceW: Int = 360,
         var surfaceH: Int = 480,
+        var surfaceGen: Int = 0,
         var hasLivePackage: Boolean = false,
         var lastTapAt: Long = 0L
     )
@@ -109,7 +110,7 @@ class MainActivity : Activity() {
     private var oledStatusTxt: TextView? = null
 
     private val panes = LinkedHashMap<String, PaneHolder>()
-    private val panePool = LinkedHashMap<String, PaneHolder>()
+    private var surfaceGenCounter: Int = 1
     private var viewMode: Int = 2 // 1 | 2 (same IP pair) | 6
     private var activeIpGroupId: String = ""
     private var selectedAccountId: String = ""
@@ -797,6 +798,8 @@ class MainActivity : Activity() {
         if (show) {
             ensureDrawerWebViewLoaded()
             try { drawerWebView?.onResume() } catch (_: Throwable) {}
+            backdrop.isClickable = true
+            panel.isClickable = true
             edgeHandle?.visibility = View.GONE
             if (panel.visibility != View.VISIBLE) {
                 panel.translationX = -w.toFloat()
@@ -812,8 +815,10 @@ class MainActivity : Activity() {
                 .setInterpolator(DecelerateInterpolator())
                 .start()
             backdrop.animate().alpha(1f).setDuration(180L).start()
-            scheduleSurfaceSync(immediate = false)
+            CoordinatorService.instance?.setVisiblePanesFps(220)
         } else {
+            backdrop.isClickable = false
+            panel.isClickable = false
             edgeHandle?.visibility = View.VISIBLE
             panel.animate()
                 .translationX(-w.toFloat())
@@ -834,7 +839,7 @@ class MainActivity : Activity() {
                     if (!drawerOpen) backdrop.visibility = View.GONE
                 }
                 .start()
-            scheduleSurfaceSync(immediate = false)
+            CoordinatorService.instance?.setVisiblePanesFps(currentGridFpsMs())
         }
     }
 
@@ -854,7 +859,7 @@ class MainActivity : Activity() {
 
     private fun updateOledOverlayText() {
         oledClockTxt?.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-        val snap = try { CoordinatorService.instance?.getDashboardSnapshot() } catch (_: Throwable) { null } ?: return
+        val snap = try { CoordinatorService.instance?.getLiveChromeSummary() } catch (_: Throwable) { null } ?: return
         val accs = snap.optJSONArray("accounts") ?: JSONArray()
         val lines = mutableListOf<String>()
         for (i in 0 until accs.length()) {
@@ -908,25 +913,25 @@ class MainActivity : Activity() {
         if (immediate) mainHandler.post(r) else mainHandler.postDelayed(r, 80L)
     }
 
+    private fun currentGridFpsMs(): Int = when (viewMode) {
+        1 -> 33
+        2 -> 45
+        else -> 80
+    }
+
     private fun performSurfaceSyncNow() {
         val coord = CoordinatorService.instance ?: return
         if (oledOpen || !activityResumed || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val specs = mutableListOf<CoordinatorService.SurfaceAttachSpec>()
         for ((accId, holder) in panes) {
-            if (!holder.surfaceReady) continue
+            if (!holder.surfaceReady || holder.surfaceGen <= 0) continue
             val token = holder.surfaceView.hostToken ?: continue
             val dispId = holder.surfaceView.display?.displayId ?: Display.DEFAULT_DISPLAY
             val w = holder.surfaceW.coerceAtLeast(180)
             val h = holder.surfaceH.coerceAtLeast(180)
-            specs.add(CoordinatorService.SurfaceAttachSpec(accId, token, dispId, w, h, pxToDp(w)))
+            specs.add(CoordinatorService.SurfaceAttachSpec(accId, token, dispId, w, h, pxToDp(w), holder.surfaceGen))
         }
-        val fpsMs = if (drawerOpen) {
-            220
-        } else when (viewMode) {
-            1 -> 33
-            2 -> 45
-            else -> 80
-        }
+        val fpsMs = if (drawerOpen) 220 else currentGridFpsMs()
         coord.syncLiveTabSurfaces(specs, fpsMs, lightCanvas = false)
     }
 
@@ -945,26 +950,115 @@ class MainActivity : Activity() {
     }
 
     private fun createPaneHolder(accId: String): PaneHolder {
-        val container = FrameLayout(this).apply {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             background = roundedBg("#0d1117", "#30363d", 1, 6)
-            clipToOutline = true
+        }
+
+        // Dedicated top bar per pane (never overlaps the game's top HUD bar)
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#161b22"))
+            setPadding(dp(6), dp(2), dp(4), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val hTitle = TextView(this).apply {
+            text = ""
+            setTextColor(Color.parseColor("#e6edf3"))
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val bAuto = Button(this).apply {
+            text = "🤖"
+            textSize = 10.5f
+            isAllCaps = false
+            background = roundedBg("#21262d", "#30363d", 1, 5)
+            setPadding(dp(5), dp(1), dp(5), dp(1))
+            minHeight = dp(24)
+            minimumHeight = dp(24)
+            minWidth = 0
+            minimumWidth = 0
+            setOnClickListener {
+                val on = CoordinatorService.instance?.quickToggleAccountAuto(accId) ?: false
+                Toast.makeText(this@MainActivity, if (on) "🤖 Bật Auto" else "⏸ Tạm tắt Auto", Toast.LENGTH_SHORT).show()
+                refreshLiveChrome()
+            }
+        }
+        val bCfg = Button(this).apply {
+            text = "⚙"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#e6edf3"))
+            background = roundedBg("#21262d", "#30363d", 1, 5)
+            setPadding(dp(5), dp(1), dp(5), dp(1))
+            minHeight = dp(24)
+            minimumHeight = dp(24)
+            minWidth = 0
+            minimumWidth = 0
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(3) }
+            setOnClickListener { openDrawerFor(accId) }
+        }
+        val bZoom = Button(this).apply {
+            text = if (viewMode == 1) "⊞" else "⛶"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#e6edf3"))
+            background = roundedBg("#21262d", "#30363d", 1, 5)
+            setPadding(dp(5), dp(1), dp(5), dp(1))
+            minHeight = dp(24)
+            minimumHeight = dp(24)
+            minWidth = 0
+            minimumWidth = 0
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(3) }
+            setOnClickListener {
+                selectedAccountId = accId
+                switchViewMode(if (viewMode == 1) 2 else 1)
+            }
+        }
+        bar.addView(hTitle)
+        bar.addView(bAuto)
+        bar.addView(bCfg)
+        bar.addView(bZoom)
+        container.addView(bar)
+
+        val surfaceWrap = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
         }
         val sv = SurfaceView(this).apply {
             setZOrderOnTop(false)
             setZOrderMediaOverlay(false)
+            isFocusable = true
+            isFocusableInTouchMode = true
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        container.addView(sv)
+        surfaceWrap.addView(sv)
 
         // Placeholder overlay while loading / stopped / API < 30
         val ph = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setBackgroundColor(Color.parseColor("#0d1117"))
-            setPadding(dp(8), dp(28), dp(8), dp(8))
+            setPadding(dp(8), dp(16), dp(8), dp(8))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -1038,7 +1132,7 @@ class MainActivity : Activity() {
         ph.addView(phSub)
         ph.addView(phRun)
         ph.addView(phFallback)
-        container.addView(ph)
+        surfaceWrap.addView(ph)
 
         // Touch shield used in 6-pane mode: single tap selects, double tap zooms to mode 1
         val shield = View(this).apply {
@@ -1048,87 +1142,8 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        container.addView(shield)
-
-        // Slim top overlay bar per pane
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#CC161b22"))
-            setPadding(dp(6), dp(2), dp(4), dp(2))
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP
-            )
-        }
-        val hTitle = TextView(this).apply {
-            text = ""
-            setTextColor(Color.parseColor("#e6edf3"))
-            textSize = 10.5f
-            setTypeface(null, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val bAuto = Button(this).apply {
-            text = "🤖"
-            textSize = 10.5f
-            isAllCaps = false
-            background = roundedBg("#21262d", "#30363d", 1, 5)
-            setPadding(dp(5), dp(1), dp(5), dp(1))
-            minHeight = dp(24)
-            minimumHeight = dp(24)
-            minWidth = 0
-            minimumWidth = 0
-            setOnClickListener {
-                val on = CoordinatorService.instance?.quickToggleAccountAuto(accId) ?: false
-                Toast.makeText(this@MainActivity, if (on) "🤖 Bật Auto" else "⏸ Tạm tắt Auto", Toast.LENGTH_SHORT).show()
-                refreshLiveChrome()
-            }
-        }
-        val bCfg = Button(this).apply {
-            text = "⚙"
-            textSize = 11f
-            isAllCaps = false
-            setTextColor(Color.parseColor("#e6edf3"))
-            background = roundedBg("#21262d", "#30363d", 1, 5)
-            setPadding(dp(5), dp(1), dp(5), dp(1))
-            minHeight = dp(24)
-            minimumHeight = dp(24)
-            minWidth = 0
-            minimumWidth = 0
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { leftMargin = dp(3) }
-            setOnClickListener { openDrawerFor(accId) }
-        }
-        val bZoom = Button(this).apply {
-            text = if (viewMode == 1) "⊞" else "⛶"
-            textSize = 11f
-            isAllCaps = false
-            setTextColor(Color.parseColor("#e6edf3"))
-            background = roundedBg("#21262d", "#30363d", 1, 5)
-            setPadding(dp(5), dp(1), dp(5), dp(1))
-            minHeight = dp(24)
-            minimumHeight = dp(24)
-            minWidth = 0
-            minimumWidth = 0
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { leftMargin = dp(3) }
-            setOnClickListener {
-                selectedAccountId = accId
-                switchViewMode(if (viewMode == 1) 2 else 1)
-            }
-        }
-        bar.addView(hTitle)
-        bar.addView(bAuto)
-        bar.addView(bCfg)
-        bar.addView(bZoom)
-        container.addView(bar)
+        surfaceWrap.addView(shield)
+        container.addView(surfaceWrap)
 
         val holder = PaneHolder(accId, container, sv, shield, hTitle, bAuto, bZoom, ph, phTitle, phSub, phRun, phFallback)
         shield.setOnClickListener {
@@ -1143,15 +1158,19 @@ class MainActivity : Activity() {
                 updatePaneSelectionBorders()
             }
         }
+        shield.isClickable = (viewMode == 6)
         sv.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(surfaceHolder: SurfaceHolder) {
+                holder.surfaceGen = surfaceGenCounter++
                 holder.surfaceReady = true
+                holder.hasLivePackage = false
                 holder.surfaceW = sv.width.coerceAtLeast(180)
                 holder.surfaceH = sv.height.coerceAtLeast(180)
                 scheduleSurfaceSync(immediate = false)
             }
 
             override fun surfaceChanged(surfaceHolder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                if (holder.surfaceGen == 0) holder.surfaceGen = surfaceGenCounter++
                 holder.surfaceReady = true
                 holder.surfaceW = width.coerceAtLeast(180)
                 holder.surfaceH = height.coerceAtLeast(180)
@@ -1173,20 +1192,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun rebuildGrid(visible: List<JSONObject>, allKnownIds: Set<String> = emptySet()) {
+    private fun rebuildGrid(visible: List<JSONObject>) {
         val host = panesHost ?: return
-        // Detach pooled panes cleanly without destroying their SurfaceViews
-        for (h in panePool.values) {
-            (h.container.parent as? ViewGroup)?.removeView(h.container)
-        }
         host.removeAllViews()
         panes.clear()
-        if (allKnownIds.isNotEmpty()) {
-            val iter = panePool.entries.iterator()
-            while (iter.hasNext()) {
-                if (!allKnownIds.contains(iter.next().key)) iter.remove()
-            }
-        }
         if (visible.isEmpty()) {
             val emptyTxt = TextView(this).apply {
                 text = "Chưa có tài khoản nào.\nBấm ☰ hoặc vuốt cạnh trái để thêm tài khoản."
@@ -1205,10 +1214,7 @@ class MainActivity : Activity() {
         val land = isLandscapeWide()
         val holders = visible.map { obj ->
             val id = obj.optString("id")
-            val h = panePool.getOrPut(id) { createPaneHolder(id) }
-            h.touchShield.visibility = if (viewMode == 6) View.VISIBLE else View.GONE
-            panes[id] = h
-            h
+            createPaneHolder(id).also { panes[id] = it }
         }
         val addRow = { rowItems: List<PaneHolder> ->
             val row = LinearLayout(this).apply {
@@ -1325,11 +1331,10 @@ class MainActivity : Activity() {
 
         // Build/update visible panes
         val visible = pickVisibleAccounts(accs)
-        val allKnownIds = (0 until total).mapNotNull { accs.optJSONObject(it)?.optString("id")?.takeIf { id -> id.isNotBlank() } }.toSet()
         val gridSig = "$viewMode|${isLandscapeWide()}|${visible.joinToString(",") { it.optString("id") }}"
         if (gridSig != lastGridSig) {
             lastGridSig = gridSig
-            rebuildGrid(visible, allKnownIds)
+            rebuildGrid(visible)
         }
 
         for (obj in visible) {
@@ -1525,7 +1530,6 @@ class MainActivity : Activity() {
         }
         if (oledOpen) applyScreenDim(false)
         try { unregisterReceiver(exitReceiver) } catch (_: Throwable) {}
-        panePool.clear()
         panes.clear()
         releaseDrawerWebView()
         super.onDestroy()

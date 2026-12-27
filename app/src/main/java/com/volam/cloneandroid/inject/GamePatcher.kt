@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p53"
+    private const val PATCHER_CACHE_VER = "p54"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -1358,6 +1358,9 @@ window.__VLM_GAME_ACTIONS__ = {
       return grpSet.has(Number(item.set.grp));
     });
     if (!candidates.length) return { ok: true, sold: 0, gold: 0, kept: keptUids.size };
+    if (this.isTownOnlyActive() && !this.isTownReady()) {
+      return { ok: false, reason: "need_town", sold: 0, gold: 0, kept: keptUids.size };
+    }
     if (typeof localEquipmentAuthority === "function" && localEquipmentAuthority() &&
         typeof localEquipmentRun === "function" && typeof localEquipmentSell === "function") {
       try {
@@ -1370,6 +1373,98 @@ window.__VLM_GAME_ACTIONS__ = {
       }
     }
     return { ok: false, reason: "no_sell_api", sold: 0, gold: 0 };
+  },
+  hasSellableSharedGold: function (grpList, keepSetIds) {
+    try {
+      if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || !Array.isArray(grpList) || !grpList.length) return false;
+      const grpSet = new Set(grpList.map(function (g) { return Number(g); }).filter(function (g) { return Number.isFinite(g) && g > 0; }));
+      if (!grpSet.size) return false;
+      const keptUids = new Set();
+      const idToKey = { kim_phong: "kimphong", thien_hoang: "thienhoang", dinh_quoc: "dinhquoc", dong_sat: "dongsat", an_bang: "anbang" };
+      const keepKeys = (Array.isArray(keepSetIds) ? keepSetIds : []).map(function (sid) { return idToKey[String(sid || "").trim()] || String(sid || "").trim(); }).filter(Boolean);
+      if (keepKeys.length && typeof GOLD_SET_EXCHANGE !== "undefined" && Array.isArray(GOLD_SET_EXCHANGE) && typeof goldSetOf === "function" && typeof goldSetPieces === "function") {
+        const rej = window.__VLM_GOLD_SET_REJECTED__ instanceof Set ? window.__VLM_GOLD_SET_REJECTED__ : null;
+        for (const set of GOLD_SET_EXCHANGE) {
+          if (!keepKeys.includes(set.key)) continue;
+          for (const piece of goldSetPieces(set)) {
+            const first = o.inv.find(function (it) {
+              if (!it || goldSetOf(it) !== set || it.n !== piece.n) return false;
+              if (typeof goldSetRefusal === "function" && goldSetRefusal(it)) return false;
+              const eid = String(it.equipmentId || it.uid || "");
+              return !(rej && eid && rej.has(eid));
+            });
+            if (first && first.uid !== undefined) keptUids.add(first.uid);
+          }
+        }
+      }
+      return o.inv.some(function (item) {
+        if (!item || !item.set || item.set.kind !== "gold") return false;
+        if (keptUids.has(item.uid)) return false;
+        if (item.lock || (Number(item.enh) || 0) > 0) return false;
+        if (typeof lootAlwaysProtected === "function" && lootAlwaysProtected(item)) return false;
+        if (typeof autoLootEquipment === "function" && !autoLootEquipment(item)) return false;
+        const isCommon = typeof autoLootCommonGold === "function"
+          ? autoLootCommonGold(item)
+          : !(Array.isArray(item.req) && item.req.some(function (r) { return r && r[0] === 39; }));
+        return isCommon && grpSet.has(Number(item.set.grp));
+      });
+    } catch (_) { return false; }
+  },
+  hasCompleteGoldSet: function (setIds) {
+    try {
+      if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof GOLD_SET_EXCHANGE === "undefined" || !Array.isArray(GOLD_SET_EXCHANGE) || typeof goldSetOf !== "function" || typeof goldSetPieces !== "function") return false;
+      const quota = window.__VLM_GOLD_SET_QUOTA__;
+      const dayNow = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+      if (quota && quota.day === dayNow && Number.isSafeInteger(quota.used) && Number.isSafeInteger(quota.daily) && quota.daily > 0 && quota.used >= quota.daily) return false;
+      const idToKey = { kim_phong: "kimphong", thien_hoang: "thienhoang", dinh_quoc: "dinhquoc", dong_sat: "dongsat", an_bang: "anbang" };
+      const enabledKeys = (Array.isArray(setIds) ? setIds : []).map(function (sid) { return idToKey[String(sid || "").trim()] || String(sid || "").trim(); }).filter(Boolean);
+      if (!enabledKeys.length) return false;
+      const rej = window.__VLM_GOLD_SET_REJECTED__ instanceof Set ? window.__VLM_GOLD_SET_REJECTED__ : null;
+      for (const set of GOLD_SET_EXCHANGE) {
+        if (!enabledKeys.includes(set.key)) continue;
+        const pieces = goldSetPieces(set);
+        if (!pieces.length) continue;
+        let complete = true;
+        for (const piece of pieces) {
+          const found = o.inv.find(function (it) {
+            if (!it || goldSetOf(it) !== set || it.n !== piece.n) return false;
+            if (typeof goldSetRefusal === "function" && goldSetRefusal(it)) return false;
+            const eid = String(it.equipmentId || it.uid || "");
+            return !(rej && eid && rej.has(eid));
+          });
+          if (!found) { complete = false; break; }
+        }
+        if (complete) return true;
+      }
+      return false;
+    } catch (_) { return false; }
+  },
+  sellTownTrash: async function () {
+    try {
+      if (typeof o === "undefined" || !o || !Array.isArray(o.inv)) return { ok: false, reason: "no_char", sold: 0, gold: 0 };
+      if (this.isTownOnlyActive() && !this.isTownReady()) return { ok: false, reason: "need_town", sold: 0, gold: 0 };
+      if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+          (typeof localRewardPending === "function" && localRewardPending()) ||
+          (window.localGameStorage && window.localGameStorage.frozen)) {
+        return { ok: false, reason: "tx_busy", sold: 0, gold: 0 };
+      }
+      if (typeof mA !== "function" || typeof Ja !== "function" || typeof localEquipmentCommand !== "function" || typeof Pv !== "function") {
+        return { ok: false, reason: "no_sell_api", sold: 0, gold: 0 };
+      }
+      const list = o.inv.filter(function (a) {
+        if (!a || mA(a) || Ja(a)) return false;
+        if (typeof __vlmShouldKeepGoldSetPiece === "function" && __vlmShouldKeepGoldSetPiece(a)) return false;
+        return true;
+      });
+      if (!list.length) return { ok: true, sold: 0, gold: 0 };
+      const before = Number(o.gold) || 0;
+      const ids = list.map(function (item) { return item.equipmentId; }).filter(Boolean);
+      const res = await localEquipmentCommand("sell-many", [ids], function () { return Pv(); });
+      if (!res) return { ok: false, reason: "refused", sold: 0, gold: 0 };
+      return { ok: true, sold: list.length, gold: Math.max(0, (Number(o.gold) || 0) - before) };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err), sold: 0, gold: 0 };
+    }
   },
   getGoldSetStatus: async function (forceRefresh) {
     if (typeof o === "undefined" || !o || !o.fac || !Array.isArray(o.inv)) {
@@ -1432,6 +1527,9 @@ window.__VLM_GAME_ACTIONS__ = {
   exchangeGoldSets: async function (setIds) {
     if (typeof o === "undefined" || !o || !o.fac || !Array.isArray(o.inv)) {
       return { ok: false, reason: "no_char", exchanged: 0, kim: 0 };
+    }
+    if (this.isTownOnlyActive() && !this.isTownReady()) {
+      return { ok: false, reason: "need_town", exchanged: 0, kim: 0 };
     }
     if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
         (typeof localRewardPending === "function" && localRewardPending()) ||
@@ -1602,6 +1700,50 @@ window.__VLM_GAME_ACTIONS__ = {
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
+  },
+  isTownOnlyActive: function () {
+    return Boolean(typeof localTownOnlyEnabled === "function" && localTownOnlyEnabled());
+  },
+  isTownReady: function () {
+    return typeof localTownReady === "function" ? !!localTownReady() : true;
+  },
+  hasTownPending: function () {
+    return Boolean(typeof localTownPending !== "undefined" && localTownPending);
+  },
+  goTown: function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof nc !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    if (typeof l === "undefined" || !l) return { ok: false, reason: "no_state" };
+    if (l.town) return { ok: true, already: true, ready: this.isTownReady() };
+    if (l.deadT > 0 || l.trongThuong || (l.tpCd || 0) > 0) {
+      return { ok: false, reason: "cooldown_or_dead" };
+    }
+    if (l.dg || l.tower || l.sat || l.battlefield || l.__vlmVaState) {
+      return { ok: false, reason: "in_combat_instance" };
+    }
+    try {
+      nc(true);
+      return { ok: true, going: true };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  ensureInTownReady: async function (maxWaitMs) {
+    if (!this.isTownOnlyActive() || this.isTownReady()) {
+      return { ok: true, ready: true };
+    }
+    if (typeof l !== "undefined" && l && (l.dg || l.tower || l.sat || l.battlefield || l.__vlmVaState || l.deadT > 0 || l.trongThuong)) {
+      return { ok: false, reason: "in_combat_instance" };
+    }
+    const g = this.goTown();
+    if (!g || !g.ok) return { ok: false, reason: (g && g.reason) || "go_town_failed" };
+    const deadline = Date.now() + Math.max(1000, Number(maxWaitMs) || 9500);
+    while (Date.now() < deadline) {
+      if (this.isTownReady()) return { ok: true, ready: true };
+      await new Promise(function (resolve) { setTimeout(resolve, 400); });
+    }
+    return this.isTownReady() ? { ok: true, ready: true } : { ok: false, reason: "need_town" };
   },
   leaveTown: function () {
     if (typeof o === "undefined" || !o || !o.fac || typeof en !== "function") {
@@ -3078,10 +3220,20 @@ window.__VLM_VUOT_AI__ = {
     return this._post("/api/vuot-ai/claim-xp", {}, true);
   },
   unlockAndCollectValuables: async function (opts) {
+    const __wasInTown = Boolean(typeof l !== "undefined" && l && l.town);
+    let __wentTown = false;
     try {
       const includeChests = !opts || opts.includeChests !== false;
       if (typeof o === "undefined" || !o || !Array.isArray(o.inv)) {
         return { ok: false, reason: "no_char", unlockedCount: 0, transferableUids: [], vacQty: 0, ttchQty: 0 };
+      }
+      const gaVa = window.__VLM_GAME_ACTIONS__;
+      if (gaVa && typeof gaVa.isTownOnlyActive === "function" && gaVa.isTownOnlyActive() && !gaVa.isTownReady()) {
+        const tw = await gaVa.ensureInTownReady(9500);
+        if (!tw || !tw.ok) {
+          return { ok: false, reason: "need_town", unlockedCount: 0, transferableUids: [], vacQty: 0, ttchQty: 0 };
+        }
+        if (!__wasInTown) __wentTown = true;
       }
       if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
           (window.localGameStorage && window.localGameStorage.frozen)) {
@@ -3127,6 +3279,10 @@ window.__VLM_VUOT_AI__ = {
       };
     } catch (err) {
       return { ok: false, error: String((err && err.message) || err), unlockedCount: 0, transferableUids: [], vacQty: 0, ttchQty: 0 };
+    } finally {
+      if (__wentTown && window.__VLM_GAME_ACTIONS__ && typeof window.__VLM_GAME_ACTIONS__.leaveTown === "function") {
+        try { window.__VLM_GAME_ACTIONS__.leaveTown(); } catch (_) {}
+      }
     }
   },
   openChests: async function (count, maxExpPctPerDay) {
@@ -3290,8 +3446,22 @@ window.__VLM_EXTRAS__ = {
       chestOpenable: chestOpenable
     };
   },
+  isTownOnlyActive: function () {
+    const ga = window.__VLM_GAME_ACTIONS__;
+    return Boolean(ga && typeof ga.isTownOnlyActive === "function" && ga.isTownOnlyActive());
+  },
+  isTownReady: function () {
+    const ga = window.__VLM_GAME_ACTIONS__;
+    return ga && typeof ga.isTownReady === "function" ? !!ga.isTownReady() : true;
+  },
+  ensureTownReady: async function (maxWaitMs) {
+    const ga = window.__VLM_GAME_ACTIONS__;
+    if (!ga || typeof ga.ensureInTownReady !== "function") return { ok: true, ready: true };
+    return await ga.ensureInTownReady(maxWaitMs || 9500);
+  },
   openWallet: async function (kind) {
     if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy" };
+    if (this.isTownOnlyActive() && !this.isTownReady()) return { ok: false, reason: "need_town" };
     try {
       const r = await localRewardAction("/api/reward-wallet/open", { slot: m0, kind: kind, all: true });
       return { ok: Boolean(r && r.ok !== false) };
@@ -3301,6 +3471,7 @@ window.__VLM_EXTRAS__ = {
   },
   claimAchievements: async function () {
     if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy" };
+    if (this.isTownOnlyActive() && !this.isTownReady()) return { ok: false, reason: "need_town" };
     try {
       const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "achievement" });
       return { ok: Boolean(r && r.ok !== false) };
@@ -3310,6 +3481,7 @@ window.__VLM_EXTRAS__ = {
   },
   claimDailyLogin: async function () {
     if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy" };
+    if (this.isTownOnlyActive() && !this.isTownReady()) return { ok: false, reason: "need_town" };
     try {
       const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "login" });
       return { ok: Boolean(r && r.ok !== false) };
@@ -3319,6 +3491,7 @@ window.__VLM_EXTRAS__ = {
   },
   claimLevelMilestones: async function () {
     if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy" };
+    if (this.isTownOnlyActive() && !this.isTownReady()) return { ok: false, reason: "need_town" };
     try {
       const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "level", level: "all" });
       return { ok: Boolean(r && r.ok !== false) };
@@ -3328,6 +3501,7 @@ window.__VLM_EXTRAS__ = {
   },
   openPhucDuyenChest: async function () {
     if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy" };
+    if (this.isTownOnlyActive() && !this.isTownReady()) return { ok: false, reason: "need_town" };
     try {
       const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "chest", count: 1 });
       return { ok: Boolean(r && r.ok !== false) };
@@ -3454,9 +3628,16 @@ window.__VLM_EXTRAS__ = {
     }
   },
   stashNewHorses: async function () {
+    const __wasInTown = Boolean(typeof l !== "undefined" && l && l.town);
+    let __wentTown = false;
     try {
       if (typeof o === "undefined" || !o || !Array.isArray(o.inv)) return { ok: true, stashed: 0 };
       if (typeof Au !== "function" || typeof Ie !== "function") return { ok: true, stashed: 0 };
+      if (this.isTownOnlyActive() && !this.isTownReady()) {
+        const tw = await this.ensureTownReady(9500);
+        if (!tw || !tw.ok) return { ok: false, stashed: 0, reason: "need_town" };
+        if (!__wasInTown) __wentTown = true;
+      }
       const stableCap = typeof zt === "number" ? zt : 60;
       let stashed = 0;
       const copy = o.inv.slice();
@@ -3474,12 +3655,23 @@ window.__VLM_EXTRAS__ = {
       return { ok: true, stashed: stashed };
     } catch (err) {
       return { ok: false, stashed: 0, error: String(err && err.message ? err.message : err) };
+    } finally {
+      if (__wentTown && window.__VLM_GAME_ACTIONS__ && typeof window.__VLM_GAME_ACTIONS__.leaveTown === "function") {
+        try { window.__VLM_GAME_ACTIONS__.leaveTown(); } catch (_) {}
+      }
     }
   },
   openHorseChests: async function () {
+    const __wasInTown = Boolean(typeof l !== "undefined" && l && l.town);
+    let __wentTown = false;
     try {
       if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof it !== "function" || typeof E4 !== "function") {
         return { ok: true, opened: 0 };
+      }
+      if (this.isTownOnlyActive() && !this.isTownReady()) {
+        const tw = await this.ensureTownReady(9500);
+        if (!tw || !tw.ok) return { ok: false, opened: 0, reason: "need_town" };
+        if (!__wasInTown) __wentTown = true;
       }
       const cnt = Number(E4("rngua")) || 0;
       if (cnt <= 0) return { ok: true, opened: 0 };
@@ -3490,14 +3682,26 @@ window.__VLM_EXTRAS__ = {
       return { ok: true, opened: cnt };
     } catch (err) {
       return { ok: false, opened: 0, error: String(err && err.message ? err.message : err) };
+    } finally {
+      if (__wentTown && window.__VLM_GAME_ACTIONS__ && typeof window.__VLM_GAME_ACTIONS__.leaveTown === "function") {
+        try { window.__VLM_GAME_ACTIONS__.leaveTown(); } catch (_) {}
+      }
     }
   },
   sellSpareHorses: async function (uids) {
+    const __wasInTown = Boolean(typeof l !== "undefined" && l && l.town);
+    let __wentTown = false;
     try {
       if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof Ef !== "function") {
         return { ok: false, sold: 0, soldNames: [], error: "no_sell_fn" };
       }
       const list = Array.isArray(uids) ? uids : [];
+      if (!list.length) return { ok: true, sold: 0, soldNames: [] };
+      if (this.isTownOnlyActive() && !this.isTownReady()) {
+        const tw = await this.ensureTownReady(9500);
+        if (!tw || !tw.ok) return { ok: false, sold: 0, soldNames: [], reason: "need_town" };
+        if (!__wasInTown) __wentTown = true;
+      }
       let sold = 0;
       const soldNames = [];
       for (const uid of list) {
@@ -3510,6 +3714,10 @@ window.__VLM_EXTRAS__ = {
       return { ok: true, sold: sold, soldNames: soldNames };
     } catch (err) {
       return { ok: false, sold: 0, soldNames: [], error: String(err && err.message ? err.message : err) };
+    } finally {
+      if (__wentTown && window.__VLM_GAME_ACTIONS__ && typeof window.__VLM_GAME_ACTIONS__.leaveTown === "function") {
+        try { window.__VLM_GAME_ACTIONS__.leaveTown(); } catch (_) {}
+      }
     }
   },
   claimMail: async function (mailId) {
@@ -3596,9 +3804,16 @@ window.__VLM_EXTRAS__ = {
     }
   },
   packHkmpShards: async function (items) {
+    const __wasInTown = Boolean(typeof l !== "undefined" && l && l.town);
+    let __wentTown = false;
     try {
       if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof m9 !== "function") {
         return { ok: false, error: "not_ready", packed: [], uids: [] };
+      }
+      if (this.isTownOnlyActive() && !this.isTownReady()) {
+        const tw = await this.ensureTownReady(9500);
+        if (!tw || !tw.ok) return { ok: false, error: "need_town", packed: [], uids: [] };
+        if (!__wasInTown) __wentTown = true;
       }
       if (window.localGameStorage && window.localGameStorage.frozen) {
         return { ok: false, error: "frozen", packed: [], uids: [] };
@@ -3660,12 +3875,23 @@ window.__VLM_EXTRAS__ = {
       return { ok: packed.length > 0 || !lastErr, packed: packed, uids: uids, bagFull: bagFull, error: lastErr };
     } catch (err) {
       return { ok: false, error: String(err && err.message ? err.message : err), packed: [], uids: [] };
+    } finally {
+      if (__wentTown && window.__VLM_GAME_ACTIONS__ && typeof window.__VLM_GAME_ACTIONS__.leaveTown === "function") {
+        try { window.__VLM_GAME_ACTIONS__.leaveTown(); } catch (_) {}
+      }
     }
   },
   unpackHkmpShards: async function () {
+    const __wasInTown = Boolean(typeof l !== "undefined" && l && l.town);
+    let __wentTown = false;
     try {
       if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof w9 !== "function") {
         return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "not_ready" };
+      }
+      if (this.isTownOnlyActive() && !this.isTownReady()) {
+        const tw = await this.ensureTownReady(9500);
+        if (!tw || !tw.ok) return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "need_town" };
+        if (!__wasInTown) __wentTown = true;
       }
       if (window.localGameStorage && window.localGameStorage.frozen) {
         return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "frozen" };
@@ -3706,6 +3932,10 @@ window.__VLM_EXTRAS__ = {
       };
     } catch (err) {
       return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: String(err && err.message ? err.message : err) };
+    } finally {
+      if (__wentTown && window.__VLM_GAME_ACTIONS__ && typeof window.__VLM_GAME_ACTIONS__.leaveTown === "function") {
+        try { window.__VLM_GAME_ACTIONS__.leaveTown(); } catch (_) {}
+      }
     }
   }
 };
