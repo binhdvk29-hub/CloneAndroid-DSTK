@@ -2374,25 +2374,33 @@ class CoordinatorService : Service() {
         val results = JSONArray()
         for (main in store.listAccounts().filter { it.role == "MAIN" }) {
             val rt = workers[main.id] ?: continue
-            if (rt.status != "RUNNING" || rt.slotIndex !in 1..MAX_WORKER_SLOTS) continue
-            val messenger = slotConns[rt.slotIndex]?.serviceMessenger ?: continue
+            if (!isVuotAiOnline(rt)) continue
             val reqId = UUID.randomUUID().toString()
             val def = CompletableDeferred<Bundle>()
             pendingReplies[reqId] = def
             try {
-                val m = Message.obtain(null, SlotProtocol.CMD_RUN_CLAIM_MAIL).apply {
-                    replyTo = serviceMessenger
-                    data = Bundle().apply {
-                        putString(SlotProtocol.KEY_REQUEST_ID, reqId)
-                        putString(SlotProtocol.KEY_ACCOUNT_ID, main.id)
+                val r = if (rt.status == "PAUSED_VISIBLE") {
+                    pendingReplies.remove(reqId)
+                    sendVuotAiOp(main.id, "claimAllMail", JSONObject(), 20_000L)
+                } else {
+                    val messenger = slotConns[rt.slotIndex]?.serviceMessenger ?: run {
+                        pendingReplies.remove(reqId)
+                        continue
                     }
-                }
-                messenger.send(m)
-                val b = withTimeoutOrNull(14_000L) { def.await() }
-                val r = try {
-                    JSONObject(b?.getString(SlotProtocol.KEY_PAYLOAD, "{}") ?: "{}")
-                } catch (_: Exception) {
-                    JSONObject()
+                    val m = Message.obtain(null, SlotProtocol.CMD_RUN_CLAIM_MAIL).apply {
+                        replyTo = serviceMessenger
+                        data = Bundle().apply {
+                            putString(SlotProtocol.KEY_REQUEST_ID, reqId)
+                            putString(SlotProtocol.KEY_ACCOUNT_ID, main.id)
+                        }
+                    }
+                    messenger.send(m)
+                    val b = withTimeoutOrNull(14_000L) { def.await() }
+                    try {
+                        JSONObject(b?.getString(SlotProtocol.KEY_PAYLOAD, "{}") ?: "{}")
+                    } catch (_: Exception) {
+                        JSONObject()
+                    }
                 }
                 val claimed = r.optInt("claimed", 0)
                 if (claimed > 0) {
@@ -2759,7 +2767,7 @@ class CoordinatorService : Service() {
             .mapNotNull { acc ->
                 val rt = workers[acc.id]
                 val name = rt?.charName?.ifBlank { acc.charName } ?: acc.charName
-                if (rt != null && rt.status == "RUNNING" && name.isNotBlank()) Pair(acc, rt) else null
+                if (isVuotAiOnline(rt) && name.isNotBlank()) Pair(acc, rt!!) else null
             }
         if (running.size < 2) return JSONObject().put("ok", true).put("sent", 0).put("exchanged", 0).put("kim", 0).put("reason", "need_2_running")
 
@@ -2913,8 +2921,8 @@ class CoordinatorService : Service() {
             .mapNotNull { acc ->
                 val rt = workers[acc.id]
                 val name = rt?.charName?.ifBlank { acc.charName } ?: acc.charName
-                if (rt != null && rt.status == "RUNNING" && rt.slotIndex in 1..MAX_WORKER_SLOTS && name.isNotBlank()) {
-                    Triple(acc, rt, name.trim())
+                if (isVuotAiOnline(rt) && name.isNotBlank()) {
+                    Triple(acc, rt!!, name.trim())
                 } else null
             }
         if (running.isEmpty()) return JSONObject().put("ok", true).put("sent", 0).put("opened", 0).put("sold", 0).put("reason", "none_running")
@@ -3084,7 +3092,7 @@ class CoordinatorService : Service() {
                 put("freeSlots", 0)
                 put("packRefused", "")
             }
-            if (rt == null || rt.status != "RUNNING" || rt.slotIndex !in 1..MAX_WORKER_SLOTS) {
+            if (!isVuotAiOnline(rt)) {
                 list.add(base)
                 continue
             }
@@ -3327,7 +3335,7 @@ class CoordinatorService : Service() {
         val acc = store.getAccount(accountId)
             ?: return JSONObject().put("ok", false).put("error", "Không tìm thấy tài khoản.")
         val rt = workers[accountId]
-        if (rt == null || rt.status != "RUNNING" || rt.slotIndex !in 1..MAX_WORKER_SLOTS) {
+        if (!isVuotAiOnline(rt)) {
             return JSONObject().put("ok", false).put("error", "Tài khoản chưa online.")
         }
         val payload = JSONObject().put("setIds", JSONArray(acc.autoConfig.exchangeGoldSets))
@@ -3354,7 +3362,7 @@ class CoordinatorService : Service() {
         var unpackedShards = 0
         for (main in store.listAccounts().filter { it.role == "MAIN" }) {
             val rt = workers[main.id] ?: continue
-            if (rt.status != "RUNNING" || rt.slotIndex !in 1..MAX_WORKER_SLOTS) continue
+            if (!isVuotAiOnline(rt)) continue
             for (round in 0 until 3) {
                 val r = sendVuotAiOp(main.id, "claimMainHkmpMail", JSONObject(), 40_000L)
                 val got = r.optJSONObject("claim")?.optInt("claimed", 0) ?: 0
@@ -3412,7 +3420,7 @@ class CoordinatorService : Service() {
                 if (rawArr.length() == 0 && packArr.length() == 0) continue
 
                 val rt = workers[accId] ?: continue
-                if (rt.status != "RUNNING" || rt.slotIndex !in 1..MAX_WORKER_SLOTS) continue
+                if (!isVuotAiOnline(rt)) continue
                 if (rt.status == "TRANSFERRING") {
                     skipped.put(JSONObject().put("username", username).put("reason", "busy_transfer"))
                     continue
@@ -3530,7 +3538,7 @@ class CoordinatorService : Service() {
             var unpackedShards = 0
             val mainSnap = mainAcc?.let { m -> snaps.firstOrNull { it.optString("accountId") == m.id } }
             val mainHasPacked = (mainSnap?.optJSONArray("packed")?.length() ?: 0) > 0
-            if (mainAcc != null && mainRt != null && mainRt.status == "RUNNING" && (sentMails > 0 || mainHasPacked)) {
+            if (mainAcc != null && mainRt != null && isVuotAiOnline(mainRt) && (sentMails > 0 || mainHasPacked)) {
                 if (sentMails > 0) delay(2500L)
                 for (round in 0 until 3) {
                     val r = sendVuotAiOp(mainAcc.id, "claimMainHkmpMail", JSONObject(), 40_000L)
@@ -5279,7 +5287,7 @@ class CoordinatorService : Service() {
         val mainName = (mainAcc?.let { workers[it.id]?.charName?.ifBlank { it.charName } ?: it.charName } ?: "").trim()
         val online = allEnabled.mapNotNull { acc ->
             val rt = workers[acc.id]
-            if (rt != null && rt.status == "RUNNING") Pair(acc, rt) else null
+            if (isVuotAiOnline(rt)) Pair(acc, rt!!) else null
         }
         if (online.isEmpty()) return JSONObject().put("ok", true).put("unlocked", 0).put("sentVac", 0).put("sentTtch", 0).put("reason", "none_running")
         val vnDate = getVnClock().vnDate
