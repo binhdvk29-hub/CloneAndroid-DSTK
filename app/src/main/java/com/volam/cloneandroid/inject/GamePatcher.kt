@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p52"
+    private const val PATCHER_CACHE_VER = "p53"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -231,6 +231,12 @@ var __vlmDoingSatThu = () => !!l.sat && !l.dg && !l.tower && !l.battlefield;
         val jDRepl = "  boss3tier: (s) => (s.goldBoss ? 3 : s.cls === \"boss\" ? 2 : s.cls === \"elite\" ? 1 : 0),\n  hk: (s) => (s.goldBoss ? 2 : s.cls === \"boss\" ? 1 : 0),"
         if (patched.contains(jDAnchor)) {
             patched = patched.replace(jDAnchor, jDRepl)
+        }
+
+        val compAnchor = "if (inReach && actor.t <= 1e-9) {"
+        val compRepl = "if (inReach && actor.t <= 1e-9 && !window.__VLM_VA_BLOCK_COMPANION__) {"
+        if (patched.contains(compAnchor)) {
+            patched = patched.replace(compAnchor, compRepl)
         }
 
         val towerKiteHelper = """
@@ -2145,11 +2151,49 @@ function __vlmVuotAiMeta() {
   }
 }
 
-function __vlmPickSafeReflectSkill() {
+function __vlmCountEnemiesNearTarget(radiusPx) {
+  try {
+    if (typeof v === "undefined" || !v || typeof l === "undefined" || !l || !Array.isArray(l.enemies)) return 0;
+    const alive = l.enemies.filter((e) => e && !e.dead && !e.released && Number.isFinite(e.x) && Number.isFinite(e.y));
+    if (!alive.length) return 0;
+    let tgt = alive[0];
+    let bestD = Infinity;
+    for (const e of alive) {
+      const d = Math.hypot(e.x - v.x, e.y - v.y);
+      if (d < bestD) { bestD = d; tgt = e; }
+    }
+    const lim = Math.max(40, Number(radiusPx) || 96) + 18;
+    let cnt = 0;
+    for (const e of alive) {
+      if (Math.hypot(e.x - tgt.x, e.y - tgt.y) <= lim) cnt++;
+    }
+    return cnt;
+  } catch {
+    return 99;
+  }
+}
+
+function __vlmPickReflectPlan() {
+  const basicFallback = {
+    id: "basic",
+    name: "Đánh thường",
+    tier: "basic",
+    estTargets: 1,
+    isPoison: false,
+    hasLeech: false,
+    leechRatio: 0,
+    spotRadius: 0,
+    dps: 0,
+    isSafe1x: true,
+    is1x: false,
+    is3x: false
+  };
   try {
     const P = (typeof l !== "undefined" && l && l.P) ? l.P : null;
     const mounted = Boolean(typeof l !== "undefined" && l && l.mounted);
     const leechVal = (P ? Number(P.leech) : 0) || 0;
+    const maxHp = Math.max(1, Number((P && (P.life || P.lifeMax)) || (typeof l !== "undefined" && l && (l.maxLife || l.hpMax)) || 1000));
+    const lifeRecPct = Math.max(0, Number(P && P.lifeRecoveryPct) || 0);
     const actives = (P && Array.isArray(P.actives)) ? P.actives : [];
     const SK_1X_IDS = new Set([10, 29, 34, 45, 63, 65, 80, 85, 99, 102, 119, 122, 135, 145, 153, 155, 169]);
     const SK_3X_IDS = new Set([31, 35, 37, 47, 50, 54, 64, 68, 82, 105, 113, 138, 139, 140, 158, 164, 172, 272, 317, 385]);
@@ -2157,6 +2201,8 @@ function __vlmPickSafeReflectSkill() {
     const tier1xAny = [];
     const tier3xSafe = [];
     const tierSingleOther = [];
+    const burstLeechCands = [];
+    const burstSpotCands = [];
 
     for (const sk of actives) {
       if (!sk || sk.id == null || sk.id === "basic") continue;
@@ -2174,13 +2220,23 @@ function __vlmPickSafeReflectSkill() {
       const nMis = Math.max(1, Number(sk.nMis) || Number(meta && meta.childN) || 1);
       const rawTargets = Math.max(1, Number(sk.targets) || 1, nMis);
       const isSpot = Boolean(form === 6 || (geo && geo.k === "spot"));
+      const spotRadius = Number((geo && (geo.r || geo.area)) || (isSpot ? 96 : 0)) || 0;
+      const hasEv2 = Boolean(sk.ev);
       const isHeavyAoe = Boolean(isSelfOrWall || (!is1x && !is3x && geo && (geo.pierce || geo.k === "spot")));
       const estTargets = (is1x && !isSelfOrWall && nMis <= 1)
         ? 1
-        : (is3x && isSpot ? 3 : (isHeavyAoe ? 6 : (rawTargets * (sk.ev ? 2 : 1))));
+        : (is3x && isSpot ? 3 : (isHeavyAoe ? 6 : (rawTargets * (hasEv2 ? 2 : 1))));
       const isPoison = Number((sk.parts && sk.parts.poison) || (meta && meta.parts && meta.parts.poison) || 0) > 0;
-      const hasLeech = Boolean((sk.wpn || sk.basic || (meta && meta.wpn)) && leechVal >= 3);
+      const isWpn = Boolean(sk.wpn || sk.ext || sk.basic || (meta && (meta.wpn || meta.phys)));
+      const hasLeech = Boolean(isWpn && leechVal >= 3);
       const dps = Number(sk.dps) || 0;
+      const rate = Math.max(0.5, Number(sk.rate) || 1.2);
+      const estHitDmg = Number(sk.tot) || (dps > 0 ? (dps / rate) : 0);
+      const healPerHit = (isWpn && leechVal > 0 && estHitDmg > 0)
+        ? (estHitDmg * (leechVal / 100) * (1 + lifeRecPct / 100))
+        : 0;
+      const leechRatio = healPerHit / (maxHp * 0.10);
+      const isCleanPureSingle = Boolean(!isSelfOrWall && !isSpot && nMis <= 1 && !(geo && geo.pierce) && !hasEv2);
       const name = String(sk.n || (meta && meta.n) || normId);
       const cand = {
         id: normId,
@@ -2189,12 +2245,16 @@ function __vlmPickSafeReflectSkill() {
         estTargets: estTargets,
         isPoison: isPoison,
         hasLeech: hasLeech,
+        leechRatio: leechRatio,
+        spotRadius: spotRadius,
         dps: dps,
-        isSafe1x: Boolean((is1x && !isSelfOrWall && nMis <= 1) || (is3x && !isSelfOrWall && !isSpot && nMis <= 1)),
+        isSafe1x: Boolean((is1x && !isSelfOrWall && nMis <= 1) || (is3x && !isSelfOrWall && !isSpot && nMis <= 1) || (isCleanPureSingle && req <= 60 && hasLeech)),
         is1x: is1x,
         is3x: is3x
       };
-      if (is1x && !isSelfOrWall && nMis <= 1) {
+
+      // Priority 1: pure single-target clean high-DPS weapon skill (e.g. NMK 88 / 385 / 85) OR 1x clean
+      if ((isCleanPureSingle && req <= 60 && hasLeech && !isPoison) || (is1x && !isSelfOrWall && nMis <= 1)) {
         tier1xClean.push(cand);
       } else if (is1x && !isSelfOrWall) {
         tier1xAny.push(cand);
@@ -2203,44 +2263,67 @@ function __vlmPickSafeReflectSkill() {
       } else if (!isSelfOrWall && !(geo && geo.pierce) && nMis <= 2 && estTargets <= 2 && !isPoison) {
         tierSingleOther.push(cand);
       }
+
+      // Priority 2: high-leech weapon 3x AoE burst (e.g. VĐK 158 Kiếm Phi Kinh Thiên with leechRatio >= 0.70, no ev2)
+      if (is3x && isWpn && !hasEv2 && !isSelfOrWall && !isPoison && leechVal >= 5 && leechRatio >= 0.70) {
+        burstLeechCands.push(cand);
+      }
+      // Priority 3: controlled 3x spot AoE for internal / VĐ Khí (e.g. 164 Bác Cấp Nhi Phục)
+      if (is3x && isSpot && !isWpn && !isSelfOrWall && !hasEv2 && !isPoison && spotRadius <= 130) {
+        burstSpotCands.push(cand);
+      }
     }
 
+    let safe = null;
     if (tier1xClean.length) {
       tier1xClean.sort((a, b) => b.dps - a.dps);
       const top = tier1xClean[0];
-      if (top.dps > 0) {
-        const leechPick = tier1xClean.find((c) => c.hasLeech && c.dps >= top.dps * 0.6);
-        if (leechPick) return leechPick;
-      }
-      return top;
-    }
-    if (tier1xAny.length) {
+      const leechPick = (top.dps > 0) ? tier1xClean.find((c) => c.hasLeech && c.dps >= top.dps * 0.6) : null;
+      safe = leechPick || top;
+    } else if (tier1xAny.length) {
       tier1xAny.sort((a, b) => (a.estTargets - b.estTargets) || (b.dps - a.dps));
-      return tier1xAny[0];
-    }
-    if (tier3xSafe.length) {
+      safe = tier1xAny[0];
+    } else if (tier3xSafe.length) {
       tier3xSafe.sort((a, b) => (a.estTargets - b.estTargets) || (Number(b.hasLeech) - Number(a.hasLeech)) || (b.dps - a.dps));
-      return tier3xSafe[0];
-    }
-    if (tierSingleOther.length) {
+      safe = tier3xSafe[0];
+    } else if (tierSingleOther.length) {
       tierSingleOther.sort((a, b) => (Number(b.hasLeech) - Number(a.hasLeech)) || (b.dps - a.dps));
-      return tierSingleOther[0];
+      safe = tierSingleOther[0];
+    } else {
+      const bDps = Number(P && P.basic && P.basic.dps) || 0;
+      const bTot = Number(P && P.basic && P.basic.tot) || bDps;
+      const bHeal = (leechVal > 0 && bTot > 0) ? (bTot * (leechVal / 100) * (1 + lifeRecPct / 100)) : 0;
+      safe = Object.assign({}, basicFallback, {
+        hasLeech: leechVal >= 3,
+        leechRatio: bHeal / (maxHp * 0.10),
+        dps: bDps
+      });
     }
-    return {
-      id: "basic",
-      name: "Đánh thường",
-      tier: "basic",
-      estTargets: 1,
-      isPoison: false,
-      hasLeech: leechVal >= 3,
-      dps: Number(P && P.basic && P.basic.dps) || 0,
-      isSafe1x: true,
-      is1x: false,
-      is3x: false
-    };
+
+    let burstLeech = null;
+    if (burstLeechCands.length) {
+      burstLeechCands.sort((a, b) => (b.leechRatio - a.leechRatio) || (b.dps - a.dps));
+      if (burstLeechCands[0].id !== safe.id && burstLeechCands[0].dps >= (safe.dps || 0) * 1.1) {
+        burstLeech = burstLeechCands[0];
+      }
+    }
+
+    let burstCappedAoe = null;
+    if (burstSpotCands.length) {
+      burstSpotCands.sort((a, b) => b.dps - a.dps);
+      if (burstSpotCands[0].id !== safe.id && burstSpotCands[0].dps > (safe.dps || 0) * 1.15) {
+        burstCappedAoe = burstSpotCands[0];
+      }
+    }
+
+    return { safe, burstLeech, burstCappedAoe };
   } catch {
-    return { id: "basic", name: "Đánh thường", tier: "basic", estTargets: 1, isPoison: false, hasLeech: false, dps: 0, isSafe1x: true, is1x: false, is3x: false };
+    return { safe: basicFallback, burstLeech: null, burstCappedAoe: null };
   }
+}
+
+function __vlmPickSafeReflectSkill() {
+  return __vlmPickReflectPlan().safe;
 }
 
 function __vlmApplyMainSkill(skillId, st) {
@@ -2315,8 +2398,34 @@ function __vlmCommitSkillUi() {
   } catch {}
 }
 
+function __vlmFindBestHighTierSkill() {
+  try {
+    const P = (typeof l !== "undefined" && l && l.P) ? l.P : null;
+    const sk = (typeof o !== "undefined" && o && o.sk) ? o.sk : {};
+    const pref = [1078, 1079, 1066, 1067, 1061, 1062, 365, 368, 353, 355, 328, 380];
+    const activeIds = (P && Array.isArray(P.actives)) ? new Set(P.actives.filter((a) => a && a.id != null).map((a) => Number(a.id))) : null;
+    for (const id of pref) {
+      if ((sk[id] | 0) > 0 && (!activeIds || activeIds.has(id))) return id;
+    }
+    if (P && Array.isArray(P.actives)) {
+      const high = P.actives
+        .filter((a) => {
+          if (!a || a.id == null || a.id === "basic") return false;
+          const m = (typeof T !== "undefined" && T) ? T[a.id] : null;
+          return Number((m && m.req) || a.req || 0) >= 80;
+        })
+        .sort((a, b) => (Number(b.dps) || 0) - (Number(a.dps) || 0));
+      if (high.length) return Number(high[0].id);
+    }
+    return 0;
+  } catch {
+    return 0;
+  }
+}
+
 function __vlmRestoreVuotAiState(unlockBasicFallback) {
   try {
+    window.__VLM_VA_BLOCK_COMPANION__ = false;
     if (typeof o === "undefined" || !o) return false;
     const memSt = (typeof l !== "undefined" && l && l.__vlmVaState) ? l.__vlmVaState : null;
     const st = memSt || __vlmReadVaOrig();
@@ -2349,10 +2458,30 @@ function __vlmRestoreVuotAiState(unlockBasicFallback) {
       if (changed) __vlmCommitSkillUi();
       return changed;
     }
-    if (unlockBasicFallback && o.mainLock === true && o.main === "basic") {
-      o.mainLock = false;
-      __vlmCommitSkillUi();
-      return true;
+    if (unlockBasicFallback) {
+      let healed = false;
+      if (o.mainLock === true && o.main === "basic") {
+        o.mainLock = false;
+        healed = true;
+      }
+      const curId = o.main === "basic" ? "basic" : Number(o.main);
+      const isFallbackMain = curId === "basic" || ((curId === 153 || curId === 155 || curId === 63) && o.mainLock !== true && ((o.sk && (o.sk[curId] | 0) <= 2) || false));
+      if (isFallbackMain) {
+        const bestHigh = __vlmFindBestHighTierSkill();
+        if (bestHigh > 0 && curId !== bestHigh) {
+          o.main = bestHigh;
+          o.mainLock = false;
+          healed = true;
+        }
+      }
+      if ((o.fac === "wudu" || o.fac === 3) && o.sk && (o.sk[69] | 0) > 0 && o.auraOff && o.auraOff[69] === true) {
+        o.auraOff[69] = false;
+        healed = true;
+      }
+      if (healed) {
+        __vlmCommitSkillUi();
+        return true;
+      }
     }
     return false;
   } catch {
@@ -2585,8 +2714,13 @@ function __vlmVuotAiCombatStep(dt) {
       }
     }
 
-    // 4. Chống phản dame Ải 27 (kích hoạt sớm từ cuối Ải 26 <=35% HP, ưu tiên 1x -> 3x -> đơn khác -> basic, gọi D0() tức thì)
+    // 4. Chống phản dame Ải 27 (khóa Đồng hành, ưu tiên hút máu hòa vốn 3x [158], VĐ Khí linh hoạt [164]<=>[153], chống kẹt origMain)
     if (autoAntiReflect && (isReflect || isPreReflect)) {
+      window.__VLM_VA_BLOCK_COMPANION__ = true;
+      if (l.petPos && (Number(l.petPos.t) || 0) < 0.8) {
+        l.petPos.t = 0.8;
+      }
+
       const ynKeys = (typeof Yn !== "undefined" && Yn) ? Object.keys(Yn) : ["69"];
       for (const k of ynKeys) {
         if (o.sk && (o.sk[k] | 0) > 0) {
@@ -2604,44 +2738,53 @@ function __vlmVuotAiCombatStep(dt) {
       }
 
       if (!st.reflectSwitched) {
-        st.origMain = o.main;
-        st.origMainLock = o.mainLock;
+        const curMainRaw = o.main === "basic" ? "basic" : Number(o.main);
+        const isReflectFb = curMainRaw === "basic" || curMainRaw === 153 || curMainRaw === 155 || curMainRaw === 63;
+        const bestHigh = isReflectFb ? __vlmFindBestHighTierSkill() : 0;
+        st.origMain = bestHigh > 0 ? bestHigh : o.main;
+        st.origMainLock = bestHigh > 0 ? false : o.mainLock;
         st.origRot = o.rot;
-        st.bestSingleReflect = __vlmPickSafeReflectSkill();
-        st.pickedReflect = st.bestSingleReflect;
+        st.reflectPlan = __vlmPickReflectPlan();
+        st.bestSingleReflect = st.reflectPlan.safe;
+        st.pickedReflect = st.reflectPlan.safe;
         st.reflectSwitched = true;
         __vlmWriteVaOrig(st);
-        __vlmApplyMainSkill(st.pickedReflect.id, st);
-      } else if (!st.bestSingleReflect) {
-        st.bestSingleReflect = __vlmPickSafeReflectSkill();
-        st.pickedReflect = st.bestSingleReflect;
-        __vlmApplyMainSkill(st.pickedReflect.id, st);
+      } else if (!st.bestSingleReflect || !st.reflectPlan) {
+        st.reflectPlan = __vlmPickReflectPlan();
+        st.bestSingleReflect = st.reflectPlan.safe;
+        st.pickedReflect = st.reflectPlan.safe;
       }
 
-      if (isReflect && l.petPos && (Number(l.petPos.t) || 0) < 0.5) {
-        l.petPos.t = 0.5;
-      }
-
-      const bestCand = st.bestSingleReflect || { id: "basic", name: "Đánh thường", tier: "basic", estTargets: 1, hasLeech: Boolean(l.P && Number(l.P.leech) >= 3), isSafe1x: true };
+      const plan = st.reflectPlan || { safe: st.bestSingleReflect, burstLeech: null, burstCappedAoe: null };
+      const bestCand = plan.safe || { id: "basic", name: "Đánh thường", tier: "basic", estTargets: 1, hasLeech: Boolean(l.P && Number(l.P.leech) >= 3), leechRatio: 0, isSafe1x: true };
       const bestClean1x = Boolean(bestCand.isSafe1x && (Number(bestCand.estTargets) || 1) === 1);
 
-      // 4d. Chỉ hạ xuống "basic" khi máu tụt sâu <30% VÀ chiêu hiện tại không phải 1x đơn mục tiêu sạch; hồi >=45% trả lại ngay
-      if (isReflect && hpRatio < 0.30 && !bestClean1x) {
-        if (o.main !== "basic") {
-          st.pickedReflect = { id: "basic", name: "Đánh thường", tier: "basic", estTargets: 1, isPoison: false, hasLeech: Boolean(l.P && Number(l.P.leech) >= 3), isSafe1x: true };
-          __vlmApplyMainSkill("basic", st);
+      let chosen = bestCand;
+      if (plan.burstLeech && (!isReflect || hpRatio >= 0.50 || (st.pickedReflect && st.pickedReflect.id === plan.burstLeech.id && hpRatio >= 0.45))) {
+        chosen = plan.burstLeech;
+      } else if (isReflect && plan.burstCappedAoe) {
+        const wasBurst = Boolean(st.pickedReflect && st.pickedReflect.id === plan.burstCappedAoe.id);
+        const nearCnt = __vlmCountEnemiesNearTarget(plan.burstCappedAoe.spotRadius || 96);
+        const potBusy = Boolean(l.potCd && l.potCd.life > 0.05);
+        if (nearCnt <= 6 && !potBusy && (hpRatio >= 0.90 || (wasBurst && hpRatio >= 0.85))) {
+          chosen = plan.burstCappedAoe;
         }
-      } else if (!isReflect || hpRatio >= 0.45 || bestClean1x) {
-        st.pickedReflect = bestCand;
-        __vlmApplyMainSkill(bestCand.id, st);
+      } else if (isReflect && hpRatio < 0.30 && !bestClean1x) {
+        chosen = { id: "basic", name: "Đánh thường", tier: "basic", estTargets: 1, isPoison: false, hasLeech: Boolean(l.P && Number(l.P.leech) >= 3), leechRatio: 0, isSafe1x: true };
       }
+
+      st.pickedReflect = chosen;
+      __vlmApplyMainSkill(chosen.id, st);
 
       if (isReflect) {
         const picked = st.pickedReflect || bestCand;
+        const fullLeechSustain = Boolean(Number(picked.leechRatio) >= 0.85);
         const singleClean = Boolean(picked.isSafe1x && (Number(picked.estTargets) || 1) === 1);
-        const holdBelow = singleClean ? (picked.hasLeech ? 0.28 : 0.32) : 0.38;
-        const releaseAt = singleClean ? 0.45 : 0.52;
+        const isControlledSpot3x = Boolean(plan.burstCappedAoe && picked.id === plan.burstCappedAoe.id);
+        const holdBelow = fullLeechSustain ? 0.20 : (singleClean ? (picked.hasLeech ? 0.28 : 0.32) : 0.38);
+        const releaseAt = fullLeechSustain ? 0.32 : (singleClean ? 0.45 : 0.52);
         const potWaiting = Boolean(
+          !fullLeechSustain &&
           l.potCd && l.potCd.life > 0.05 && hpRatio < 0.32 && !picked.hasLeech &&
           (!st.vaHoldSince || nowMsAll - st.vaHoldSince < 600)
         );
@@ -2686,9 +2829,13 @@ function __vlmVuotAiCombatStep(dt) {
           if (hitT > (st.lastSeenHitT || 0)) {
             st.lastSeenHitT = hitT;
             if (!l.moveTo) {
-              const gapMs = singleClean
-                ? (hpRatio >= 0.60 ? 0 : (picked.hasLeech ? 160 : 200))
-                : Math.min(460, Math.max(360, (Number(picked.estTargets) || 2) * 130));
+              const gapMs = fullLeechSustain
+                ? 0
+                : (isControlledSpot3x
+                  ? 360
+                  : (singleClean
+                    ? (hpRatio >= 0.60 ? 0 : (picked.hasLeech ? 160 : 200))
+                    : Math.min(460, Math.max(360, (Number(picked.estTargets) || 2) * 130))));
               if (gapMs > 0) {
                 l.atkT = Math.max(Number(l.atkT) || 0, gapMs / 1000);
               }
@@ -2703,16 +2850,18 @@ function __vlmVuotAiCombatStep(dt) {
         };
       } else {
         l.__vlmVaReflectInfo = {
-          id: bestCand.id,
-          name: String(bestCand.name || bestCand.id),
-          tier: String(bestCand.tier || "basic"),
+          id: chosen.id,
+          name: String(chosen.name || chosen.id),
+          tier: String(chosen.tier || "basic"),
           holding: false
         };
       }
     } else if (meta.stage > 0 && meta.stage !== 27 && meta.mode !== "reflect" && !isPreReflect) {
+      window.__VLM_VA_BLOCK_COMPANION__ = false;
       st.vaHold = false;
       st.vaHoldSince = 0;
       st.pickedReflect = null;
+      st.reflectPlan = null;
       l.__vlmVaReflectInfo = null;
       if (o.auraOff && st.savedAuraOff) {
         for (const k of Object.keys(st.savedAuraOff)) o.auraOff[k] = st.savedAuraOff[k];
@@ -2834,6 +2983,10 @@ window.__VLM_VUOT_AI__ = {
       const hpNow = Number((typeof l !== "undefined" && l && (l.life != null ? l.life : l.hp)) || hpMax);
       const curSkillId = (typeof o !== "undefined" && o) ? o.main : 0;
       const ms = (typeof T !== "undefined" && T && curSkillId && curSkillId !== "basic") ? T[curSkillId] : null;
+      const pAct = (typeof l !== "undefined" && l && l.P && Array.isArray(l.P.actives))
+        ? l.P.actives.find((x) => x && String(x.id) === String(curSkillId))
+        : null;
+      const isWpnSkill = curSkillId === "basic" || Boolean((pAct && (pAct.wpn || pAct.ext)) || (ms && (ms.wpn || ms.phys || (ms.attr && ms.attr.physicsenhance_p))));
       const leechVal = (typeof l !== "undefined" && l && l.P) ? (Number(l.P.leech) || 0) : 0;
       return {
         ok: true,
@@ -2854,7 +3007,7 @@ window.__VLM_VUOT_AI__ = {
         knb: (typeof Q === "function" && Q() && Q().stat) ? (Number(Q().stat.knb) || 0) : ((typeof o !== "undefined" && o) ? (Number(o.knb) || 0) : 0),
         level: (typeof o !== "undefined" && o) ? (Number(o.lvl) || 0) : 0,
         hpPct: Math.round((hpNow / hpMax) * 100),
-        hasStrongLeech: Boolean((curSkillId === "basic" || (ms && (ms.wpn || ms.basic))) && leechVal >= 3),
+        hasStrongLeech: Boolean(isWpnSkill && leechVal >= 3),
         leechPct: leechVal,
         potHpPct: (typeof o !== "undefined" && o) ? (Number(o.potHp) || 0) : 0,
         antiReflectActive: Boolean(typeof l !== "undefined" && l && l.__vlmVaState && l.__vlmVaState.reflectSwitched && (meta.mode === "reflect" || meta.stage === 27)),
