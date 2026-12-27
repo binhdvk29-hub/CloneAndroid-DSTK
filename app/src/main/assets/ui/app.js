@@ -43,17 +43,20 @@ try {
 // Anti-click-swallow & SSE render throttling
 let pointerDownActive = false;
 let lastPointerUpAt = 0;
+let lastScrollAt = 0;
+let lastTbodyHtml = '';
 let sseRenderTimer = null;
 let sseRenderPending = false;
 let lastRenderAt = 0;
 let lastProxyEditSig = '';
 
 function isUiClickProtected() {
-  return pointerDownActive || activeRowDrag || activeAuditResize || (Date.now() - lastPointerUpAt < 320);
+  return pointerDownActive || activeRowDrag || activeAuditResize || (Date.now() - lastPointerUpAt < 320) || (Date.now() - lastScrollAt < 450);
 }
 
 function flushPendingSseRender() {
   if (!sseRenderPending) return;
+  if (document.hidden) return;
   if (isUiClickProtected()) {
     if (!sseRenderTimer) {
       sseRenderTimer = setTimeout(() => { sseRenderTimer = null; flushPendingSseRender(); }, 180);
@@ -67,6 +70,7 @@ function flushPendingSseRender() {
 
 function scheduleSseRender() {
   sseRenderPending = true;
+  if (document.hidden) return;
   if (isUiClickProtected()) {
     if (!sseRenderTimer) {
       sseRenderTimer = setTimeout(() => { sseRenderTimer = null; flushPendingSseRender(); }, 200);
@@ -93,6 +97,20 @@ const onPointerRelease = () => {
 document.addEventListener('pointerup', onPointerRelease, true);
 document.addEventListener('pointercancel', onPointerRelease, true);
 window.addEventListener('blur', () => { pointerDownActive = false; });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && sseRenderPending) flushPendingSseRender();
+});
+(function bindScrollTrackers() {
+  const attach = () => {
+    const onAnyScroll = () => { lastScrollAt = Date.now(); };
+    ['listWrap', 'tabBody'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('scroll', onAnyScroll, { passive: true });
+    });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attach);
+  else attach();
+})();
 
 // Draft state preserves unsaved user edits across SSE refreshes and tab switches
 let draftAcc = null;
@@ -601,7 +619,8 @@ function renderTableAndSummary() {
   const accounts = state.accounts || [];
   const vnDate = state.queueSummary?.vnDate || '';
   const listWrap = document.getElementById('listWrap');
-  const prevScroll = listWrap ? listWrap.scrollTop : 0;
+  const prevScrollTop = listWrap ? listWrap.scrollTop : 0;
+  const prevScrollLeft = listWrap ? listWrap.scrollLeft : 0;
 
   getSelectedAccount();
   const savedIdxMap = new Map(accounts.map((a, i) => [a.id, i]));
@@ -624,10 +643,11 @@ function renderTableAndSummary() {
 
   const pxMap = new Map((state.proxyGroups || []).map((g) => [g.id, g]));
   const tbody = document.getElementById('accountsTbody');
+  let nextRowsHtml = '';
   if (accounts.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;color:#777;padding:18px;">Chưa có tài khoản nào — bấm <b>＋ Thêm</b> hoặc <b>📋 Nhập nhiều</b> để thêm dàn acc.</td></tr>`;
+    nextRowsHtml = `<tr><td colspan="10" style="text-align:center;color:#777;padding:18px;">Chưa có tài khoản nào — bấm <b>＋ Thêm</b> hoặc <b>📋 Nhập nhiều</b> để thêm dàn acc.</td></tr>`;
   } else {
-    tbody.innerHTML = displayAccounts.map((acc) => {
+    nextRowsHtml = displayAccounts.map((acc) => {
       const rt = acc.runtime || {};
       const st = statusMeta(rt.status, rt);
       const px = pxMap.get(acc.proxyGroupId || 'direct');
@@ -674,7 +694,14 @@ function renderTableAndSummary() {
       </tr>`;
     }).join('');
   }
-  if (listWrap) listWrap.scrollTop = prevScroll;
+  if (nextRowsHtml !== lastTbodyHtml) {
+    lastTbodyHtml = nextRowsHtml;
+    tbody.innerHTML = nextRowsHtml;
+  }
+  if (listWrap) {
+    listWrap.scrollTop = prevScrollTop;
+    listWrap.scrollLeft = prevScrollLeft;
+  }
 
   const selAcc = getSelectedAccount();
   const selRt = selAcc?.runtime || {};

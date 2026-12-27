@@ -38,9 +38,32 @@ import com.volam.cloneandroid.inject.GamePatcher
 import com.volam.cloneandroid.inject.JsScripts
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+
+private class KeepAliveWebView(context: android.content.Context) : WebView(context) {
+    @Volatile
+    var keepAliveInBackground: Boolean = true
+
+    override fun dispatchWindowVisibilityChanged(visibility: Int) {
+        super.dispatchWindowVisibilityChanged(if (keepAliveInBackground && visibility != View.VISIBLE) View.VISIBLE else visibility)
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(if (keepAliveInBackground && visibility != View.VISIBLE) View.VISIBLE else visibility)
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, if (keepAliveInBackground && visibility != View.VISIBLE) View.VISIBLE else visibility)
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(if (keepAliveInBackground) true else hasWindowFocus)
+    }
+}
 
 open class BaseSlotWorkerService : Service() {
 
@@ -63,6 +86,8 @@ open class BaseSlotWorkerService : Service() {
         var useMultiProfile: Boolean = true
         var autoConfig: AutoConfig = AutoConfig()
         var sessionSnapshot: JSONObject? = null
+        var snapshotPath: String = ""
+        var renderCrashAttempts: Int = 0
         var tabIndex: Int = 0
         var fpsMs: Int = 150
         var blockAssets: Boolean = true
@@ -194,6 +219,7 @@ open class BaseSlotWorkerService : Service() {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newSingleThreadExecutor()
     private val asyncCounter = AtomicInteger(1)
     private val pendingAsync = ConcurrentHashMap<Int, (String) -> Unit>()
     private val sessions = ConcurrentHashMap<String, AccountSession>()
@@ -303,6 +329,7 @@ open class BaseSlotWorkerService : Service() {
                     destroyWebView(sess)
                 }
                 sessions.clear()
+                ioExecutor.shutdownNow()
                 stopSelf()
                 Process.killProcess(Process.myPid())
             }
@@ -346,9 +373,18 @@ open class BaseSlotWorkerService : Service() {
             AutoConfig.defaultForRole(sess.role)
         }
 
-        val snapStr = b.getString(SlotProtocol.KEY_SNAPSHOT, "")
+        sess.snapshotPath = b.getString(SlotProtocol.KEY_SNAPSHOT_PATH, "") ?: ""
+        sess.renderCrashAttempts = 0
         sess.sessionSnapshot = try {
-            if (snapStr.isNotEmpty()) JSONObject(snapStr) else null
+            if (sess.snapshotPath.isNotEmpty()) {
+                val f = File(sess.snapshotPath)
+                if (f.exists()) {
+                    stripVolatileKeys(JSONObject(f.readText(Charsets.UTF_8)))
+                } else null
+            } else {
+                val snapStr = b.getString(SlotProtocol.KEY_SNAPSHOT, "")
+                if (snapStr.isNotEmpty()) stripVolatileKeys(JSONObject(snapStr)) else null
+            }
         } catch (_: Exception) {
             null
         }
@@ -403,6 +439,30 @@ open class BaseSlotWorkerService : Service() {
         }
     }
 
+    private fun stripVolatileKeys(src: JSONObject): JSONObject {
+        src.remove("h5_ipdu")
+        val stale = mutableListOf<String>()
+        val it = src.keys()
+        while (it.hasNext()) {
+            val k = it.next()
+            if (k.startsWith("vltk_reward_pending:")) stale.add(k)
+        }
+        stale.forEach { src.remove(it) }
+        return src
+    }
+
+    private fun applyRendererPriority(sess: AccountSession, wv: WebView) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            try {
+                if (sess.activeVisible) {
+                    wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                } else {
+                    wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false)
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
     private fun themedCtx(): android.content.Context =
         android.view.ContextThemeWrapper(applicationContext, com.volam.cloneandroid.R.style.Theme_CloneAndroid)
 
@@ -410,7 +470,9 @@ open class BaseSlotWorkerService : Service() {
     private fun createAndLoadWebView(sess: AccountSession) {
         destroyWebView(sess)
 
-        val wv = WebView(themedCtx())
+        val wv = KeepAliveWebView(themedCtx()).apply {
+            keepAliveInBackground = true
+        }
         if (sess.useMultiProfile && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             try {
                 val safeId = sess.accountId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(48)
@@ -443,6 +505,13 @@ open class BaseSlotWorkerService : Service() {
         wv.setLayerType(View.LAYER_TYPE_NONE, null)
         wv.setInitialScale(0)
         wv.setBackgroundColor(android.graphics.Color.parseColor("#0d1117"))
+        wv.isVerticalScrollBarEnabled = false
+        wv.isHorizontalScrollBarEnabled = false
+        wv.overScrollMode = View.OVER_SCROLL_NEVER
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            wv.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        applyRendererPriority(sess, wv)
 
         val chosenUa = JsScripts.pickDeviceProfile(sess.accountId, sess.deviceSeed).ua
         val ws = wv.settings
@@ -453,11 +522,20 @@ open class BaseSlotWorkerService : Service() {
         ws.mediaPlaybackRequiresUserGesture = true
         ws.setSupportZoom(false)
         ws.builtInZoomControls = false
+        ws.displayZoomControls = false
+        ws.setNeedInitialFocus(false)
+        ws.setGeolocationEnabled(false)
         ws.allowFileAccess = false
         ws.allowContentAccess = false
         ws.useWideViewPort = true
         ws.loadWithOverviewMode = true
         ws.cacheMode = WebSettings.LOAD_DEFAULT
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            ws.offscreenPreRaster = false
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            ws.safeBrowsingEnabled = false
+        }
         // Keep image loading enabled so volamidle.vn loading.js can decode 1x1 TRANSPARENT_PNG from shouldInterceptRequest
         ws.loadsImagesAutomatically = true
         ws.blockNetworkImage = false
@@ -572,12 +650,14 @@ open class BaseSlotWorkerService : Service() {
                 sess.autoInstalled = false
                 try { view?.destroy() } catch (_: Throwable) {}
                 if (!sess.isActive) return true
-                sendBridgeLog(sess, "⚠️ [${sess.username}] Renderer bị thu hồi RAM — tự phục hồi tab sau 1.5s...")
+                sess.renderCrashAttempts++
+                val delayMs = (1500L + (sess.renderCrashAttempts - 1) * 1200L + sess.tabIndex * 350L).coerceAtMost(10_000L)
+                sendBridgeLog(sess, "⚠️ [${sess.username}] Renderer bị thu hồi RAM (lần ${sess.renderCrashAttempts}) — tự phục hồi tab sau ${delayMs / 1000.0}s...")
                 mainHandler.postDelayed({
                     if (sess.isActive && sess.webView == null) {
                         createAndLoadWebView(sess)
                     }
-                }, 1500L)
+                }, delayMs)
                 return true
             }
 
@@ -699,6 +779,7 @@ open class BaseSlotWorkerService : Service() {
                 if (phase == "IN_GAME") {
                     sess.currentStatus = "RUNNING"
                     sess.currentPhase = "IN_GAME"
+                    sess.renderCrashAttempts = 0
                     sess.loadingSince = 0L
                     sess.lastLoadingAction = ""
                     sess.retryingSince = 0L
@@ -872,13 +953,34 @@ open class BaseSlotWorkerService : Service() {
     private fun saveSnapshotFromEval(sess: AccountSession, raw: String?) {
         val clean = raw?.trim() ?: return
         if (clean.isEmpty() || clean == "null" || clean == "undefined") return
+        val path = sess.snapshotPath
+        if (path.isNotBlank()) {
+            ioExecutor.submit {
+                try {
+                    val obj = stripVolatileKeys(JSONObject(clean))
+                    sess.sessionSnapshot = obj
+                    val f = File(path)
+                    f.parentFile?.mkdirs()
+                    val tmp = File(f.parentFile, "${f.name}.tmp")
+                    tmp.writeText(obj.toString(), Charsets.UTF_8)
+                    if (!tmp.renameTo(f)) {
+                        f.writeText(obj.toString(), Charsets.UTF_8)
+                        tmp.delete()
+                    }
+                } catch (_: Exception) {}
+            }
+            return
+        }
         try {
-            val obj = JSONObject(clean)
+            val obj = stripVolatileKeys(JSONObject(clean))
             sess.sessionSnapshot = obj
-            sendEvent(SlotProtocol.EVT_SNAPSHOT, Bundle().apply {
-                putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
-                putString(SlotProtocol.KEY_SNAPSHOT, obj.toString())
-            })
+            val encoded = obj.toString()
+            if (encoded.length < 131_072) {
+                sendEvent(SlotProtocol.EVT_SNAPSHOT, Bundle().apply {
+                    putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                    putString(SlotProtocol.KEY_SNAPSHOT, encoded)
+                })
+            }
         } catch (_: Exception) {}
     }
 
@@ -1268,6 +1370,7 @@ open class BaseSlotWorkerService : Service() {
         sess.lightCanvas = lightCanvas
         val wv = sess.webView ?: return
         try {
+            applyRendererPriority(sess, wv)
             if (activeVisible) wv.onResume()
             wv.evaluateJavascript(
                 "try{window.__pcSetRenderMode&&window.__pcSetRenderMode($activeVisible,${sess.fpsMs},$lightCanvas,$paneWidthDp);}catch(e){}",
@@ -1427,6 +1530,7 @@ open class BaseSlotWorkerService : Service() {
             destroyWebView(sess)
         }
         sessions.clear()
+        ioExecutor.shutdownNow()
         super.onDestroy()
     }
 }

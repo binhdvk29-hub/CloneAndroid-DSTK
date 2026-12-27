@@ -1820,4 +1820,50 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(mainKt.contains("sp.release()") && mainKt.contains("Android 10"))
         assertTrue(uiJs.contains("window.__selectAccountFromNative = function"))
     }
+
+    @Test
+    fun v202SlotStabilityAndSmoothnessChecks() {
+        val dir = kotlin.io.path.createTempDirectory("dstk-snap-path-").toFile()
+        try {
+            val store = ConfigStore(dir)
+            store.load()
+            val bigVal = "x".repeat(1_100_000)
+            val rawSnap = JSONObject()
+                .put("keep_big", bigVal)
+                .put("h5_ipdu", "drop_me")
+                .put("vltk_reward_pending:u9", "{}")
+            val rawPath = store.getSessionSnapshotPath("acc_big")
+            File(rawPath).writeText(rawSnap.toString(), Charsets.UTF_8)
+
+            val cleanPath = store.prepareCleanSessionSnapshotFile("acc_big")
+            assertEquals(rawPath, cleanPath)
+            val parsed = JSONObject(File(cleanPath).readText(Charsets.UTF_8))
+            assertEquals(1_100_000, parsed.getString("keep_big").length)
+            assertFalse(parsed.has("h5_ipdu"))
+            assertFalse(parsed.has("vltk_reward_pending:u9"))
+        } finally {
+            dir.deleteRecursively()
+        }
+
+        val base = listOf(File("app/src/main"), File("src/main")).first { it.exists() }
+        val protoKt = File(base, "java/com/volam/cloneandroid/worker/SlotProtocol.kt").readText(Charsets.UTF_8)
+        val coordKt = File(base, "java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
+        val workerKt = File(base, "java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
+        val mainKt = File(base, "java/com/volam/cloneandroid/ui/MainActivity.kt").readText(Charsets.UTF_8)
+        val srvKt = File(base, "java/com/volam/cloneandroid/server/LocalDashboardServer.kt").readText(Charsets.UTF_8)
+        val uiJs = File(base, "assets/ui/app.js").readText(Charsets.UTF_8)
+
+        assertTrue(protoKt.contains("KEY_SNAPSHOT_PATH"))
+        assertTrue(coordKt.contains("HandlerThread(\"dstk-ipc\")"))
+        assertTrue(coordKt.contains("override fun onBindingDied(") && coordKt.contains("override fun onNullBinding("))
+        assertTrue(coordKt.contains("slotDeadUntil") && coordKt.contains("slotRetryCooldownUntil"))
+        assertTrue(coordKt.contains("SLOT_ERROR") && coordKt.contains("KEY_SNAPSHOT_PATH"))
+        assertTrue(coordKt.contains("fun getLiveChromeSummary()") && coordKt.contains("cachedAppPssMb"))
+        assertTrue(workerKt.contains("class KeepAliveWebView") && workerKt.contains("setRendererPriorityPolicy"))
+        assertTrue(workerKt.contains("offscreenPreRaster = false") && workerKt.contains("KEY_SNAPSHOT_PATH"))
+        assertTrue(srvKt.contains("executor.submit {"))
+        assertTrue(mainKt.contains("panePool") && mainKt.contains("drawerWebView?.onPause()"))
+        assertTrue(mainKt.contains("coord.getLiveChromeSummary()"))
+        assertTrue(uiJs.contains("prevScrollLeft") && uiJs.contains("lastTbodyHtml"))
+    }
 }

@@ -31,6 +31,7 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.webkit.JavascriptInterface
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
@@ -108,6 +109,7 @@ class MainActivity : Activity() {
     private var oledStatusTxt: TextView? = null
 
     private val panes = LinkedHashMap<String, PaneHolder>()
+    private val panePool = LinkedHashMap<String, PaneHolder>()
     private var viewMode: Int = 2 // 1 | 2 (same IP pair) | 6
     private var activeIpGroupId: String = ""
     private var selectedAccountId: String = ""
@@ -688,6 +690,14 @@ class MainActivity : Activity() {
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                settings.offscreenPreRaster = false
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                settings.safeBrowsingEnabled = false
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            }
             addJavascriptInterface(NativeUiBridge(), "__androidNativeUi")
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -774,14 +784,58 @@ class MainActivity : Activity() {
     }
 
     private fun setDrawerVisible(show: Boolean) {
+        if (drawerOpen == show && (drawerPanel?.visibility == View.VISIBLE) == show) return
         drawerOpen = show
-        if (show) ensureDrawerWebViewLoaded()
-        drawerPanel?.layoutParams = (drawerPanel?.layoutParams as? FrameLayout.LayoutParams)?.apply {
-            width = computeDrawerWidthPx()
+        val panel = drawerPanel ?: return
+        val backdrop = drawerBackdrop ?: return
+        val w = computeDrawerWidthPx()
+        panel.layoutParams = (panel.layoutParams as? FrameLayout.LayoutParams)?.apply {
+            width = w
         }
-        drawerPanel?.visibility = if (show) View.VISIBLE else View.GONE
-        drawerBackdrop?.visibility = if (show) View.VISIBLE else View.GONE
-        edgeHandle?.visibility = if (show) View.GONE else View.VISIBLE
+        panel.animate().cancel()
+        backdrop.animate().cancel()
+        if (show) {
+            ensureDrawerWebViewLoaded()
+            try { drawerWebView?.onResume() } catch (_: Throwable) {}
+            edgeHandle?.visibility = View.GONE
+            if (panel.visibility != View.VISIBLE) {
+                panel.translationX = -w.toFloat()
+                panel.visibility = View.VISIBLE
+            }
+            if (backdrop.visibility != View.VISIBLE) {
+                backdrop.alpha = 0f
+                backdrop.visibility = View.VISIBLE
+            }
+            panel.animate()
+                .translationX(0f)
+                .setDuration(180L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+            backdrop.animate().alpha(1f).setDuration(180L).start()
+            scheduleSurfaceSync(immediate = false)
+        } else {
+            edgeHandle?.visibility = View.VISIBLE
+            panel.animate()
+                .translationX(-w.toFloat())
+                .setDuration(150L)
+                .setInterpolator(DecelerateInterpolator())
+                .withEndAction {
+                    if (!drawerOpen) {
+                        panel.visibility = View.GONE
+                        panel.translationX = 0f
+                        try { drawerWebView?.onPause() } catch (_: Throwable) {}
+                    }
+                }
+                .start()
+            backdrop.animate()
+                .alpha(0f)
+                .setDuration(150L)
+                .withEndAction {
+                    if (!drawerOpen) backdrop.visibility = View.GONE
+                }
+                .start()
+            scheduleSurfaceSync(immediate = false)
+        }
     }
 
     private fun setOledOverlayVisible(show: Boolean) {
@@ -866,7 +920,9 @@ class MainActivity : Activity() {
             val h = holder.surfaceH.coerceAtLeast(180)
             specs.add(CoordinatorService.SurfaceAttachSpec(accId, token, dispId, w, h, pxToDp(w)))
         }
-        val fpsMs = when (viewMode) {
+        val fpsMs = if (drawerOpen) {
+            220
+        } else when (viewMode) {
             1 -> 33
             2 -> 45
             else -> 80
@@ -1117,10 +1173,20 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun rebuildGrid(visible: List<JSONObject>) {
+    private fun rebuildGrid(visible: List<JSONObject>, allKnownIds: Set<String> = emptySet()) {
         val host = panesHost ?: return
+        // Detach pooled panes cleanly without destroying their SurfaceViews
+        for (h in panePool.values) {
+            (h.container.parent as? ViewGroup)?.removeView(h.container)
+        }
         host.removeAllViews()
         panes.clear()
+        if (allKnownIds.isNotEmpty()) {
+            val iter = panePool.entries.iterator()
+            while (iter.hasNext()) {
+                if (!allKnownIds.contains(iter.next().key)) iter.remove()
+            }
+        }
         if (visible.isEmpty()) {
             val emptyTxt = TextView(this).apply {
                 text = "Chưa có tài khoản nào.\nBấm ☰ hoặc vuốt cạnh trái để thêm tài khoản."
@@ -1139,7 +1205,10 @@ class MainActivity : Activity() {
         val land = isLandscapeWide()
         val holders = visible.map { obj ->
             val id = obj.optString("id")
-            createPaneHolder(id).also { panes[id] = it }
+            val h = panePool.getOrPut(id) { createPaneHolder(id) }
+            h.touchShield.visibility = if (viewMode == 6) View.VISIBLE else View.GONE
+            panes[id] = h
+            h
         }
         val addRow = { rowItems: List<PaneHolder> ->
             val row = LinearLayout(this).apply {
@@ -1186,13 +1255,12 @@ class MainActivity : Activity() {
             return
         }
         bindCoordinatorCallbacks()
-        val snap = try { coord.getDashboardSnapshot() } catch (_: Throwable) { return }
+        val snap = try { coord.getLiveChromeSummary() } catch (_: Throwable) { return }
         val accs = snap.optJSONArray("accounts") ?: JSONArray()
         val pgs = snap.optJSONArray("proxyGroups") ?: JSONArray()
-        val qSum = snap.optJSONObject("queueSummary")
-        val online = qSum?.optInt("onlinePlayingCount", 0) ?: 0
+        val online = snap.optInt("onlinePlayingCount", 0)
         val total = accs.length()
-        val netKnb = qSum?.optJSONObject("knbLedger")?.optJSONObject("totals")?.optInt("netKnbEst", 0) ?: 0
+        val netKnb = snap.optInt("netKnbEst", 0)
 
         if (selectedAccountId.isEmpty() && total > 0) {
             selectedAccountId = accs.optJSONObject(0)?.optString("id").orEmpty()
@@ -1201,8 +1269,10 @@ class MainActivity : Activity() {
             activeIpGroupId = accs.optJSONObject(0)?.optString("proxyGroupId", "direct")?.ifBlank { "direct" } ?: "direct"
         }
 
-        statusBadge?.text = "$online/$total"
-        knbBadge?.text = "${if (netKnb >= 0) "+" else ""}$netKnb"
+        val nextStatusTxt = "$online/$total"
+        if (statusBadge?.text?.toString() != nextStatusTxt) statusBadge?.text = nextStatusTxt
+        val nextKnbTxt = "${if (netKnb >= 0) "+" else ""}$netKnb"
+        if (knbBadge?.text?.toString() != nextKnbTxt) knbBadge?.text = nextKnbTxt
 
         // Update IP group selector buttons in mode 2
         if (viewMode == 2) {
@@ -1255,10 +1325,11 @@ class MainActivity : Activity() {
 
         // Build/update visible panes
         val visible = pickVisibleAccounts(accs)
+        val allKnownIds = (0 until total).mapNotNull { accs.optJSONObject(it)?.optString("id")?.takeIf { id -> id.isNotBlank() } }.toSet()
         val gridSig = "$viewMode|${isLandscapeWide()}|${visible.joinToString(",") { it.optString("id") }}"
         if (gridSig != lastGridSig) {
             lastGridSig = gridSig
-            rebuildGrid(visible)
+            rebuildGrid(visible, allKnownIds)
         }
 
         for (obj in visible) {
@@ -1277,24 +1348,29 @@ class MainActivity : Activity() {
                 else -> "⚫"
             }
             val meta = listOfNotNull(sect.ifBlank { null }?.plus(if (lv > 0) lv else ""), act.ifBlank { null }).joinToString("·")
-            h.headerTitle.text = if (meta.isNotEmpty() && viewMode != 6) "$dot $nm ($meta)" else "$dot $nm"
+            val nextHTitle = if (meta.isNotEmpty() && viewMode != 6) "$dot $nm ($meta)" else "$dot $nm"
+            if (h.headerTitle.text?.toString() != nextHTitle) h.headerTitle.text = nextHTitle
             val autoOn = obj.optJSONObject("autoConfig")?.optBoolean("on", true) != false
             h.btnAuto.setTextColor(Color.parseColor(if (autoOn) "#3fb950" else "#d29922"))
-            h.btnZoom.text = if (viewMode == 1) "⊞" else "⛶"
+            val nextZoom = if (viewMode == 1) "⊞" else "⛶"
+            if (h.btnZoom.text?.toString() != nextZoom) h.btnZoom.text = nextZoom
 
             val runningNow = st in listOf("RUNNING", "LOGGING_IN", "TRANSFERRING")
             if (runningNow && h.hasLivePackage && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                h.placeholderBox.visibility = View.GONE
+                if (h.placeholderBox.visibility != View.GONE) h.placeholderBox.visibility = View.GONE
             } else {
-                h.placeholderBox.visibility = View.VISIBLE
-                h.placeholderTitle.text = "$nm · $st"
-                h.placeholderSub.text = if (runningNow) {
+                if (h.placeholderBox.visibility != View.VISIBLE) h.placeholderBox.visibility = View.VISIBLE
+                val nextPhTitle = "$nm · $st"
+                if (h.placeholderTitle.text?.toString() != nextPhTitle) h.placeholderTitle.text = nextPhTitle
+                val nextPhSub = if (runningNow) {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) "Android 10: bấm nút Xem để mở cửa sổ game."
                     else rt?.optString("actionStatus").orEmpty().ifBlank { "Đang kết nối màn hình game..." }
                 } else {
                     "Tài khoản đang tắt"
                 }
-                h.placeholderRunBtn.visibility = if (runningNow) View.GONE else View.VISIBLE
+                if (h.placeholderSub.text?.toString() != nextPhSub) h.placeholderSub.text = nextPhSub
+                val nextRunVis = if (runningNow) View.GONE else View.VISIBLE
+                if (h.placeholderRunBtn.visibility != nextRunVis) h.placeholderRunBtn.visibility = nextRunVis
             }
         }
 
@@ -1449,6 +1525,8 @@ class MainActivity : Activity() {
         }
         if (oledOpen) applyScreenDim(false)
         try { unregisterReceiver(exitReceiver) } catch (_: Throwable) {}
+        panePool.clear()
+        panes.clear()
         releaseDrawerWebView()
         super.onDestroy()
     }

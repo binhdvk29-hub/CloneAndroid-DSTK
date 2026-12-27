@@ -1172,10 +1172,51 @@ class ConfigStore(private val dataDir: File) {
         }
     }
 
+    fun getSessionSnapshotPath(accId: String): String = synchronized(lock) {
+        ensureDirs()
+        sessionFile(accId).absolutePath
+    }
+
+    fun prepareCleanSessionSnapshotFile(accId: String): String = synchronized(lock) {
+        ensureDirs()
+        val f = sessionFile(accId)
+        if (f.exists()) {
+            try {
+                val rawObj = JSONObject(f.readText(Charsets.UTF_8))
+                var changed = rawObj.has("h5_ipdu")
+                if (!changed) {
+                    val it = rawObj.keys()
+                    while (it.hasNext()) {
+                        if (it.next().startsWith("vltk_reward_pending:")) {
+                            changed = true
+                            break
+                        }
+                    }
+                }
+                if (changed) {
+                    val clean = stripVolatileSessionKeys(rawObj)
+                    val tmp = File(f.parentFile, "${f.name}.tmp")
+                    tmp.writeText(clean.toString(), Charsets.UTF_8)
+                    if (!tmp.renameTo(f)) {
+                        f.writeText(clean.toString(), Charsets.UTF_8)
+                        tmp.delete()
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        f.absolutePath
+    }
+
     fun saveSessionSnapshot(accId: String, snapshot: JSONObject?) = synchronized(lock) {
         if (snapshot == null) return@synchronized
         ensureDirs()
         val clean = stripVolatileSessionKeys(snapshot)
-        sessionFile(accId).writeText(clean.toString(), Charsets.UTF_8)
+        val f = sessionFile(accId)
+        val tmp = File(f.parentFile, "${f.name}.tmp")
+        tmp.writeText(clean.toString(), Charsets.UTF_8)
+        if (!tmp.renameTo(f)) {
+            f.writeText(clean.toString(), Charsets.UTF_8)
+            tmp.delete()
+        }
     }
 }

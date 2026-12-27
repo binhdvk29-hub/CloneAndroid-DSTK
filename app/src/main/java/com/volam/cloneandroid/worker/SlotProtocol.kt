@@ -43,6 +43,7 @@ object SlotProtocol {
     const val KEY_AUTO_CONFIG = "autoConfig"
     const val KEY_TRANSFER_CONFIG = "transferConfig"
     const val KEY_SNAPSHOT = "snapshot"
+    const val KEY_SNAPSHOT_PATH = "snapshotPath"
     const val KEY_TAB_INDEX = "tabIndex"
     const val KEY_FPS_MS = "fpsMs"
     const val KEY_BLOCK_ASSETS = "blockAssets"

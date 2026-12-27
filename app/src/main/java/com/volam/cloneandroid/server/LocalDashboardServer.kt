@@ -49,12 +49,17 @@ class LocalDashboardServer(
         if (running) return
         running = true
         unsubEvents = coordinator.addEventListener { ev, payload ->
+            if (sseWriters.isEmpty()) return@addEventListener
             if (ev == "state") {
                 val now = System.currentTimeMillis()
-                if (now - lastStateBroadcastAt < 180L) return@addEventListener
+                if (now - lastStateBroadcastAt < 300L) return@addEventListener
                 lastStateBroadcastAt = now
             }
-            broadcastSse(ev, payload.toString())
+            executor.submit {
+                try {
+                    broadcastSse(ev, payload.toString())
+                } catch (_: Throwable) {}
+            }
         }
 
         executor.submit {
