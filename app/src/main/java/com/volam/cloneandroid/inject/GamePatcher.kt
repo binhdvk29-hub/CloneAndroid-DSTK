@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p56"
+    private const val PATCHER_CACHE_VER = "p57"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -1710,17 +1710,30 @@ window.__VLM_GAME_ACTIONS__ = {
   hasTownPending: function () {
     return Boolean(typeof localTownPending !== "undefined" && localTownPending);
   },
-  goTown: function () {
+  goTown: function (opts) {
     if (typeof o === "undefined" || !o || !o.fac || typeof nc !== "function") {
       return { ok: false, reason: "no_fn" };
     }
     if (typeof l === "undefined" || !l) return { ok: false, reason: "no_state" };
     if (l.town) return { ok: true, already: true, ready: this.isTownReady() };
-    if (l.deadT > 0 || l.trongThuong || (l.tpCd || 0) > 0) {
+    if (l.deadT > 0 || l.trongThuong) {
       return { ok: false, reason: "cooldown_or_dead" };
     }
-    if (l.dg || l.tower || l.sat || l.battlefield || l.__vlmVaState) {
+    const allowExit = !opts || opts.allowExitTower !== false;
+    const inVa = Boolean(typeof __vlmVuotAiMeta === "function" && __vlmVuotAiMeta().inVa);
+    if (inVa || l.battlefield || l.__vlmVaState || (l.dg && l.dg.kind === "wb")) {
       return { ok: false, reason: "in_combat_instance" };
+    }
+    if (l.tower) {
+      if (!allowExit || typeof Cs !== "function") return { ok: false, reason: "in_combat_instance" };
+      try { Cs(false); } catch (_) {}
+    }
+    if (l.dg && l.dg.kind !== "wb") {
+      if (!allowExit || typeof Qt !== "function") return { ok: false, reason: "in_combat_instance" };
+      try { Qt(); } catch (_) {}
+    }
+    if ((l.tpCd || 0) > 0) {
+      return { ok: false, reason: "cooldown_or_dead" };
     }
     try {
       nc(true);
@@ -1729,19 +1742,24 @@ window.__VLM_GAME_ACTIONS__ = {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
   },
-  ensureInTownReady: async function (maxWaitMs) {
+  ensureInTownReady: async function (maxWaitMs, opts) {
     if (!this.isTownOnlyActive() || this.isTownReady()) {
       return { ok: true, ready: true };
     }
-    if (typeof l !== "undefined" && l && (l.dg || l.tower || l.sat || l.battlefield || l.__vlmVaState || l.deadT > 0 || l.trongThuong)) {
+    const inVa = Boolean(typeof __vlmVuotAiMeta === "function" && __vlmVuotAiMeta().inVa);
+    if (typeof l !== "undefined" && l && (inVa || l.battlefield || l.__vlmVaState || (l.dg && l.dg.kind === "wb") || l.deadT > 0 || l.trongThuong)) {
       return { ok: false, reason: "in_combat_instance" };
     }
-    const g = this.goTown();
+    const cdDeadline = Date.now() + 5500;
+    while (typeof l !== "undefined" && l && !l.town && (l.tpCd || 0) > 0 && Date.now() < cdDeadline) {
+      await new Promise(function (resolve) { setTimeout(resolve, 250); });
+    }
+    const g = this.goTown(opts);
     if (!g || !g.ok) return { ok: false, reason: (g && g.reason) || "go_town_failed" };
-    const deadline = Date.now() + Math.max(1000, Number(maxWaitMs) || 9500);
+    const deadline = Date.now() + Math.max(1000, Number(maxWaitMs) || 12000);
     while (Date.now() < deadline) {
       if (this.isTownReady()) return { ok: true, ready: true };
-      await new Promise(function (resolve) { setTimeout(resolve, 400); });
+      await new Promise(function (resolve) { setTimeout(resolve, 350); });
     }
     return this.isTownReady() ? { ok: true, ready: true } : { ok: false, reason: "need_town" };
   },
@@ -2572,10 +2590,21 @@ function __vlmFindBestHighTierSkill() {
   }
 }
 
+function __vlmIsLowReflectSkillId(id) {
+  if (id === "basic") return true;
+  const n = Number(id);
+  if (!Number.isFinite(n) || n <= 0) return false;
+  if (n === 153 || n === 155 || n === 158 || n === 164 || n === 63) return true;
+  const meta = (typeof T !== "undefined" && T) ? T[n] : null;
+  const req = Number((meta && meta.req) || 0) || 0;
+  return req > 0 && req <= 35;
+}
+
 function __vlmRestoreVuotAiState(unlockBasicFallback) {
   try {
     window.__VLM_VA_BLOCK_COMPANION__ = false;
     if (typeof o === "undefined" || !o) return false;
+    const jr = window.__VLM_VA_JUST_RESTORED__;
     const memSt = (typeof l !== "undefined" && l && l.__vlmVaState) ? l.__vlmVaState : null;
     const st = memSt || __vlmReadVaOrig();
     if (st) {
@@ -2593,9 +2622,21 @@ function __vlmRestoreVuotAiState(unlockBasicFallback) {
         changed = true;
       }
       if (st.reflectSwitched) {
-        o.main = st.origMain;
-        o.mainLock = st.origMainLock;
+        let restoreMain = st.origMain;
+        let restoreLock = st.origMainLock;
+        if (__vlmIsLowReflectSkillId(restoreMain)) {
+          const bh = __vlmFindBestHighTierSkill();
+          if (bh > 0) { restoreMain = bh; restoreLock = false; }
+        }
+        o.main = restoreMain;
+        o.mainLock = restoreLock;
         o.rot = st.origRot;
+        window.__VLM_VA_JUST_RESTORED__ = {
+          until: Date.now() + 15000,
+          main: restoreMain,
+          mainLock: restoreLock,
+          rot: st.origRot
+        };
         changed = true;
       }
       if (typeof __vlmClearOwnMoveTarget === "function") __vlmClearOwnMoveTarget();
@@ -2607,6 +2648,16 @@ function __vlmRestoreVuotAiState(unlockBasicFallback) {
       if (changed) __vlmCommitSkillUi();
       return changed;
     }
+    if (jr && Date.now() < jr.until && jr.main != null && o.main !== jr.main && __vlmIsLowReflectSkillId(o.main)) {
+      o.main = jr.main;
+      o.mainLock = jr.mainLock;
+      o.rot = jr.rot;
+      __vlmCommitSkillUi();
+      return true;
+    }
+    if (jr && Date.now() >= jr.until) {
+      window.__VLM_VA_JUST_RESTORED__ = null;
+    }
     if (unlockBasicFallback) {
       let healed = false;
       if (o.mainLock === true && o.main === "basic") {
@@ -2614,7 +2665,7 @@ function __vlmRestoreVuotAiState(unlockBasicFallback) {
         healed = true;
       }
       const curId = o.main === "basic" ? "basic" : Number(o.main);
-      const isFallbackMain = curId === "basic" || ((curId === 153 || curId === 155 || curId === 63) && o.mainLock !== true && ((o.sk && (o.sk[curId] | 0) <= 2) || false));
+      const isFallbackMain = curId === "basic" || (o.mainLock === true && __vlmIsLowReflectSkillId(curId)) || ((curId === 153 || curId === 155 || curId === 63) && o.mainLock !== true && ((o.sk && (o.sk[curId] | 0) <= 2) || false));
       if (isFallbackMain) {
         const bestHigh = __vlmFindBestHighTierSkill();
         if (bestHigh > 0 && curId !== bestHigh) {
@@ -2887,7 +2938,7 @@ function __vlmVuotAiCombatStep(dt) {
 
       if (!st.reflectSwitched) {
         const curMainRaw = o.main === "basic" ? "basic" : Number(o.main);
-        const isReflectFb = curMainRaw === "basic" || curMainRaw === 153 || curMainRaw === 155 || curMainRaw === 63;
+        const isReflectFb = __vlmIsLowReflectSkillId(curMainRaw);
         const bestHigh = isReflectFb ? __vlmFindBestHighTierSkill() : 0;
         st.origMain = bestHigh > 0 ? bestHigh : o.main;
         st.origMainLock = bestHigh > 0 ? false : o.mainLock;
@@ -3375,6 +3426,69 @@ window.__VLM_VUOT_AI__ = {
   }
 };
 
+window.__VLM_TOWN_RUNNER__ = {
+  depth: 0,
+  snapshotPrev: function () {
+    const inTown = Boolean(typeof l !== "undefined" && l && l.town);
+    const prevMode = (typeof l !== "undefined" && l && l.tower)
+      ? "tower"
+      : ((typeof o !== "undefined" && o && o.mode === "quest") ? "quest" : "farm");
+    return { wasInTown: inTown, prevMode: prevMode };
+  },
+  confirmReturn: async function (prevMode, maxAttempts) {
+    const attempts = Math.max(1, Number(maxAttempts) || 5);
+    const targetMode = prevMode || "farm";
+    const ga = window.__VLM_GAME_ACTIONS__;
+    const capped = Boolean(window.__VLM_TOWER_DAILY_CAPPED__);
+    for (let i = 0; i < attempts; i++) {
+      const inVa = Boolean(typeof __vlmVuotAiMeta === "function" && __vlmVuotAiMeta().vaPreparing);
+      if (inVa) return { ok: true, returned: false, reason: "va_preparing", mode: targetMode };
+      if (typeof l === "undefined" || !l) return { ok: false, returned: false, reason: "no_state", mode: targetMode };
+      if (!l.town) {
+        if (targetMode === "tower" && !capped && !l.tower && typeof rg === "function") {
+          try { rg("tower"); } catch (_) {}
+        }
+        return { ok: true, returned: true, mode: l.tower ? "tower" : ((typeof o !== "undefined" && o && o.mode) || targetMode) };
+      }
+      const busy = Boolean((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (window.localGameStorage && window.localGameStorage.frozen));
+      if (!busy && (l.tpCd || 0) <= 0) {
+        if (targetMode === "tower" && !capped && typeof rg === "function") {
+          try { rg("tower"); } catch (_) {}
+        } else {
+          if (targetMode === "quest" && typeof o !== "undefined" && o) o.mode = "quest";
+          if (ga && typeof ga.leaveTown === "function") try { ga.leaveTown(); } catch (_) {}
+          else if (typeof en === "function") try { en(); } catch (_) {}
+        }
+      }
+      await new Promise(function (r) { setTimeout(r, 450); });
+    }
+    const leftNow = Boolean(typeof l !== "undefined" && l && !l.town);
+    return { ok: leftNow, returned: leftNow, reason: leftNow ? "" : "still_in_town", mode: targetMode };
+  },
+  run: async function (fn, opts) {
+    const keepInTown = Boolean(opts && opts.keepInTown);
+    const maxWaitMs = Number(opts && opts.maxWaitMs) || 12000;
+    const isOuter = this.depth === 0;
+    const prev = isOuter ? this.snapshotPrev() : null;
+    this.depth++;
+    try {
+      const ga = window.__VLM_GAME_ACTIONS__;
+      if (ga && typeof ga.isTownOnlyActive === "function" && ga.isTownOnlyActive() && !ga.isTownReady()) {
+        const tw = await ga.ensureInTownReady(maxWaitMs, opts);
+        if (!tw || !tw.ok) return { ok: false, reason: (tw && tw.reason) || "need_town" };
+      }
+      return await fn();
+    } finally {
+      this.depth = Math.max(0, this.depth - 1);
+      if (isOuter && !keepInTown && prev && !prev.wasInTown) {
+        try { await this.confirmReturn(prev.prevMode, 5); } catch (_) {}
+      }
+    }
+  }
+};
+
 window.__VLM_EXTRAS__ = {
   ready: function () {
     const auth = window.localGameAuth;
@@ -3520,13 +3634,17 @@ window.__VLM_EXTRAS__ = {
     }
   },
   runMailMutation: async function (url, payload, includeStorage) {
-    if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy" };
     const storage = window.localGameStorage, auth = window.localGameAuth;
     if (!storage || !auth || typeof localTradeApi !== "function" || typeof bn !== "function" || typeof y8 !== "function" || typeof t1 !== "function") {
       return { ok: false, reason: "no_mail_api" };
     }
-    if (storage.frozen) return { ok: false, reason: "frozen" };
     if (!window.crypto || typeof window.crypto.randomUUID !== "function") return { ok: false, reason: "no_crypto" };
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!this.ready() || this.inHardCombat()) return { ok: false, reason: "busy" };
+      if (!this.busy() && !storage.frozen && !storage.pending) break;
+      if (attempt < 2) await new Promise(function (r) { setTimeout(r, 700); });
+    }
+    if (this.busy() || storage.frozen) return { ok: false, reason: storage.frozen ? "frozen" : "busy" };
     const character = o, characterSlot = m0;
     let frozen = false;
     try {
@@ -3637,106 +3755,133 @@ window.__VLM_EXTRAS__ = {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }
   },
-  stashNewHorses: async function () {
-    const __wasInTown = Boolean(typeof l !== "undefined" && l && l.town);
-    let __wentTown = false;
-    try {
-      if (typeof o === "undefined" || !o || !Array.isArray(o.inv)) return { ok: true, stashed: 0 };
-      if (typeof Au !== "function" || typeof Ie !== "function") return { ok: true, stashed: 0 };
-      if (this.isTownOnlyActive() && !this.isTownReady()) {
-        const tw = await this.ensureTownReady(9500);
-        if (!tw || !tw.ok) return { ok: false, stashed: 0, reason: "need_town" };
-        if (!__wasInTown) __wentTown = true;
+  stashNewHorses: async function (opts) {
+    const self = this;
+    const body = async function () {
+      try {
+        if (typeof o === "undefined" || !o || !Array.isArray(o.inv)) return { ok: true, stashed: 0 };
+        if (typeof Au !== "function" || typeof Ie !== "function") return { ok: true, stashed: 0 };
+        if (self.isTownOnlyActive() && !self.isTownReady()) {
+          const tw = await self.ensureTownReady(12000);
+          if (!tw || !tw.ok) return { ok: false, stashed: 0, reason: "need_town" };
+        }
+        const stableCap = typeof zt === "number" ? zt : 60;
+        let stashed = 0;
+        const copy = o.inv.slice();
+        for (const it of copy) {
+          if (!it || it.d !== 10 || it.thanma) continue;
+          const stableLen = typeof R0 === "function" ? R0().length : (Array.isArray(o.stable) ? o.stable.length : 0);
+          if (stableLen >= stableCap) break;
+          const sp = self._normHorseSpecies(it);
+          if (!sp || Ie().has(sp)) continue;
+          const r = (typeof localEquipmentCommand === "function" && it.equipmentId)
+            ? await localEquipmentCommand("stable-in", [it.equipmentId], () => Au(it))
+            : Au(it);
+          if (r && r.ok) stashed++;
+        }
+        return { ok: true, stashed: stashed };
+      } catch (err) {
+        return { ok: false, stashed: 0, error: String(err && err.message ? err.message : err) };
       }
-      const stableCap = typeof zt === "number" ? zt : 60;
-      let stashed = 0;
-      const copy = o.inv.slice();
-      for (const it of copy) {
-        if (!it || it.d !== 10 || it.thanma) continue;
-        const stableLen = typeof R0 === "function" ? R0().length : (Array.isArray(o.stable) ? o.stable.length : 0);
-        if (stableLen >= stableCap) break;
-        const sp = this._normHorseSpecies(it);
-        if (!sp || Ie().has(sp)) continue;
-        const r = (typeof localEquipmentCommand === "function" && it.equipmentId)
-          ? await localEquipmentCommand("stable-in", [it.equipmentId], () => Au(it))
-          : Au(it);
-        if (r && r.ok) stashed++;
-      }
-      return { ok: true, stashed: stashed };
-    } catch (err) {
-      return { ok: false, stashed: 0, error: String(err && err.message ? err.message : err) };
-    } finally {
-      if (__wentTown && window.__VLM_GAME_ACTIONS__ && typeof window.__VLM_GAME_ACTIONS__.leaveTown === "function") {
-        try { window.__VLM_GAME_ACTIONS__.leaveTown(); } catch (_) {}
-      }
+    };
+    if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.run === "function") {
+      return await window.__VLM_TOWN_RUNNER__.run(body, opts);
     }
+    return await body();
   },
-  openHorseChests: async function () {
-    const __wasInTown = Boolean(typeof l !== "undefined" && l && l.town);
-    let __wentTown = false;
-    try {
-      if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof it !== "function" || typeof E4 !== "function") {
-        return { ok: true, opened: 0 };
+  openHorseChests: async function (opts) {
+    const self = this;
+    const body = async function () {
+      try {
+        if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof it !== "function" || typeof E4 !== "function") {
+          return { ok: true, opened: 0 };
+        }
+        if (self.isTownOnlyActive() && !self.isTownReady()) {
+          const tw = await self.ensureTownReady(12000);
+          if (!tw || !tw.ok) return { ok: false, opened: 0, reason: "need_town" };
+        }
+        const cnt = Number(E4("rngua")) || 0;
+        if (cnt <= 0) return { ok: true, opened: 0 };
+        const maxInv = typeof INV_MAX === "number" ? INV_MAX : 60;
+        if (o.inv.length >= maxInv) return { ok: true, opened: 0, reason: "bag_full" };
+        await it(cnt, null, true);
+        try { await self.stashNewHorses({ keepInTown: true }); } catch (_) {}
+        return { ok: true, opened: cnt };
+      } catch (err) {
+        return { ok: false, opened: 0, error: String(err && err.message ? err.message : err) };
       }
-      if (this.isTownOnlyActive() && !this.isTownReady()) {
-        const tw = await this.ensureTownReady(9500);
-        if (!tw || !tw.ok) return { ok: false, opened: 0, reason: "need_town" };
-        if (!__wasInTown) __wentTown = true;
-      }
-      const cnt = Number(E4("rngua")) || 0;
-      if (cnt <= 0) return { ok: true, opened: 0 };
-      const maxInv = typeof INV_MAX === "number" ? INV_MAX : 60;
-      if (o.inv.length >= maxInv) return { ok: true, opened: 0, reason: "bag_full" };
-      await it(cnt, null, true);
-      try { await this.stashNewHorses(); } catch (_) {}
-      return { ok: true, opened: cnt };
-    } catch (err) {
-      return { ok: false, opened: 0, error: String(err && err.message ? err.message : err) };
-    } finally {
-      if (__wentTown && window.__VLM_GAME_ACTIONS__ && typeof window.__VLM_GAME_ACTIONS__.leaveTown === "function") {
-        try { window.__VLM_GAME_ACTIONS__.leaveTown(); } catch (_) {}
-      }
+    };
+    if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.run === "function") {
+      return await window.__VLM_TOWN_RUNNER__.run(body, opts);
     }
+    return await body();
   },
-  sellSpareHorses: async function (uids) {
-    const __wasInTown = Boolean(typeof l !== "undefined" && l && l.town);
-    let __wentTown = false;
-    try {
-      if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof Ef !== "function") {
-        return { ok: false, sold: 0, soldNames: [], error: "no_sell_fn" };
+  sellSpareHorses: async function (uids, opts) {
+    const self = this;
+    const body = async function () {
+      try {
+        if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof Ef !== "function") {
+          return { ok: false, sold: 0, soldNames: [], error: "no_sell_fn" };
+        }
+        const list = Array.isArray(uids) ? uids : [];
+        if (!list.length) return { ok: true, sold: 0, soldNames: [] };
+        if (self.isTownOnlyActive() && !self.isTownReady()) {
+          const tw = await self.ensureTownReady(12000);
+          if (!tw || !tw.ok) return { ok: false, sold: 0, soldNames: [], reason: "need_town" };
+        }
+        let sold = 0;
+        const soldNames = [];
+        for (const uid of list) {
+          const item = o.inv.find((x) => x && String(x.uid) === String(uid));
+          if (!item || item.d !== 10 || item.lock || item.thanma) continue;
+          await Ef(item);
+          sold++;
+          soldNames.push(String(item.n || ""));
+        }
+        return { ok: true, sold: sold, soldNames: soldNames };
+      } catch (err) {
+        return { ok: false, sold: 0, soldNames: [], error: String(err && err.message ? err.message : err) };
       }
-      const list = Array.isArray(uids) ? uids : [];
-      if (!list.length) return { ok: true, sold: 0, soldNames: [] };
-      if (this.isTownOnlyActive() && !this.isTownReady()) {
-        const tw = await this.ensureTownReady(9500);
-        if (!tw || !tw.ok) return { ok: false, sold: 0, soldNames: [], reason: "need_town" };
-        if (!__wasInTown) __wentTown = true;
-      }
-      let sold = 0;
-      const soldNames = [];
-      for (const uid of list) {
-        const item = o.inv.find((x) => x && String(x.uid) === String(uid));
-        if (!item || item.d !== 10 || item.lock || item.thanma) continue;
-        await Ef(item);
-        sold++;
-        soldNames.push(String(item.n || ""));
-      }
-      return { ok: true, sold: sold, soldNames: soldNames };
-    } catch (err) {
-      return { ok: false, sold: 0, soldNames: [], error: String(err && err.message ? err.message : err) };
-    } finally {
-      if (__wentTown && window.__VLM_GAME_ACTIONS__ && typeof window.__VLM_GAME_ACTIONS__.leaveTown === "function") {
-        try { window.__VLM_GAME_ACTIONS__.leaveTown(); } catch (_) {}
-      }
+    };
+    if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.run === "function") {
+      return await window.__VLM_TOWN_RUNNER__.run(body, opts);
     }
+    return await body();
   },
   claimMail: async function (mailId) {
+    const opts = arguments[1];
     if (!mailId) return { ok: false, error: "missing_mail_id" };
     const res = await this.runMailMutation("/api/mail/" + encodeURIComponent(String(mailId)) + "/claim", {}, true);
-    if (res && res.ok) {
+    if (res && res.ok && !(opts && opts.skipStash)) {
       try { await this.stashNewHorses(); } catch (_) {}
     }
     return res;
+  },
+  claimAllMail: async function (opts) {
+    try {
+      const slot = (typeof m0 === "number" && m0 >= 0) ? m0 : (Number(localStorage.getItem("jxidle_slot") || 0) || 0);
+      const maxPerCall = Math.max(1, Math.min(50, Number(opts && opts.maxPerCall) || 20));
+      const box = (typeof localTradeApi === "function")
+        ? await localTradeApi("/api/mail?slot=" + encodeURIComponent(slot))
+        : await (await fetch("/api/mail?slot=" + encodeURIComponent(slot), { credentials: "same-origin", cache: "no-store" })).json();
+      const inbox = (box && box.inbox) || box || {};
+      const msgs = Array.isArray(inbox.messages) ? inbox.messages : (Array.isArray(box && box.messages) ? box.messages : []);
+      let claimed = 0;
+      const errors = [];
+      for (let i = 0; i < msgs.length && claimed < maxPerCall; i++) {
+        const msg = msgs[i];
+        if (!msg || msg.claimed || msg.claimedAt || msg.status === "claimed") continue;
+        const cr = await this.claimMail(msg.id, { skipStash: true });
+        if (cr && cr.ok) claimed++;
+        else errors.push(String((cr && (cr.error || cr.reason)) || "claim_failed"));
+      }
+      if (claimed > 0 && !(opts && opts.skipStash)) {
+        try { await this.stashNewHorses({ keepInTown: Boolean(opts && opts.keepInTown) }); } catch (_) {}
+      }
+      return { ok: true, claimed: claimed, failed: errors.length, errors: errors };
+    } catch (err) {
+      return { ok: false, claimed: 0, failed: 1, errors: [String((err && err.message) || err)] };
+    }
   },
   sendMail: async function (payload) {
     return this.runMailMutation("/api/mail/send", payload || {}, false);
@@ -3813,140 +3958,140 @@ window.__VLM_EXTRAS__ = {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }
   },
-  packHkmpShards: async function (items) {
-    const __wasInTown = Boolean(typeof l !== "undefined" && l && l.town);
-    let __wentTown = false;
-    try {
-      if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof m9 !== "function") {
-        return { ok: false, error: "not_ready", packed: [], uids: [] };
-      }
-      if (this.isTownOnlyActive() && !this.isTownReady()) {
-        const tw = await this.ensureTownReady(9500);
-        if (!tw || !tw.ok) return { ok: false, error: "need_town", packed: [], uids: [] };
-        if (!__wasInTown) __wentTown = true;
-      }
-      if (window.localGameStorage && window.localGameStorage.frozen) {
-        return { ok: false, error: "frozen", packed: [], uids: [] };
-      }
-      if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
-          (typeof localRewardPending === "function" && localRewardPending())) {
-        return { ok: false, error: "busy", packed: [], uids: [] };
-      }
-      const packRefused = typeof shardRefused === "function" ? String(shardRefused("pack-shards") || "") : "";
-      if (packRefused) {
-        return { ok: false, refused: true, error: packRefused, packed: [], uids: [] };
-      }
-      const list = Array.isArray(items) ? items : [];
-      const maxInv = typeof INV_MAX === "number" ? INV_MAX : 60;
-      const packed = [];
-      const uids = [];
-      let bagFull = false;
-      let lastErr = "";
-      for (let i = 0; i < list.length; i++) {
-        const entry = list[i];
-        if (!entry || !entry.name) continue;
-        if (o.inv.length >= maxInv) {
-          bagFull = true;
-          break;
+  packHkmpShards: async function (items, opts) {
+    const self = this;
+    const body = async function () {
+      try {
+        if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof m9 !== "function") {
+          return { ok: false, error: "not_ready", packed: [], uids: [] };
         }
-        const name = String(entry.name);
-        const have = typeof N === "function" ? (Number(N("shard", name)) || 0) : 0;
-        const req = Math.floor(Number(entry.count) || have);
-        const want = Math.min(have, 999, Math.max(0, req));
-        if (want < 1) continue;
-        const prevUids = new Set(o.inv.map((x) => x && String(x.uid)));
-        const res = typeof localEquipmentCommand === "function"
-          ? await localEquipmentCommand("pack-shards", [name, want], () => m9(name, want))
-          : m9(name, want);
-        if (!res || !res.ok) {
-          lastErr = String((res && (res.msg || res.error)) || "pack_failed");
-          break;
+        if (self.isTownOnlyActive() && !self.isTownReady()) {
+          const tw = await self.ensureTownReady(12000);
+          if (!tw || !tw.ok) return { ok: false, error: "need_town", packed: [], uids: [] };
         }
-        let found = o.inv.find((x) => x && x.pack && x.pack.k === "shard" && x.pack.n === name && !prevUids.has(String(x.uid)));
-        if (!found) {
-          for (let j = o.inv.length - 1; j >= 0; j--) {
-            const cand = o.inv[j];
-            if (cand && cand.pack && cand.pack.k === "shard" && cand.pack.n === name && !uids.includes(String(cand.uid))) {
-              found = cand;
-              break;
+        if (window.localGameStorage && window.localGameStorage.frozen) {
+          return { ok: false, error: "frozen", packed: [], uids: [] };
+        }
+        if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+            (typeof localRewardPending === "function" && localRewardPending())) {
+          return { ok: false, error: "busy", packed: [], uids: [] };
+        }
+        const packRefused = typeof shardRefused === "function" ? String(shardRefused("pack-shards") || "") : "";
+        if (packRefused) {
+          return { ok: false, refused: true, error: packRefused, packed: [], uids: [] };
+        }
+        const list = Array.isArray(items) ? items : [];
+        const maxInv = typeof INV_MAX === "number" ? INV_MAX : 60;
+        const packed = [];
+        const uids = [];
+        let bagFull = false;
+        let lastErr = "";
+        for (let i = 0; i < list.length; i++) {
+          const entry = list[i];
+          if (!entry || !entry.name) continue;
+          if (o.inv.length >= maxInv) {
+            bagFull = true;
+            break;
+          }
+          const name = String(entry.name);
+          const have = typeof N === "function" ? (Number(N("shard", name)) || 0) : 0;
+          const req = Math.floor(Number(entry.count) || have);
+          const want = Math.min(have, 999, Math.max(0, req));
+          if (want < 1) continue;
+          const prevUids = new Set(o.inv.map((x) => x && String(x.uid)));
+          const res = typeof localEquipmentCommand === "function"
+            ? await localEquipmentCommand("pack-shards", [name, want], () => m9(name, want))
+            : m9(name, want);
+          if (!res || !res.ok) {
+            lastErr = String((res && (res.msg || res.error)) || "pack_failed");
+            break;
+          }
+          let found = o.inv.find((x) => x && x.pack && x.pack.k === "shard" && x.pack.n === name && !prevUids.has(String(x.uid)));
+          if (!found) {
+            for (let j = o.inv.length - 1; j >= 0; j--) {
+              const cand = o.inv[j];
+              if (cand && cand.pack && cand.pack.k === "shard" && cand.pack.n === name && !uids.includes(String(cand.uid))) {
+                found = cand;
+                break;
+              }
             }
           }
+          if (found) {
+            const uid = String(found.uid);
+            const cnt = Math.max(0, Math.floor(Number(found.pack.c) || want));
+            packed.push({ uid: uid, name: name, count: cnt });
+            uids.push(uid);
+          }
+          if (i + 1 < list.length) {
+            await new Promise((r) => setTimeout(r, 120));
+          }
         }
-        if (found) {
-          const uid = String(found.uid);
-          const cnt = Math.max(0, Math.floor(Number(found.pack.c) || want));
-          packed.push({ uid: uid, name: name, count: cnt });
-          uids.push(uid);
-        }
-        if (i + 1 < list.length) {
-          await new Promise((r) => setTimeout(r, 120));
-        }
+        return { ok: packed.length > 0 || !lastErr, packed: packed, uids: uids, bagFull: bagFull, error: lastErr };
+      } catch (err) {
+        return { ok: false, error: String(err && err.message ? err.message : err), packed: [], uids: [] };
       }
-      return { ok: packed.length > 0 || !lastErr, packed: packed, uids: uids, bagFull: bagFull, error: lastErr };
-    } catch (err) {
-      return { ok: false, error: String(err && err.message ? err.message : err), packed: [], uids: [] };
-    } finally {
-      if (__wentTown && window.__VLM_GAME_ACTIONS__ && typeof window.__VLM_GAME_ACTIONS__.leaveTown === "function") {
-        try { window.__VLM_GAME_ACTIONS__.leaveTown(); } catch (_) {}
-      }
+    };
+    if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.run === "function") {
+      return await window.__VLM_TOWN_RUNNER__.run(body, opts);
     }
+    return await body();
   },
-  unpackHkmpShards: async function () {
-    const __wasInTown = Boolean(typeof l !== "undefined" && l && l.town);
-    let __wentTown = false;
-    try {
-      if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof w9 !== "function") {
-        return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "not_ready" };
-      }
-      if (this.isTownOnlyActive() && !this.isTownReady()) {
-        const tw = await this.ensureTownReady(9500);
-        if (!tw || !tw.ok) return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "need_town" };
-        if (!__wasInTown) __wentTown = true;
-      }
-      if (window.localGameStorage && window.localGameStorage.frozen) {
-        return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "frozen" };
-      }
-      if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
-          (typeof localRewardPending === "function" && localRewardPending())) {
-        return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "busy" };
-      }
-      const targets = o.inv.filter((x) => x && x.pack && x.pack.k === "shard" && !x.lock);
-      let unpackedPacks = 0;
-      let unpackedShards = 0;
-      const items = [];
-      let lastErr = "";
-      for (let i = 0; i < targets.length; i++) {
-        const it = targets[i];
-        const pName = String(it.pack.n || "");
-        const pCnt = Math.max(0, Math.floor(Number(it.pack.c) || 0));
-        const res = typeof localEquipmentCommand === "function"
-          ? await localEquipmentCommand("open-shards", [it.uid], () => w9(it))
-          : w9(it);
-        if (!res || !res.ok) {
-          lastErr = String((res && (res.msg || res.error)) || "unpack_failed");
-          break;
+  unpackHkmpShards: async function (opts) {
+    const self = this;
+    const body = async function () {
+      try {
+        if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof w9 !== "function") {
+          return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "not_ready" };
         }
-        unpackedPacks++;
-        unpackedShards += pCnt;
-        items.push({ name: pName, count: pCnt });
-        if (i + 1 < targets.length) {
-          await new Promise((r) => setTimeout(r, 120));
+        if (self.isTownOnlyActive() && !self.isTownReady()) {
+          const tw = await self.ensureTownReady(12000);
+          if (!tw || !tw.ok) return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "need_town" };
         }
+        if (window.localGameStorage && window.localGameStorage.frozen) {
+          return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "frozen" };
+        }
+        if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+            (typeof localRewardPending === "function" && localRewardPending())) {
+          return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "busy" };
+        }
+        const targets = o.inv.filter((x) => x && x.pack && x.pack.k === "shard" && !x.lock);
+        let unpackedPacks = 0;
+        let unpackedShards = 0;
+        const items = [];
+        let lastErr = "";
+        for (let i = 0; i < targets.length; i++) {
+          const it = targets[i];
+          const pName = String(it.pack.n || "");
+          const pCnt = Math.max(0, Math.floor(Number(it.pack.c) || 0));
+          const res = typeof localEquipmentCommand === "function"
+            ? await localEquipmentCommand("open-shards", [it.uid], () => w9(it))
+            : w9(it);
+          if (!res || !res.ok) {
+            lastErr = String((res && (res.msg || res.error)) || "unpack_failed");
+            break;
+          }
+          unpackedPacks++;
+          unpackedShards += pCnt;
+          items.push({ name: pName, count: pCnt });
+          if (i + 1 < targets.length) {
+            await new Promise((r) => setTimeout(r, 120));
+          }
+        }
+        return {
+          ok: unpackedPacks > 0 || !lastErr,
+          unpackedPacks: unpackedPacks,
+          unpackedShards: unpackedShards,
+          items: items,
+          error: lastErr
+        };
+      } catch (err) {
+        return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: String(err && err.message ? err.message : err) };
       }
-      return {
-        ok: unpackedPacks > 0 || !lastErr,
-        unpackedPacks: unpackedPacks,
-        unpackedShards: unpackedShards,
-        items: items,
-        error: lastErr
-      };
-    } catch (err) {
-      return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: String(err && err.message ? err.message : err) };
-    } finally {
-      if (__wentTown && window.__VLM_GAME_ACTIONS__ && typeof window.__VLM_GAME_ACTIONS__.leaveTown === "function") {
-        try { window.__VLM_GAME_ACTIONS__.leaveTown(); } catch (_) {}
-      }
+    };
+    if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.run === "function") {
+      return await window.__VLM_TOWN_RUNNER__.run(body, opts);
     }
+    return await body();
   }
 };
 

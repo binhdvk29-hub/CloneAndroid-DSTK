@@ -957,7 +957,7 @@ object JsScripts {
   if (window.localGameStorage && window.localGameStorage.frozen) {
     return { ok: false, skipped: true, error: 'Storage đang khóa (frozen)' };
   }
-  var slot = Number(localStorage.getItem('jxidle_slot') || 0) || 0;
+  var slot = (typeof m0 === 'number' && m0 >= 0) ? m0 : (Number(localStorage.getItem('jxidle_slot') || 0) || 0);
   var cats = $cats;
   var humanize = $humFlag;
   var maxItems = $maxItemsNum;
@@ -1028,7 +1028,7 @@ object JsScripts {
         val maxNum = maxPerCall.coerceIn(1, 50)
         return """
 (async function () {
-  var slot = Number(localStorage.getItem('jxidle_slot') || 0) || 0;
+  var slot = (typeof m0 === 'number' && m0 >= 0) ? m0 : (Number(localStorage.getItem('jxidle_slot') || 0) || 0);
   var humanize = $humFlag;
   var maxPerCall = $maxNum;
   async function apiJson(url, opts) {
@@ -1044,6 +1044,7 @@ object JsScripts {
     var inbox = box.inbox || box;
     var msgs = Array.isArray(inbox.messages) ? inbox.messages : (Array.isArray(box.messages) ? box.messages : []);
     var claimed = 0;
+    var errors = [];
     for (var i = 0; i < msgs.length && claimed < maxPerCall; i++) {
       var m = msgs[i];
       if (!m || m.claimed || m.claimedAt || m.status === 'claimed') continue;
@@ -1054,6 +1055,7 @@ object JsScripts {
         if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimMail === 'function') {
           var cr = await window.__VLM_EXTRAS__.claimMail(m.id);
           if (cr && cr.ok) claimed++;
+          else errors.push(String((cr && (cr.error || cr.reason)) || 'claim_failed'));
         } else {
           var cReqId = (window.crypto && typeof window.crypto.randomUUID === 'function') ? window.crypto.randomUUID() : ('c-' + Date.now() + '-' + i);
           await apiJson('/api/mail/' + encodeURIComponent(m.id) + '/claim', {
@@ -1063,9 +1065,11 @@ object JsScripts {
           });
           claimed++;
         }
-      } catch (_) {}
+      } catch (eClaim) {
+        errors.push(String((eClaim && eClaim.message) || eClaim));
+      }
     }
-    return { ok: true, claimed: claimed };
+    return { ok: true, claimed: claimed, failed: errors.length, errors: errors };
   } catch (err) {
     return { ok: false, claimed: 0, error: String((err && err.message) || err) };
   }

@@ -1649,17 +1649,26 @@
       const retMode = trip.returnMode || 'farm';
       state.townTrip = null;
       state.enteredTownAt = 0;
-      try {
-        if (typeof actions.leaveTown === 'function') actions.leaveTown();
-      } catch (_) {}
-      if (retMode === 'tower') {
-        try { await withStealth(() => switchMode('tower')); } catch (_) {}
-      } else if (retMode === 'quest') {
-        try { await withStealth(() => switchMode('quest')); } catch (_) {}
+      let returnedOk = false;
+      if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.confirmReturn === 'function') {
+        try {
+          const cr = await window.__VLM_TOWN_RUNNER__.confirmReturn(retMode, 5);
+          returnedOk = Boolean(cr && cr.returned);
+        } catch (_) {}
+      } else {
+        try {
+          if (typeof actions.leaveTown === 'function') actions.leaveTown();
+        } catch (_) {}
+        if (retMode === 'tower') {
+          try { await withStealth(() => switchMode('tower')); } catch (_) {}
+        } else if (retMode === 'quest') {
+          try { await withStealth(() => switchMode('quest')); } catch (_) {}
+        }
+        returnedOk = true;
       }
       const backLabel = retMode === 'tower' ? 'Leo Tháp' : (retMode === 'quest' ? 'Dã Tẩu' : 'Luyện Công');
-      log(`🏙️ Xong việc tại Biện Kinh${noteTxt ? ` (${noteTxt})` : ''} → quay lại ${backLabel}`);
-      setAction(`Quay lại ${backLabel}${noteTxt ? ` (${noteTxt})` : ''}`);
+      log(`🏙️ Xong việc tại Biện Kinh${noteTxt ? ` (${noteTxt})` : ''} → ${returnedOk ? 'đã quay lại' : 'đang thử quay lại'} ${backLabel}`);
+      setAction(`${returnedOk ? 'Quay lại' : 'Chờ rời BK →'} ${backLabel}${noteTxt ? ` (${noteTxt})` : ''}`);
     };
 
     if (live?.inVuotAi || live?.inWorldBossArena) {
