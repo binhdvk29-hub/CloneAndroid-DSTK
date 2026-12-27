@@ -131,6 +131,32 @@ class CoordinatorService : Service() {
     private val bossTimedOutIds = Collections.synchronizedSet(HashSet<String>())
     private val manualPausedIds = Collections.synchronizedSet(HashSet<String>())
     private val openingInspectIds = Collections.synchronizedSet(HashSet<String>())
+    @Volatile var activeVisibleAccountId: String = ""
+    @Volatile var onSurfacePackageReady: ((accountId: String, pkg: android.os.Parcelable, width: Int, height: Int) -> Unit)? = null
+    @Volatile var onFocusLiveTabRequested: ((accountId: String) -> Unit)? = null
+    private val visibleSurfaceRequests = ConcurrentHashMap<String, PendingSurfaceRequest>()
+    private val forceIsolatedAccountIds = Collections.synchronizedSet(HashSet<String>())
+    @Volatile private var lastWakeRenewAt: Long = 0L
+
+    data class SurfaceAttachSpec(
+        val accountId: String,
+        val hostToken: IBinder,
+        val displayId: Int,
+        val width: Int,
+        val height: Int,
+        val paneWidthDp: Int = 0
+    )
+
+    private class PendingSurfaceRequest(
+        val accountId: String,
+        val hostToken: IBinder,
+        val displayId: Int,
+        val width: Int,
+        val height: Int,
+        val fpsMs: Int = 33,
+        val lightCanvas: Boolean = false,
+        val paneWidthDp: Int = 0
+    )
     private val recordedMissSlotIds = Collections.synchronizedSet(HashSet<String>())
     private var bossStatsDate: String = ""
     private var bossStatsSlotId: String = ""
@@ -629,7 +655,19 @@ class CoordinatorService : Service() {
 
     private fun allocateSlotForAccount(accountId: String, proxyGroupId: String, useMultiProfile: Boolean): Int = synchronized(slotLock) {
         val pid = proxyGroupId.ifBlank { "direct" }
-        // 1. Prefer an already-alive empty process first
+        // v2: Group up to MAX_ACCOUNTS_PER_IP (2) accounts of the SAME IP group into 1 process (:slot1..:slot3)
+        // via isolated WebViewProfile -> 6 accounts run in only 3 OS processes!
+        if (useMultiProfile) {
+            val sameIp = slotConns.values.firstOrNull { sc ->
+                sc.proxyGroupId == pid && sc.boundAccountIds.isNotEmpty() && sc.boundAccountIds.size < MAX_ACCOUNTS_PER_IP
+            }
+            if (sameIp != null) {
+                cancelIdleKill(sameIp)
+                sameIp.boundAccountIds.add(accountId)
+                return@synchronized sameIp.slotIndex
+            }
+        }
+        // Otherwise prefer an already-alive empty process
         val warmEmpty = slotConns.values.firstOrNull { it.boundAccountIds.isEmpty() }
         if (warmEmpty != null) {
             cancelIdleKill(warmEmpty)
@@ -637,7 +675,7 @@ class CoordinatorService : Service() {
             warmEmpty.boundAccountIds.add(accountId)
             return@synchronized warmEmpty.slotIndex
         }
-        // 2. Otherwise allocate a fresh dedicated OS process (:slot1..:slot8) so accounts never collide
+        // Otherwise allocate a fresh dedicated OS process (:slot1..:slot8)
         val used = slotConns.values.mapNotNull { sc ->
             if (sc.boundAccountIds.isNotEmpty()) sc.slotIndex else null
         }.toSet()
@@ -648,17 +686,6 @@ class CoordinatorService : Service() {
                 sc.proxyGroupId = pid
                 sc.boundAccountIds.add(accountId)
                 return@synchronized i
-            }
-        }
-        // 3. Only share a process via Multi-Profile if all 8 OS processes are already occupied
-        if (useMultiProfile) {
-            val existing = slotConns.values.firstOrNull { sc ->
-                sc.proxyGroupId == pid && sc.boundAccountIds.isNotEmpty() && sc.boundAccountIds.size < MAX_ACCOUNTS_PER_IP
-            }
-            if (existing != null) {
-                cancelIdleKill(existing)
-                existing.boundAccountIds.add(accountId)
-                return@synchronized existing.slotIndex
             }
         }
         throw IllegalStateException("Tất cả $MAX_WORKER_SLOTS slot WebView đều đang bận.")
@@ -672,6 +699,23 @@ class CoordinatorService : Service() {
                 val rt = workers[accId] ?: return
                 if (rt.status in listOf("STOPPED", "PAUSED_VISIBLE")) return
                 rt.lastSeenAt = System.currentTimeMillis()
+                if (b.getBoolean(SlotProtocol.KEY_PROFILE_FALLBACK, false)) {
+                    forceIsolatedAccountIds.add(accId)
+                    slotConns[rt.slotIndex]?.let { sc ->
+                        sc.boundAccountIds.remove(accId)
+                        if (sc.boundAccountIds.isEmpty()) scheduleIdleKill(sc)
+                    }
+                    rt.slotIndex = 0
+                    rt.status = "STOPPED"
+                    rt.phase = "OFFLINE"
+                    rt.error = ""
+                    logMsg(accId, "⚠️ Multi-Profile không khả dụng cho acc — tự tách sang process riêng", "warn")
+                    emitState()
+                    mainHandler.postDelayed({
+                        try { startAccount(accId, bypassStagger = true) } catch (_: Exception) {}
+                    }, 600L)
+                    return
+                }
                 val newStatus = b.getString(SlotProtocol.KEY_STATUS, rt.status)
                 if (rt.status != "TRANSFERRING") {
                     rt.status = newStatus
@@ -775,6 +819,32 @@ class CoordinatorService : Service() {
                     try {
                         store.saveSessionSnapshot(accId, JSONObject(snapStr))
                     } catch (_: Exception) {}
+                }
+            }
+
+            SlotProtocol.EVT_SURFACE_PACKAGE -> {
+                val accId = b.getString(SlotProtocol.KEY_ACCOUNT_ID, "")
+                val pkg = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    b.getParcelable(SlotProtocol.KEY_SURFACE_PACKAGE, android.os.Parcelable::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    b.getParcelable(SlotProtocol.KEY_SURFACE_PACKAGE)
+                }
+                if (pkg != null) {
+                    if (accId.isNotEmpty() && visibleSurfaceRequests.containsKey(accId) && onSurfacePackageReady != null) {
+                        val w = b.getInt(SlotProtocol.KEY_WIDTH, 1080)
+                        val h = b.getInt(SlotProtocol.KEY_HEIGHT, 1600)
+                        mainHandler.post {
+                            val cb = onSurfacePackageReady
+                            if (cb != null && visibleSurfaceRequests.containsKey(accId)) {
+                                cb.invoke(accId, pkg, w, h)
+                            } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                try { (pkg as? android.view.SurfaceControlViewHost.SurfacePackage)?.release() } catch (_: Throwable) {}
+                            }
+                        }
+                    } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                        try { (pkg as? android.view.SurfaceControlViewHost.SurfacePackage)?.release() } catch (_: Throwable) {}
+                    }
                 }
             }
 
@@ -1460,7 +1530,7 @@ class CoordinatorService : Service() {
                 return@launch
             }
 
-            val useMultiProfile = isMultiProfileEnabled(freshSettings)
+            val useMultiProfile = isMultiProfileEnabled(freshSettings) && !forceIsolatedAccountIds.contains(accountId)
             val rawPg = store.listProxyGroups().find { it.id == freshAcc.proxyGroupId }
             if (rawPg != null && rawPg.id != "direct" && rawPg.proxyUrl.isNotBlank()) {
                 try {
@@ -1540,7 +1610,19 @@ class CoordinatorService : Service() {
                 rt.status = "LOGGING_IN"
                 rt.phase = "NAVIGATING"
                 val shareTag = if (useMultiProfile) "dùng chung nhân :slot$slotIdx" else ":slot$slotIdx"
-                logMsg(accountId, "Đã mở tab ẩn ($shareTag • ${pg?.name ?: "direct"})")
+                logMsg(accountId, "Đã mở tab live ($shareTag • ${pg?.name ?: "direct"})")
+                val pendingSurf = visibleSurfaceRequests[accountId]
+                if (pendingSurf != null) {
+                    mainHandler.postDelayed({
+                        val cur = visibleSurfaceRequests[accountId]
+                        if (cur != null) {
+                            sendSurfaceAttachToWorker(
+                                accountId, slotIdx, cur.hostToken, cur.displayId,
+                                cur.width, cur.height, cur.fpsMs, cur.lightCanvas, cur.paneWidthDp
+                            )
+                        }
+                    }, 150L)
+                }
                 emitState()
             } catch (err: Exception) {
                 slotConns[slotIdx]?.let { c ->
@@ -1654,8 +1736,125 @@ class CoordinatorService : Service() {
         emitState()
     }
 
+    private fun sendSurfaceAttachToWorker(
+        accountId: String,
+        slotIdx: Int,
+        hostToken: IBinder,
+        displayId: Int,
+        width: Int,
+        height: Int,
+        fpsMs: Int = 33,
+        lightCanvas: Boolean = false,
+        paneWidthDp: Int = 0
+    ) {
+        val messenger = slotConns[slotIdx]?.serviceMessenger ?: return
+        if (!messenger.binder.isBinderAlive) return
+        try {
+            messenger.send(Message.obtain(null, SlotProtocol.CMD_ATTACH_SURFACE).apply {
+                replyTo = serviceMessenger
+                data = Bundle().apply {
+                    putString(SlotProtocol.KEY_ACCOUNT_ID, accountId)
+                    putBinder(SlotProtocol.KEY_HOST_TOKEN, hostToken)
+                    putInt(SlotProtocol.KEY_DISPLAY_ID, displayId)
+                    putInt(SlotProtocol.KEY_WIDTH, width)
+                    putInt(SlotProtocol.KEY_HEIGHT, height)
+                    putInt(SlotProtocol.KEY_FPS_MS, fpsMs)
+                    putBoolean(SlotProtocol.KEY_LIGHT_CANVAS, lightCanvas)
+                    putInt(SlotProtocol.KEY_PANE_WIDTH_DP, paneWidthDp)
+                }
+            })
+        } catch (_: Throwable) {}
+    }
+
+    fun syncLiveTabSurfaces(specs: List<SurfaceAttachSpec>, fpsMs: Int, lightCanvas: Boolean = false) {
+        val nextIds = specs.map { it.accountId }.toSet()
+        activeVisibleAccountId = specs.firstOrNull()?.accountId.orEmpty()
+        for (existingId in visibleSurfaceRequests.keys.toList()) {
+            if (!nextIds.contains(existingId)) visibleSurfaceRequests.remove(existingId)
+        }
+        // Detach & throttle every running account not in the active 1/2/6 grid (zero reload!)
+        for ((id, otherRt) in workers.entries) {
+            if (nextIds.contains(id) || otherRt.slotIndex !in 1..MAX_WORKER_SLOTS) continue
+            val m = slotConns[otherRt.slotIndex]?.serviceMessenger ?: continue
+            if (!m.binder.isBinderAlive) continue
+            try {
+                m.send(Message.obtain(null, SlotProtocol.CMD_DETACH_SURFACE).apply {
+                    replyTo = serviceMessenger
+                    data = Bundle().apply { putString(SlotProtocol.KEY_ACCOUNT_ID, id) }
+                })
+            } catch (_: Throwable) {}
+        }
+        for (spec in specs) {
+            val req = PendingSurfaceRequest(
+                spec.accountId, spec.hostToken, spec.displayId,
+                spec.width, spec.height, fpsMs, lightCanvas, spec.paneWidthDp
+            )
+            visibleSurfaceRequests[spec.accountId] = req
+            val rt = workers[spec.accountId]
+            if (rt != null && rt.slotIndex in 1..MAX_WORKER_SLOTS && rt.status in listOf("LOGGING_IN", "RUNNING", "TRANSFERRING")) {
+                sendSurfaceAttachToWorker(
+                    spec.accountId, rt.slotIndex, spec.hostToken, spec.displayId,
+                    spec.width, spec.height, fpsMs, lightCanvas, spec.paneWidthDp
+                )
+            }
+        }
+    }
+
+    fun detachAllLiveTabSurfaces() {
+        syncLiveTabSurfaces(emptyList(), 220, true)
+    }
+
+    fun attachLiveTabSurface(accountId: String, hostToken: IBinder, displayId: Int, width: Int, height: Int) {
+        syncLiveTabSurfaces(listOf(SurfaceAttachSpec(accountId, hostToken, displayId, width, height, 0)), 33, false)
+    }
+
+    fun detachLiveTabSurface(accountId: String) {
+        if (accountId.isBlank()) return
+        val rt = workers[accountId] ?: return
+        if (rt.slotIndex !in 1..MAX_WORKER_SLOTS) return
+        val m = slotConns[rt.slotIndex]?.serviceMessenger ?: return
+        if (!m.binder.isBinderAlive) return
+        try {
+            m.send(Message.obtain(null, SlotProtocol.CMD_DETACH_SURFACE).apply {
+                replyTo = serviceMessenger
+                data = Bundle().apply { putString(SlotProtocol.KEY_ACCOUNT_ID, accountId) }
+            })
+        } catch (_: Throwable) {}
+    }
+
+    fun quickToggleAccountAuto(accountId: String): Boolean {
+        val acc = store.getAccount(accountId) ?: return false
+        val nextOn = !acc.autoConfig.on
+        store.upsertAccount(JSONObject().put("id", accountId).put("autoConfig", JSONObject().put("on", nextOn)))
+        val rt = workers[accountId]
+        if (rt != null && rt.slotIndex in 1..MAX_WORKER_SLOTS && rt.status in listOf("RUNNING", "LOGGING_IN", "TRANSFERRING")) {
+            val m = slotConns[rt.slotIndex]?.serviceMessenger
+            if (m != null && m.binder.isBinderAlive) {
+                try {
+                    val freshAcc = store.getAccount(accountId) ?: acc
+                    m.send(Message.obtain(null, SlotProtocol.CMD_PUSH_AUTO).apply {
+                        replyTo = serviceMessenger
+                        data = Bundle().apply {
+                            putString(SlotProtocol.KEY_ACCOUNT_ID, accountId)
+                            putString(SlotProtocol.KEY_AUTO_CONFIG, buildAutoConfigJson(freshAcc, rt).toString())
+                            putBoolean(SlotProtocol.KEY_IMMEDIATE, true)
+                        }
+                    })
+                } catch (_: Throwable) {}
+            }
+        }
+        emitState()
+        return nextOn
+    }
+
     suspend fun openVisibleInspector(accountId: String) {
         val acc = store.getAccount(accountId) ?: throw IllegalArgumentException("Không tìm thấy tài khoản")
+        // v2: On Android 11+ switch straight to live embedded tab inside MainActivity (0 reload, no :inspect process!)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && onFocusLiveTabRequested != null) {
+            mainHandler.post { onFocusLiveTabRequested?.invoke(accountId) }
+            logMsg(accountId, "⚡ Chuyển trực tiếp sang Tab [${acc.charName.ifBlank { acc.username }}] (0 reload)")
+            return
+        }
         if (!openingInspectIds.add(accountId)) return
         val rt = runtimeFor(accountId)
         var wasRunning = false
@@ -2184,6 +2383,12 @@ class CoordinatorService : Service() {
         try {
             // Non-blocking periodic mail transfer so a single mail scan never stalls scheduler/login polling
             val now = System.currentTimeMillis()
+            if (now - lastWakeRenewAt >= 6 * 3600_000L &&
+                workers.values.any { it.status in listOf("RUNNING", "LOGGING_IN", "TRANSFERRING") }
+            ) {
+                lastWakeRenewAt = now
+                acquireWakeLocks()
+            }
             // Recover accounts stuck in PAUSED_VISIBLE if OS killed :inspect process while backgrounded
             val pausedVis = workers.values.filter {
                 it.status == "PAUSED_VISIBLE" && it.inspectOpenedAt > 0L && (now - it.inspectOpenedAt) >= 8000L

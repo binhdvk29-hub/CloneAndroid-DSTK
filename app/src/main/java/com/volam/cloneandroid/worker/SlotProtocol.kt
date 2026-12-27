@@ -15,6 +15,9 @@ object SlotProtocol {
     const val CMD_RELOAD = 11
     const val CMD_SEND_GOLD_MAIL = 12
     const val CMD_VUOT_AI_ACTION = 13
+    const val CMD_ATTACH_SURFACE = 14
+    const val CMD_DETACH_SURFACE = 15
+    const val CMD_SET_RENDER_MODE = 16
 
     // SlotWorker -> Coordinator
     const val EVT_STATUS = 101
@@ -26,6 +29,7 @@ object SlotProtocol {
     const val EVT_INSPECT_SESSION = 107
     const val EVT_STOPPED = 108
     const val EVT_VUOT_AI_RESULT = 109
+    const val EVT_SURFACE_PACKAGE = 110
 
     const val KEY_ACCOUNT_ID = "accountId"
     const val KEY_USERNAME = "username"
@@ -72,4 +76,12 @@ object SlotProtocol {
     const val KEY_SESSION_JSON = "sessionJson"
     const val KEY_VUOT_AI_OP = "vuotAiOp"
     const val KEY_VUOT_AI_PAYLOAD = "vuotAiPayload"
+    const val KEY_HOST_TOKEN = "hostToken"
+    const val KEY_DISPLAY_ID = "displayId"
+    const val KEY_WIDTH = "width"
+    const val KEY_HEIGHT = "height"
+    const val KEY_ACTIVE_VISIBLE = "activeVisible"
+    const val KEY_SURFACE_PACKAGE = "surfacePackage"
+    const val KEY_PANE_WIDTH_DP = "paneWidthDp"
+    const val KEY_PROFILE_FALLBACK = "profileFallback"
 }

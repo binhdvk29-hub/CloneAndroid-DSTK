@@ -2502,6 +2502,20 @@ document.getElementById('accountsTbody').addEventListener('dblclick', (ev) => {
   if (tr) openVisibleForRow(tr);
 });
 
+window.__selectAccountFromNative = function (nextId) {
+  if (!nextId || !Array.isArray(state.accounts)) return false;
+  const acc = state.accounts.find((a) => a.id === nextId);
+  if (!acc) return false;
+  if (nextId !== selId) {
+    flushAutoSaveIfDirty();
+    selId = nextId;
+    resetDraftForAccount(acc);
+    renderTableAndSummary();
+    renderActiveTab(true);
+  }
+  return true;
+};
+
 (function initRowPointerReorder() {
   const tbody = document.getElementById('accountsTbody');
   if (!tbody) return;

@@ -581,7 +581,7 @@ class ShiftSchedulerAndStoreTest {
             disableCanvasRender = true,
             sessionSnapshot = null
         )
-        assertTrue(preload.contains("devicePixelRatio"))
+        assertTrue(preload.contains("window.__VLM_SKIP_DRAW__ === true && !window.__vlmOrbitSpyActive"))
         assertTrue(preload.contains("indexOf('webgl') >= 0"))
         assertTrue(preload.contains("window.Audio = function"))
         assertTrue(preload.contains("__vlmLowRamStyle"))
@@ -590,7 +590,7 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(preload.contains("__VLM_SKIP_DRAW__"))
         assertTrue(preload.contains("Math.min(Math.max(0, elapsed), 155)"))
         assertTrue(preload.contains("[native code]"))
-        assertTrue(preload.contains("cv.width > 240"))
+        assertTrue(preload.contains("this.canvas.width > 240"))
         assertFalse(preload.contains("ctx.fillText = noop;"))
 
         // AutoConfig defaults to FAST and persists TURBO cleanly
@@ -1606,8 +1606,26 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(gpKtSrc.contains("getHkmpShardSnapshot") && gpKtSrc.contains("packHkmpShards") && gpKtSrc.contains("unpackHkmpShards"))
             assertTrue(gpKtSrc.contains("tradeApiAnchorV622") && gpKtSrc.contains("status: response.status"))
             assertTrue(gpKtSrc.contains("nc(true)") && gpKtSrc.contains("inTown:") && gpKtSrc.contains("__VLM_VA_HOLD_UNTIL__") && gpKtSrc.contains("fanAngles") && gpKtSrc.contains("<= 0.35") && gpKtSrc.contains("SK_1X_IDS") && gpKtSrc.contains("SK_3X_IDS") && gpKtSrc.contains("isSafe1x") && gpKtSrc.contains("vaHoldSince") && gpKtSrc.contains("__vlmApplyMainSkill"))
-            assertTrue(gpKtSrc.contains("__vlmRestoreVuotAiState") && gpKtSrc.contains("vlm_va_orig_v1_") && gpKtSrc.contains("restoreIfNeeded"))
+        assertTrue(gpKtSrc.contains("__vlmRestoreVuotAiState") && gpKtSrc.contains("vlm_va_orig_v1_") && gpKtSrc.contains("restoreIfNeeded"))
             assertTrue(apJsText.contains("restoreIfNeeded()"))
+
+        // v2.0.0 3-phase assertions: SurfaceControlViewHost + 3-IP pooling + live tabs + OLED + self-heal
+        assertEquals(14, com.volam.cloneandroid.worker.SlotProtocol.CMD_ATTACH_SURFACE)
+        assertEquals(15, com.volam.cloneandroid.worker.SlotProtocol.CMD_DETACH_SURFACE)
+        assertEquals(16, com.volam.cloneandroid.worker.SlotProtocol.CMD_SET_RENDER_MODE)
+        assertEquals(110, com.volam.cloneandroid.worker.SlotProtocol.EVT_SURFACE_PACKAGE)
+        val preloadJs = com.volam.cloneandroid.inject.JsScripts.buildPreloadScript()
+        assertTrue(preloadJs.contains("window.__pcSetRenderMode"))
+        val workerV2Src = listOf(
+            File("app/src/main/java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt"),
+            File("src/main/java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt")
+        ).first { it.exists() }.readText(Charsets.UTF_8)
+        assertTrue(workerV2Src.contains("SurfaceControlViewHost") && workerV2Src.contains("onRenderProcessGone") && workerV2Src.contains("applyRenderMode"))
+        val mainActSrc = listOf(
+            File("app/src/main/java/com/volam/cloneandroid/ui/MainActivity.kt"),
+            File("src/main/java/com/volam/cloneandroid/ui/MainActivity.kt")
+        ).first { it.exists() }.readText(Charsets.UTF_8)
+        assertTrue(mainActSrc.contains("setChildSurfacePackage") && mainActSrc.contains("oledOverlay") && mainActSrc.contains("drawerPanel"))
             assertTrue(apJsText.contains("live.vaPreparing") && apJsText.contains("vlm_tower_daily_v1"))
             assertEquals(500, com.volam.cloneandroid.data.AutoConfig().towerDailyLimit)
             assertEquals("farm", com.volam.cloneandroid.data.AutoConfig().towerAfterLimitMode)
@@ -1774,5 +1792,31 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(srvKt.contains("/api/vuotai/recall"))
         assertTrue(uiHtml.contains("body.compact-settings #listWrap"))
         assertTrue(uiJs.contains("compactSettings") && uiJs.contains("inspectAcc") && uiJs.contains("vaBtnJoinCode") && uiJs.contains("vaBtnBegin") && uiJs.contains("vaBtnRecall") && uiJs.contains("Chưa vào phòng") && uiJs.contains("aTowerDailyLimit") && !uiJs.contains("rt.mapName"))
+    }
+
+    @Test
+    fun v2LiveGridAndDisplayHardeningChecks() {
+        val base = listOf(File("app/src/main"), File("src/main")).first { it.exists() }
+        val protoKt = File(base, "java/com/volam/cloneandroid/worker/SlotProtocol.kt").readText(Charsets.UTF_8)
+        val jsKt = File(base, "java/com/volam/cloneandroid/inject/JsScripts.kt").readText(Charsets.UTF_8)
+        val workerKt = File(base, "java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
+        val coordKt = File(base, "java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
+        val mainKt = File(base, "java/com/volam/cloneandroid/ui/MainActivity.kt").readText(Charsets.UTF_8)
+        val uiJs = File(base, "assets/ui/app.js").readText(Charsets.UTF_8)
+
+        assertTrue(protoKt.contains("KEY_PANE_WIDTH_DP") && protoKt.contains("KEY_PROFILE_FALLBACK"))
+        assertTrue(jsKt.contains("window.__VLM_SKIP_DRAW__ === true && !window.__vlmOrbitSpyActive"))
+        assertTrue(jsKt.contains("paneWidthDp") && jsKt.contains("__vlm_live_fit_css"))
+        assertFalse(jsKt.contains("createLinearGradient = function ()"))
+        assertFalse(jsKt.contains("Object.defineProperty(window, 'devicePixelRatio'"))
+        assertTrue(workerKt.contains("ContextThemeWrapper") && workerKt.contains("relayout(w, h)"))
+        assertTrue(workerKt.contains("lastAttachedSurface") && workerKt.contains("KEY_PROFILE_FALLBACK"))
+        assertFalse(workerKt.contains("if (IMAGE_EXT_REGEX.matches(urlStr))"))
+        assertTrue(coordKt.contains("fun syncLiveTabSurfaces") && coordKt.contains("fun detachAllLiveTabSurfaces"))
+        assertTrue(coordKt.contains("SurfacePackage)?.release()") && coordKt.contains("lastWakeRenewAt"))
+        assertTrue(mainKt.contains("listOf(1, 2, 6)") && mainKt.contains("activeIpGroupId"))
+        assertTrue(mainKt.contains("setSystemGestureExclusionRects") && mainKt.contains("__selectAccountFromNative"))
+        assertTrue(mainKt.contains("sp.release()") && mainKt.contains("Android 10"))
+        assertTrue(uiJs.contains("window.__selectAccountFromNative = function"))
     }
 }

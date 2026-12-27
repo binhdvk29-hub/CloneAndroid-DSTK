@@ -8,6 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +20,15 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Display
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.SurfaceControlViewHost
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
@@ -25,9 +39,21 @@ import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.volam.cloneandroid.core.CoordinatorService
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : Activity() {
 
@@ -38,16 +64,77 @@ class MainActivity : Activity() {
         var activeInstance: java.lang.ref.WeakReference<MainActivity>? = null
     }
 
+    private class PaneHolder(
+        val accountId: String,
+        val container: FrameLayout,
+        val surfaceView: SurfaceView,
+        val touchShield: View,
+        val headerTitle: TextView,
+        val btnAuto: Button,
+        val btnZoom: Button,
+        val placeholderBox: LinearLayout,
+        val placeholderTitle: TextView,
+        val placeholderSub: TextView,
+        val placeholderRunBtn: Button,
+        val placeholderFallbackBtn: Button,
+        var surfaceReady: Boolean = false,
+        var surfaceW: Int = 360,
+        var surfaceH: Int = 480,
+        var hasLivePackage: Boolean = false,
+        var lastTapAt: Long = 0L
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var webView: WebView? = null
-    private var bgReleaseRunnable: Runnable? = null
+    private var rootFrame: FrameLayout? = null
+    private var mainColumn: LinearLayout? = null
+    private var modeBtns = HashMap<Int, Button>()
+    private var ipGroupScroll: HorizontalScrollView? = null
+    private var ipGroupRow: LinearLayout? = null
+    private var statusBadge: TextView? = null
+    private var knbBadge: TextView? = null
+    private var panesHost: LinearLayout? = null
+    private var bottomTabsScroll: HorizontalScrollView? = null
+    private var bottomTabsRow: LinearLayout? = null
+    private var edgeHandle: TextView? = null
+    private var drawerPanel: LinearLayout? = null
+    private var drawerHeader: LinearLayout? = null
+    private var drawerTitle: TextView? = null
+    private var drawerBackdrop: View? = null
+    private var drawerWebView: WebView? = null
+    private var drawerWebLoaded: Boolean = false
+    private var pendingDrawerAccId: String = ""
+    private var oledOverlay: FrameLayout? = null
+    private var oledClockTxt: TextView? = null
+    private var oledStatusTxt: TextView? = null
+
+    private val panes = LinkedHashMap<String, PaneHolder>()
+    private var viewMode: Int = 2 // 1 | 2 (same IP pair) | 6
+    private var activeIpGroupId: String = ""
+    private var selectedAccountId: String = ""
+    private var drawerOpen: Boolean = false
+    private var oledOpen: Boolean = false
+    private var activityResumed: Boolean = false
+    private var lastGridSig: String = ""
+    private var lastIpRowSig: String = ""
+    private var lastBottomTabsSig: String = ""
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var pendingExportContent: String? = null
+    private var bgReleaseRunnable: Runnable? = null
+    private var syncSurfacesRunnable: Runnable? = null
 
     private val exitReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == CoordinatorService.ACTION_EXIT_UI) {
                 finishAndRemoveTask()
+            }
+        }
+    }
+
+    private val uiRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (!isFinishing && !isDestroyed) {
+                refreshLiveChrome()
+                mainHandler.postDelayed(this, 1500L)
             }
         }
     }
@@ -99,12 +186,29 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun setScreenDimMode(enabled: Boolean): Boolean {
-            runOnUiThread {
-                applyScreenDim(enabled)
-            }
+            runOnUiThread { setOledOverlayVisible(enabled) }
             return true
         }
     }
+
+    private fun dp(v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun pxToDp(px: Int): Int {
+        val d = resources.displayMetrics.density.coerceAtLeast(1f)
+        return (px / d).toInt()
+    }
+
+    private fun roundedBg(fillHex: String, strokeHex: String? = null, strokeDp: Int = 1, radiusDp: Int = 8): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(Color.parseColor(fillHex))
+            cornerRadius = dp(radiusDp).toFloat()
+            if (strokeHex != null) setStroke(dp(strokeDp), Color.parseColor(strokeHex))
+        }
+
+    private fun isLandscapeWide(): Boolean =
+        resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+            resources.configuration.smallestScreenWidthDp >= 600
 
     private fun applyScreenDim(enabled: Boolean) {
         try {
@@ -139,16 +243,444 @@ class MainActivity : Activity() {
         }
 
         ContextCompat.startForegroundService(this, Intent(this, CoordinatorService::class.java))
-        attachDashboardWebView()
+        buildShellUi()
+        bindCoordinatorCallbacks()
+        refreshLiveChrome()
+
+        mainHandler.postDelayed({
+            val cnt = CoordinatorService.instance?.store?.listAccounts()?.size ?: 0
+            if (cnt == 0 && !drawerOpen && !isFinishing) {
+                setDrawerVisible(true)
+            }
+        }, 650L)
+    }
+
+    private fun buildShellUi() {
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0d1117"))
+        }
+        rootFrame = root
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        mainColumn = col
+
+        // 1. Ultra-slim Top Bar (~38dp): ☰ | [1][2][6] + IP pairs | ON | KNB | 🌑
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#161b22"))
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val btnMenu = Button(this).apply {
+            text = "☰"
+            textSize = 14f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = roundedBg("#1f6feb", "#388bfd", 1, 6)
+            setPadding(dp(9), dp(2), dp(9), dp(2))
+            minHeight = dp(30)
+            minimumHeight = dp(30)
+            minWidth = dp(32)
+            minimumWidth = dp(32)
+            setOnClickListener { openDrawerFor(selectedAccountId) }
+        }
+        topBar.addView(btnMenu)
+
+        // Segmented 1 - 2 - 6 selector
+        val segWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg("#0d1117", "#30363d", 1, 6)
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(6) }
+        }
+        listOf(1, 2, 6).forEach { mode ->
+            val b = Button(this).apply {
+                text = mode.toString()
+                textSize = 11.5f
+                isAllCaps = false
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(10), dp(2), dp(10), dp(2))
+                minHeight = dp(26)
+                minimumHeight = dp(26)
+                minWidth = dp(30)
+                minimumWidth = dp(30)
+                setOnClickListener { switchViewMode(mode) }
+            }
+            modeBtns[mode] = b
+            segWrap.addView(b)
+        }
+        topBar.addView(segWrap)
+
+        // Dynamic IP-group selector (visible only when viewMode == 2)
+        val ipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = dp(6)
+                rightMargin = dp(4)
+            }
+        }
+        val ipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        ipScroll.addView(ipRow)
+        ipGroupScroll = ipScroll
+        ipGroupRow = ipRow
+        topBar.addView(ipScroll)
+
+        val statusTxt = TextView(this).apply {
+            text = "0/0"
+            setTextColor(Color.parseColor("#e6edf3"))
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(4), 0, dp(6), 0)
+        }
+        statusBadge = statusTxt
+        val knbTxt = TextView(this).apply {
+            text = "+0"
+            setTextColor(Color.parseColor("#3fb950"))
+            textSize = 11f
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(0, 0, dp(6), 0)
+        }
+        knbBadge = knbTxt
+        val btnOled = Button(this).apply {
+            text = "🌑"
+            textSize = 12f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#e6edf3"))
+            background = roundedBg("#21262d", "#30363d", 1, 6)
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            minHeight = dp(30)
+            minimumHeight = dp(30)
+            minWidth = dp(32)
+            minimumWidth = dp(32)
+            setOnClickListener { setOledOverlayVisible(true) }
+        }
+        topBar.addView(statusTxt)
+        topBar.addView(knbTxt)
+        topBar.addView(btnOled)
+        col.addView(topBar)
+
+        // Subtle divider
+        col.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor("#30363d"))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+        })
+
+        // 2. Full-Space Live Game Grid Host (1 / 2 / 6 panes)
+        val gridHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0d1117"))
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        panesHost = gridHost
+        col.addView(gridHost)
+
+        // 3. Ultra-slim Bottom 6-Tab Switcher (VISIBLE only in mode 1)
+        val bScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#0f141a"))
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val bRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        bScroll.addView(bRow)
+        bottomTabsScroll = bScroll
+        bottomTabsRow = bRow
+        col.addView(bScroll)
+
+        root.addView(col)
+
+        // 4. Left-Edge Visible Handle Pill (❯) with System Gesture Exclusion (never fights Android Back!)
+        val handle = TextView(this).apply {
+            text = "❯"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#E61f6feb"))
+                cornerRadii = floatArrayOf(0f, 0f, dp(12).toFloat(), dp(12).toFloat(), dp(12).toFloat(), dp(12).toFloat(), 0f, 0f)
+                setStroke(dp(1), Color.parseColor("#388bfd"))
+            }
+            elevation = dp(12).toFloat()
+            translationZ = dp(12).toFloat()
+            layoutParams = FrameLayout.LayoutParams(dp(22), dp(92), Gravity.START or Gravity.CENTER_VERTICAL)
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && v.width > 0 && v.height > 0) {
+                    ViewCompat.setSystemGestureExclusionRects(v, listOf(Rect(0, 0, v.width, v.height)))
+                }
+            }
+            var downX = 0f
+            var swiped = false
+            setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = ev.rawX
+                        swiped = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (!swiped && ev.rawX - downX > dp(24)) {
+                            swiped = true
+                            openDrawerFor(selectedAccountId)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!swiped) {
+                            v.performClick()
+                            openDrawerFor(selectedAccountId)
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        edgeHandle = handle
+        root.addView(handle)
+
+        // 5. Left Slide-Over Drawer Backdrop & Drawer (elevated above SurfaceViews!)
+        val backdrop = View(this).apply {
+            setBackgroundColor(Color.parseColor("#88000000"))
+            visibility = View.GONE
+            elevation = dp(14).toFloat()
+            translationZ = dp(14).toFloat()
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setOnClickListener { setDrawerVisible(false) }
+        }
+        drawerBackdrop = backdrop
+        root.addView(backdrop)
+
+        val drawer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#161b22"))
+            elevation = dp(16).toFloat()
+            translationZ = dp(16).toFloat()
+            layoutParams = FrameLayout.LayoutParams(
+                computeDrawerWidthPx(),
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.START
+            )
+        }
+        val dHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0f141a"))
+            setPadding(dp(10), dp(7), dp(8), dp(7))
+            var dDownX = 0f
+            setOnTouchListener { _, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { dDownX = ev.rawX; false }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (dDownX - ev.rawX > dp(36)) {
+                            setDrawerVisible(false)
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
+        }
+        val dTitle = TextView(this).apply {
+            text = "⚙ Setting · Tất cả 9 Tab"
+            setTextColor(Color.parseColor("#e6edf3"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnClose = Button(this).apply {
+            text = "❮ Đóng"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#e6edf3"))
+            background = roundedBg("#21262d", "#30363d", 1, 6)
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+            minHeight = dp(30)
+            minimumHeight = dp(30)
+            minWidth = 0
+            minimumWidth = 0
+            setOnClickListener { setDrawerVisible(false) }
+        }
+        drawerHeader = dHeader
+        drawerTitle = dTitle
+        dHeader.addView(dTitle)
+        dHeader.addView(btnClose)
+        drawer.addView(dHeader)
+        drawer.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor("#1f6feb"))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2))
+        })
+        drawerPanel = drawer
+        root.addView(drawer)
+
+        // 6. Native OLED Black Screen Overlay (stops GPU rendering of all panes while active!)
+        val oled = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            elevation = dp(24).toFloat()
+            translationZ = dp(24).toFloat()
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setOnClickListener { setOledOverlayVisible(false) }
+        }
+        val oledInner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        }
+        val oClock = TextView(this).apply {
+            text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            setTextColor(Color.parseColor("#a3b18a"))
+            textSize = 42f
+            setTypeface(Typeface.MONOSPACE, Typeface.NORMAL)
+            gravity = Gravity.CENTER
+        }
+        val oSub = TextView(this).apply {
+            text = "Chế độ OLED chống burn-in · 6 tab vẫn chạy Auto & Proxy"
+            setTextColor(Color.parseColor("#6e7681"))
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(16))
+        }
+        val oStatus = TextView(this).apply {
+            text = ""
+            setTextColor(Color.parseColor("#8b949e"))
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+        }
+        val oWake = TextView(this).apply {
+            text = "Chạm bất kỳ đâu để bật sáng màn hình"
+            setTextColor(Color.parseColor("#484f58"))
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(22), 0, 0)
+        }
+        oledClockTxt = oClock
+        oledStatusTxt = oStatus
+        oledInner.addView(oClock)
+        oledInner.addView(oSub)
+        oledInner.addView(oStatus)
+        oledInner.addView(oWake)
+        oled.addView(oledInner)
+        oledOverlay = oled
+        root.addView(oled)
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
+            insets
+        }
+        setContentView(root)
+        ViewCompat.requestApplyInsets(root)
+        updateModeButtonStyles()
+    }
+
+    private fun computeDrawerWidthPx(): Int =
+        minOf(dp(440), (resources.displayMetrics.widthPixels * 0.90f).toInt().coerceAtLeast(dp(280)))
+
+    private fun updateModeButtonStyles() {
+        modeBtns.forEach { (m, btn) ->
+            val active = m == viewMode
+            btn.setTextColor(Color.parseColor(if (active) "#ffffff" else "#8b949e"))
+            btn.background = if (active) roundedBg("#1f6feb", null, 0, 5) else null
+        }
+        ipGroupScroll?.visibility = if (viewMode == 2) View.VISIBLE else View.GONE
+        bottomTabsScroll?.visibility = if (viewMode == 1) View.VISIBLE else View.GONE
+    }
+
+    private fun switchViewMode(mode: Int) {
+        if (mode !in listOf(1, 2, 6)) return
+        viewMode = mode
+        if (mode == 2) {
+            val acc = CoordinatorService.instance?.store?.getAccount(selectedAccountId)
+            if (acc != null && acc.proxyGroupId.isNotBlank()) {
+                activeIpGroupId = acc.proxyGroupId
+            }
+        }
+        lastGridSig = ""
+        lastIpRowSig = ""
+        updateModeButtonStyles()
+        refreshLiveChrome()
+        scheduleSurfaceSync(immediate = false)
+    }
+
+    private fun openDrawerFor(accId: String) {
+        if (accId.isNotBlank()) {
+            selectedAccountId = accId
+            pendingDrawerAccId = accId
+        }
+        setDrawerVisible(true)
+        syncDrawerSelectedAccount(selectedAccountId)
+    }
+
+    private fun syncDrawerSelectedAccount(accId: String) {
+        if (accId.isBlank()) return
+        val acc = CoordinatorService.instance?.store?.getAccount(accId)
+        drawerTitle?.text = "⚙ Setting · ${acc?.charName?.ifBlank { acc.username } ?: "Clone"}"
+        val wv = drawerWebView ?: return
+        val quoted = JSONObject.quote(accId)
+        wv.post {
+            try {
+                wv.evaluateJavascript("try{window.__selectAccountFromNative&&window.__selectAccountFromNative($quoted);}catch(e){}", null)
+            } catch (_: Throwable) {}
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun attachDashboardWebView() {
-        if (webView != null) return
+    private fun ensureDrawerWebViewLoaded() {
+        if (drawerWebLoaded && drawerWebView != null) return
+        val drawer = drawerPanel ?: return
         val wv = WebView(this).apply {
-            layoutParams = ViewGroup.LayoutParams(
+            layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+                0,
+                1f
             )
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -157,7 +689,15 @@ class MainActivity : Activity() {
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
             addJavascriptInterface(NativeUiBridge(), "__androidNativeUi")
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    val id = pendingDrawerAccId.ifBlank { selectedAccountId }
+                    if (id.isNotBlank()) {
+                        mainHandler.postDelayed({ syncDrawerSelectedAccount(id) }, 220L)
+                    }
+                }
+            }
             webChromeClient = object : WebChromeClient() {
                 override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
                     android.app.AlertDialog.Builder(this@MainActivity)
@@ -179,11 +719,7 @@ class MainActivity : Activity() {
                 }
 
                 override fun onJsPrompt(
-                    view: WebView?,
-                    url: String?,
-                    message: String?,
-                    defaultValue: String?,
-                    result: JsPromptResult?
+                    view: WebView?, url: String?, message: String?, defaultValue: String?, result: JsPromptResult?
                 ): Boolean {
                     result?.cancel()
                     return true
@@ -215,17 +751,17 @@ class MainActivity : Activity() {
                 }
             }
         }
-
-        setContentView(wv)
-        webView = wv
-
+        drawer.addView(wv)
+        drawerWebView = wv
+        drawerWebLoaded = true
         val port = CoordinatorService.instance?.store?.getSettings()?.port ?: 8798
-        wv.postDelayed({ wv.loadUrl("http://127.0.0.1:$port") }, 300L)
+        wv.postDelayed({ wv.loadUrl("http://127.0.0.1:$port") }, 120L)
     }
 
-    private fun releaseDashboardWebView() {
-        val wv = webView ?: return
-        webView = null
+    private fun releaseDrawerWebView() {
+        val wv = drawerWebView ?: return
+        drawerWebView = null
+        drawerWebLoaded = false
         try {
             wv.evaluateJavascript("(function(){try{if(window.__es)window.__es.close();}catch(e){}})();", null)
             wv.stopLoading()
@@ -235,7 +771,589 @@ class MainActivity : Activity() {
             wv.removeAllViews()
             wv.destroy()
         } catch (_: Throwable) {}
-        System.gc()
+    }
+
+    private fun setDrawerVisible(show: Boolean) {
+        drawerOpen = show
+        if (show) ensureDrawerWebViewLoaded()
+        drawerPanel?.layoutParams = (drawerPanel?.layoutParams as? FrameLayout.LayoutParams)?.apply {
+            width = computeDrawerWidthPx()
+        }
+        drawerPanel?.visibility = if (show) View.VISIBLE else View.GONE
+        drawerBackdrop?.visibility = if (show) View.VISIBLE else View.GONE
+        edgeHandle?.visibility = if (show) View.GONE else View.VISIBLE
+    }
+
+    private fun setOledOverlayVisible(show: Boolean) {
+        oledOpen = show
+        oledOverlay?.visibility = if (show) View.VISIBLE else View.GONE
+        applyScreenDim(show)
+        if (show) {
+            updateOledOverlayText()
+            // Immediately pause GPU rendering of all live panes while OLED is on
+            CoordinatorService.instance?.detachAllLiveTabSurfaces()
+            panes.values.forEach { it.hasLivePackage = false }
+        } else {
+            scheduleSurfaceSync(immediate = true)
+        }
+    }
+
+    private fun updateOledOverlayText() {
+        oledClockTxt?.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val snap = try { CoordinatorService.instance?.getDashboardSnapshot() } catch (_: Throwable) { null } ?: return
+        val accs = snap.optJSONArray("accounts") ?: JSONArray()
+        val lines = mutableListOf<String>()
+        for (i in 0 until accs.length()) {
+            val a = accs.optJSONObject(i) ?: continue
+            val rt = a.optJSONObject("runtime")
+            val name = a.optString("charName").ifBlank { a.optString("username") }
+            val st = rt?.optString("status") ?: "STOPPED"
+            val act = rt?.optString("actionStatus").orEmpty().take(24)
+            val dot = if (st == "RUNNING") "●" else if (st == "LOGGING_IN") "◐" else "○"
+            lines.add("$dot $name: ${act.ifBlank { st }}")
+        }
+        oledStatusTxt?.text = lines.joinToString("\n")
+    }
+
+    private fun bindCoordinatorCallbacks() {
+        val coord = CoordinatorService.instance ?: return
+        coord.onFocusLiveTabRequested = { accId ->
+            setDrawerVisible(false)
+            selectedAccountId = accId
+            val acc = coord.store.getAccount(accId)
+            if (viewMode == 2 && acc != null && acc.proxyGroupId.isNotBlank()) {
+                activeIpGroupId = acc.proxyGroupId
+            }
+            lastGridSig = ""
+            refreshLiveChrome()
+            scheduleSurfaceSync(immediate = false)
+        }
+        coord.onSurfacePackageReady = { accId, pkg, _, _ ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val sp = pkg as? SurfaceControlViewHost.SurfacePackage
+                val holder = panes[accId]
+                if (holder != null && holder.surfaceReady && !oledOpen && sp != null) {
+                    try {
+                        holder.surfaceView.setChildSurfacePackage(sp)
+                        holder.hasLivePackage = true
+                        holder.placeholderBox.visibility = View.GONE
+                    } catch (_: Throwable) {
+                        try { sp.release() } catch (_: Throwable) {}
+                    }
+                } else if (sp != null) {
+                    try { sp.release() } catch (_: Throwable) {}
+                }
+            }
+        }
+    }
+
+    private fun scheduleSurfaceSync(immediate: Boolean = false) {
+        syncSurfacesRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable { performSurfaceSyncNow() }
+        syncSurfacesRunnable = r
+        if (immediate) mainHandler.post(r) else mainHandler.postDelayed(r, 80L)
+    }
+
+    private fun performSurfaceSyncNow() {
+        val coord = CoordinatorService.instance ?: return
+        if (oledOpen || !activityResumed || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val specs = mutableListOf<CoordinatorService.SurfaceAttachSpec>()
+        for ((accId, holder) in panes) {
+            if (!holder.surfaceReady) continue
+            val token = holder.surfaceView.hostToken ?: continue
+            val dispId = holder.surfaceView.display?.displayId ?: Display.DEFAULT_DISPLAY
+            val w = holder.surfaceW.coerceAtLeast(180)
+            val h = holder.surfaceH.coerceAtLeast(180)
+            specs.add(CoordinatorService.SurfaceAttachSpec(accId, token, dispId, w, h, pxToDp(w)))
+        }
+        val fpsMs = when (viewMode) {
+            1 -> 33
+            2 -> 45
+            else -> 80
+        }
+        coord.syncLiveTabSurfaces(specs, fpsMs, lightCanvas = false)
+    }
+
+    private fun pickVisibleAccounts(accs: JSONArray): List<JSONObject> {
+        val all = mutableListOf<JSONObject>()
+        for (i in 0 until accs.length()) accs.optJSONObject(i)?.let { all.add(it) }
+        if (all.isEmpty()) return emptyList()
+        return when (viewMode) {
+            1 -> listOf(all.find { it.optString("id") == selectedAccountId } ?: all.first())
+            2 -> {
+                val pair = all.filter { it.optString("proxyGroupId", "direct").ifBlank { "direct" } == activeIpGroupId }.take(2)
+                if (pair.isNotEmpty()) pair else all.take(2)
+            }
+            else -> all.take(6)
+        }
+    }
+
+    private fun createPaneHolder(accId: String): PaneHolder {
+        val container = FrameLayout(this).apply {
+            background = roundedBg("#0d1117", "#30363d", 1, 6)
+            clipToOutline = true
+        }
+        val sv = SurfaceView(this).apply {
+            setZOrderOnTop(false)
+            setZOrderMediaOverlay(false)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        container.addView(sv)
+
+        // Placeholder overlay while loading / stopped / API < 30
+        val ph = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#0d1117"))
+            setPadding(dp(8), dp(28), dp(8), dp(8))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        val phTitle = TextView(this).apply {
+            text = "Đang chờ..."
+            setTextColor(Color.parseColor("#e6edf3"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val phSub = TextView(this).apply {
+            text = ""
+            setTextColor(Color.parseColor("#8b949e"))
+            textSize = 10.5f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(8))
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val phRun = Button(this).apply {
+            text = "▶ Chạy"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = roundedBg("#238636", "#2ea043", 1, 6)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            minHeight = dp(30)
+            minimumHeight = dp(30)
+            minWidth = 0
+            minimumWidth = 0
+            setOnClickListener {
+                try {
+                    CoordinatorService.instance?.startAccount(accId, bypassStagger = true)
+                    scheduleSurfaceSync(immediate = false)
+                } catch (e: Throwable) {
+                    Toast.makeText(this@MainActivity, e.message ?: "Không thể chạy", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        val phFallback = Button(this).apply {
+            text = "👁 Xem (Android 10)"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = roundedBg("#1f6feb", "#388bfd", 1, 6)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            minHeight = dp(30)
+            minimumHeight = dp(30)
+            minWidth = 0
+            minimumWidth = 0
+            visibility = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+            setOnClickListener {
+                Thread {
+                    try {
+                        kotlinx.coroutines.runBlocking {
+                            CoordinatorService.instance?.openVisibleInspector(accId)
+                        }
+                    } catch (_: Throwable) {}
+                }.start()
+            }
+        }
+        ph.addView(phTitle)
+        ph.addView(phSub)
+        ph.addView(phRun)
+        ph.addView(phFallback)
+        container.addView(ph)
+
+        // Touch shield used in 6-pane mode: single tap selects, double tap zooms to mode 1
+        val shield = View(this).apply {
+            visibility = if (viewMode == 6) View.VISIBLE else View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        container.addView(shield)
+
+        // Slim top overlay bar per pane
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#CC161b22"))
+            setPadding(dp(6), dp(2), dp(4), dp(2))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
+        }
+        val hTitle = TextView(this).apply {
+            text = ""
+            setTextColor(Color.parseColor("#e6edf3"))
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val bAuto = Button(this).apply {
+            text = "🤖"
+            textSize = 10.5f
+            isAllCaps = false
+            background = roundedBg("#21262d", "#30363d", 1, 5)
+            setPadding(dp(5), dp(1), dp(5), dp(1))
+            minHeight = dp(24)
+            minimumHeight = dp(24)
+            minWidth = 0
+            minimumWidth = 0
+            setOnClickListener {
+                val on = CoordinatorService.instance?.quickToggleAccountAuto(accId) ?: false
+                Toast.makeText(this@MainActivity, if (on) "🤖 Bật Auto" else "⏸ Tạm tắt Auto", Toast.LENGTH_SHORT).show()
+                refreshLiveChrome()
+            }
+        }
+        val bCfg = Button(this).apply {
+            text = "⚙"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#e6edf3"))
+            background = roundedBg("#21262d", "#30363d", 1, 5)
+            setPadding(dp(5), dp(1), dp(5), dp(1))
+            minHeight = dp(24)
+            minimumHeight = dp(24)
+            minWidth = 0
+            minimumWidth = 0
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(3) }
+            setOnClickListener { openDrawerFor(accId) }
+        }
+        val bZoom = Button(this).apply {
+            text = if (viewMode == 1) "⊞" else "⛶"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#e6edf3"))
+            background = roundedBg("#21262d", "#30363d", 1, 5)
+            setPadding(dp(5), dp(1), dp(5), dp(1))
+            minHeight = dp(24)
+            minimumHeight = dp(24)
+            minWidth = 0
+            minimumWidth = 0
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(3) }
+            setOnClickListener {
+                selectedAccountId = accId
+                switchViewMode(if (viewMode == 1) 2 else 1)
+            }
+        }
+        bar.addView(hTitle)
+        bar.addView(bAuto)
+        bar.addView(bCfg)
+        bar.addView(bZoom)
+        container.addView(bar)
+
+        val holder = PaneHolder(accId, container, sv, shield, hTitle, bAuto, bZoom, ph, phTitle, phSub, phRun, phFallback)
+        shield.setOnClickListener {
+            val now = System.currentTimeMillis()
+            if (now - holder.lastTapAt < 350L) {
+                holder.lastTapAt = 0L
+                selectedAccountId = accId
+                switchViewMode(1)
+            } else {
+                holder.lastTapAt = now
+                selectedAccountId = accId
+                updatePaneSelectionBorders()
+            }
+        }
+        sv.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(surfaceHolder: SurfaceHolder) {
+                holder.surfaceReady = true
+                holder.surfaceW = sv.width.coerceAtLeast(180)
+                holder.surfaceH = sv.height.coerceAtLeast(180)
+                scheduleSurfaceSync(immediate = false)
+            }
+
+            override fun surfaceChanged(surfaceHolder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                holder.surfaceReady = true
+                holder.surfaceW = width.coerceAtLeast(180)
+                holder.surfaceH = height.coerceAtLeast(180)
+                scheduleSurfaceSync(immediate = false)
+            }
+
+            override fun surfaceDestroyed(surfaceHolder: SurfaceHolder) {
+                holder.surfaceReady = false
+                holder.hasLivePackage = false
+            }
+        })
+        return holder
+    }
+
+    private fun updatePaneSelectionBorders() {
+        panes.forEach { (id, h) ->
+            val sel = id == selectedAccountId
+            h.container.background = roundedBg("#0d1117", if (sel) "#388bfd" else "#30363d", if (sel) 2 else 1, 6)
+        }
+    }
+
+    private fun rebuildGrid(visible: List<JSONObject>) {
+        val host = panesHost ?: return
+        host.removeAllViews()
+        panes.clear()
+        if (visible.isEmpty()) {
+            val emptyTxt = TextView(this).apply {
+                text = "Chưa có tài khoản nào.\nBấm ☰ hoặc vuốt cạnh trái để thêm tài khoản."
+                setTextColor(Color.parseColor("#8b949e"))
+                textSize = 13f
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+            host.addView(emptyTxt)
+            return
+        }
+
+        val land = isLandscapeWide()
+        val holders = visible.map { obj ->
+            val id = obj.optString("id")
+            createPaneHolder(id).also { panes[id] = it }
+        }
+        val addRow = { rowItems: List<PaneHolder> ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                ).apply { bottomMargin = dp(2) }
+            }
+            rowItems.forEachIndexed { idx, h ->
+                h.container.layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
+                ).apply {
+                    if (idx < rowItems.size - 1) rightMargin = dp(2)
+                }
+                row.addView(h.container)
+            }
+            host.addView(row)
+        }
+
+        when {
+            viewMode == 1 || holders.size == 1 -> addRow(listOf(holders.first()))
+            viewMode == 2 -> {
+                if (land) {
+                    addRow(holders.take(2))
+                } else {
+                    holders.take(2).forEach { addRow(listOf(it)) }
+                }
+            }
+            else -> {
+                val perRow = if (land) 3 else 2
+                holders.chunked(perRow).forEach { addRow(it) }
+            }
+        }
+        updatePaneSelectionBorders()
+        scheduleSurfaceSync(immediate = false)
+    }
+
+    private fun refreshLiveChrome() {
+        val coord = CoordinatorService.instance
+        if (coord == null) {
+            statusBadge?.text = "..."
+            return
+        }
+        bindCoordinatorCallbacks()
+        val snap = try { coord.getDashboardSnapshot() } catch (_: Throwable) { return }
+        val accs = snap.optJSONArray("accounts") ?: JSONArray()
+        val pgs = snap.optJSONArray("proxyGroups") ?: JSONArray()
+        val qSum = snap.optJSONObject("queueSummary")
+        val online = qSum?.optInt("onlinePlayingCount", 0) ?: 0
+        val total = accs.length()
+        val netKnb = qSum?.optJSONObject("knbLedger")?.optJSONObject("totals")?.optInt("netKnbEst", 0) ?: 0
+
+        if (selectedAccountId.isEmpty() && total > 0) {
+            selectedAccountId = accs.optJSONObject(0)?.optString("id").orEmpty()
+        }
+        if (activeIpGroupId.isEmpty() && total > 0) {
+            activeIpGroupId = accs.optJSONObject(0)?.optString("proxyGroupId", "direct")?.ifBlank { "direct" } ?: "direct"
+        }
+
+        statusBadge?.text = "$online/$total"
+        knbBadge?.text = "${if (netKnb >= 0) "+" else ""}$netKnb"
+
+        // Update IP group selector buttons in mode 2
+        if (viewMode == 2) {
+            val ipSigBuilder = StringBuilder(activeIpGroupId).append('|')
+            for (i in 0 until pgs.length()) {
+                val g = pgs.optJSONObject(i) ?: continue
+                ipSigBuilder.append(g.optString("id")).append(':').append(g.optString("name")).append('|')
+            }
+            val ipSig = ipSigBuilder.toString()
+            if (ipSig != lastIpRowSig) {
+                lastIpRowSig = ipSig
+                val row = ipGroupRow
+                row?.removeAllViews()
+                for (i in 0 until pgs.length()) {
+                    val g = pgs.optJSONObject(i) ?: continue
+                    val gid = g.optString("id")
+                    val cnt = (0 until total).count { accs.optJSONObject(it)?.optString("proxyGroupId", "direct")?.ifBlank { "direct" } == gid }
+                    if (cnt == 0 && pgs.length() > 3) continue
+                    val active = gid == activeIpGroupId
+                    val btn = Button(this).apply {
+                        text = g.optString("name").substringBefore(" (").take(10)
+                        textSize = 10.5f
+                        isAllCaps = false
+                        setTextColor(Color.parseColor(if (active) "#ffffff" else "#8b949e"))
+                        background = roundedBg(if (active) "#1f6feb" else "#21262d", if (active) "#388bfd" else "#30363d", 1, 5)
+                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                        minHeight = dp(24)
+                        minimumHeight = dp(24)
+                        minWidth = 0
+                        minimumWidth = 0
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { rightMargin = dp(4) }
+                        setOnClickListener {
+                            activeIpGroupId = gid
+                            val firstInGroup = (0 until total).mapNotNull { accs.optJSONObject(it) }
+                                .firstOrNull { it.optString("proxyGroupId", "direct").ifBlank { "direct" } == gid }
+                            if (firstInGroup != null) selectedAccountId = firstInGroup.optString("id")
+                            lastIpRowSig = ""
+                            lastGridSig = ""
+                            refreshLiveChrome()
+                            scheduleSurfaceSync(immediate = false)
+                        }
+                    }
+                    row?.addView(btn)
+                }
+            }
+        }
+
+        // Build/update visible panes
+        val visible = pickVisibleAccounts(accs)
+        val gridSig = "$viewMode|${isLandscapeWide()}|${visible.joinToString(",") { it.optString("id") }}"
+        if (gridSig != lastGridSig) {
+            lastGridSig = gridSig
+            rebuildGrid(visible)
+        }
+
+        for (obj in visible) {
+            val id = obj.optString("id")
+            val h = panes[id] ?: continue
+            val rt = obj.optJSONObject("runtime")
+            val st = rt?.optString("status") ?: "STOPPED"
+            val nm = obj.optString("charName").ifBlank { rt?.optString("charName").orEmpty() }.ifBlank { obj.optString("username") }
+            val sect = obj.optString("sectShort").ifBlank { rt?.optString("sectShort").orEmpty() }
+            val lv = rt?.optInt("lvl", 0) ?: 0
+            val act = rt?.optString("actionStatus").orEmpty().take(if (viewMode == 6) 8 else 18)
+            val dot = when (st) {
+                "RUNNING", "TRANSFERRING" -> "🟢"
+                "LOGGING_IN" -> "🔵"
+                "ERROR" -> "🔴"
+                else -> "⚫"
+            }
+            val meta = listOfNotNull(sect.ifBlank { null }?.plus(if (lv > 0) lv else ""), act.ifBlank { null }).joinToString("·")
+            h.headerTitle.text = if (meta.isNotEmpty() && viewMode != 6) "$dot $nm ($meta)" else "$dot $nm"
+            val autoOn = obj.optJSONObject("autoConfig")?.optBoolean("on", true) != false
+            h.btnAuto.setTextColor(Color.parseColor(if (autoOn) "#3fb950" else "#d29922"))
+            h.btnZoom.text = if (viewMode == 1) "⊞" else "⛶"
+
+            val runningNow = st in listOf("RUNNING", "LOGGING_IN", "TRANSFERRING")
+            if (runningNow && h.hasLivePackage && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                h.placeholderBox.visibility = View.GONE
+            } else {
+                h.placeholderBox.visibility = View.VISIBLE
+                h.placeholderTitle.text = "$nm · $st"
+                h.placeholderSub.text = if (runningNow) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) "Android 10: bấm nút Xem để mở cửa sổ game."
+                    else rt?.optString("actionStatus").orEmpty().ifBlank { "Đang kết nối màn hình game..." }
+                } else {
+                    "Tài khoản đang tắt"
+                }
+                h.placeholderRunBtn.visibility = if (runningNow) View.GONE else View.VISIBLE
+            }
+        }
+
+        // Bottom 6-tab bar in mode 1
+        if (viewMode == 1) {
+            val bSig = (0 until total).joinToString("|") {
+                val a = accs.optJSONObject(it) ?: return@joinToString ""
+                "${a.optString("id")}:${a.optJSONObject("runtime")?.optString("status")}:${a.optString("id") == selectedAccountId}"
+            }
+            if (bSig != lastBottomTabsSig) {
+                lastBottomTabsSig = bSig
+                val brow = bottomTabsRow
+                brow?.removeAllViews()
+                for (i in 0 until total) {
+                    val a = accs.optJSONObject(i) ?: continue
+                    val id = a.optString("id")
+                    val st = a.optJSONObject("runtime")?.optString("status") ?: "STOPPED"
+                    val nm = a.optString("charName").ifBlank { a.optString("username") }
+                    val dot = if (st == "RUNNING") "🟢" else if (st == "LOGGING_IN") "🔵" else "⚫"
+                    val sel = id == selectedAccountId
+                    val btn = Button(this).apply {
+                        text = "$dot $nm"
+                        textSize = 11f
+                        isAllCaps = false
+                        setTextColor(Color.parseColor(if (sel) "#ffffff" else "#c9d1d9"))
+                        background = roundedBg(if (sel) "#1f6feb" else "#161b22", if (sel) "#388bfd" else "#30363d", 1, 6)
+                        setPadding(dp(8), dp(3), dp(8), dp(3))
+                        minHeight = dp(28)
+                        minimumHeight = dp(28)
+                        minWidth = 0
+                        minimumWidth = 0
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { rightMargin = dp(5) }
+                        setOnClickListener {
+                            selectedAccountId = id
+                            lastGridSig = ""
+                            lastBottomTabsSig = ""
+                            refreshLiveChrome()
+                            scheduleSurfaceSync(immediate = false)
+                        }
+                    }
+                    brow?.addView(btn)
+                }
+            }
+        }
+
+        if (oledOpen) updateOledOverlayText()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        drawerPanel?.layoutParams = (drawerPanel?.layoutParams as? FrameLayout.LayoutParams)?.apply {
+            width = computeDrawerWidthPx()
+        }
+        lastGridSig = ""
+        refreshLiveChrome()
+        scheduleSurfaceSync(immediate = false)
     }
 
     override fun onStart() {
@@ -245,27 +1363,35 @@ class MainActivity : Activity() {
         if (CoordinatorService.instance == null) {
             ContextCompat.startForegroundService(this, Intent(this, CoordinatorService::class.java))
         }
-        if (webView == null) {
-            attachDashboardWebView()
-        }
+        mainHandler.removeCallbacks(uiRefreshRunnable)
+        mainHandler.post(uiRefreshRunnable)
     }
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
         activeInstance = java.lang.ref.WeakReference(this)
+        bindCoordinatorCallbacks()
+        if (!oledOpen) scheduleSurfaceSync(immediate = true)
     }
 
     override fun onPause() {
+        activityResumed = false
         if (activeInstance?.get() === this) activeInstance = null
-        applyScreenDim(false)
+        if (oledOpen) applyScreenDim(false)
         super.onPause()
     }
 
     override fun onStop() {
         super.onStop()
+        mainHandler.removeCallbacks(uiRefreshRunnable)
+        syncSurfacesRunnable?.let { mainHandler.removeCallbacks(it) }
+        // Pause GPU rendering of all panes when app is backgrounded (AutoPilot keeps running 1.0x!)
+        CoordinatorService.instance?.detachAllLiveTabSurfaces()
+        panes.values.forEach { it.hasLivePackage = false }
         if (!isChangingConfigurations) {
             bgReleaseRunnable?.let { mainHandler.removeCallbacks(it) }
-            val r = Runnable { releaseDashboardWebView() }
+            val r = Runnable { if (!drawerOpen) releaseDrawerWebView() }
             bgReleaseRunnable = r
             mainHandler.postDelayed(r, 45_000L)
         }
@@ -304,16 +1430,26 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        moveTaskToBack(true)
+        when {
+            oledOpen -> setOledOverlayVisible(false)
+            drawerOpen -> setDrawerVisible(false)
+            else -> moveTaskToBack(true)
+        }
     }
 
     override fun onDestroy() {
         if (activeInstance?.get() === this) activeInstance = null
-        applyScreenDim(false)
+        mainHandler.removeCallbacks(uiRefreshRunnable)
         bgReleaseRunnable?.let { mainHandler.removeCallbacks(it) }
-        bgReleaseRunnable = null
+        syncSurfacesRunnable?.let { mainHandler.removeCallbacks(it) }
+        CoordinatorService.instance?.let {
+            it.detachAllLiveTabSurfaces()
+            if (it.onFocusLiveTabRequested != null) it.onFocusLiveTabRequested = null
+            if (it.onSurfacePackageReady != null) it.onSurfacePackageReady = null
+        }
+        if (oledOpen) applyScreenDim(false)
         try { unregisterReceiver(exitReceiver) } catch (_: Throwable) {}
-        releaseDashboardWebView()
+        releaseDrawerWebView()
         super.onDestroy()
     }
 }

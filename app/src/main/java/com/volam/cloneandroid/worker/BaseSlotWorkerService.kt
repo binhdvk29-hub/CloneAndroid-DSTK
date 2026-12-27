@@ -74,6 +74,13 @@ open class BaseSlotWorkerService : Service() {
 
         var webView: WebView? = null
         var profile: Profile? = null
+        var activeVisible: Boolean = false
+        var surfaceHost: Any? = null
+        var surfaceHostToken: IBinder? = null
+        var lastAttachedSurface: Bundle? = null
+        var lastSurfaceW: Int = 0
+        var lastSurfaceH: Int = 0
+        var pendingSurface: Bundle? = null
 
         var currentStatus: String = "STOPPED"
         var currentPhase: String = "OFFLINE"
@@ -237,6 +244,22 @@ open class BaseSlotWorkerService : Service() {
             SlotProtocol.CMD_SCAN_CHAR_NAME -> runScanCharName(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
             SlotProtocol.CMD_FREE_RAM -> freeRamNow(accId)
             SlotProtocol.CMD_EXPORT_INSPECT_SESSION -> exportInspectSession(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
+            SlotProtocol.CMD_ATTACH_SURFACE -> attachSurface(resolveSession(accId), b)
+            SlotProtocol.CMD_DETACH_SURFACE -> {
+                val sess = resolveSession(accId)
+                sess?.lastAttachedSurface = null
+                detachSurface(sess)
+            }
+            SlotProtocol.CMD_SET_RENDER_MODE -> {
+                val sess = resolveSession(accId) ?: return
+                applyRenderMode(
+                    sess = sess,
+                    activeVisible = b.getBoolean(SlotProtocol.KEY_ACTIVE_VISIBLE, false),
+                    fpsMs = b.getInt(SlotProtocol.KEY_FPS_MS, 220),
+                    lightCanvas = b.getBoolean(SlotProtocol.KEY_LIGHT_CANVAS, true),
+                    paneWidthDp = b.getInt(SlotProtocol.KEY_PANE_WIDTH_DP, 0)
+                )
+            }
             SlotProtocol.CMD_RELOAD -> {
                 val sess = resolveSession(accId) ?: return
                 val now = System.currentTimeMillis()
@@ -380,11 +403,14 @@ open class BaseSlotWorkerService : Service() {
         }
     }
 
+    private fun themedCtx(): android.content.Context =
+        android.view.ContextThemeWrapper(applicationContext, com.volam.cloneandroid.R.style.Theme_CloneAndroid)
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun createAndLoadWebView(sess: AccountSession) {
         destroyWebView(sess)
 
-        val wv = WebView(applicationContext)
+        val wv = WebView(themedCtx())
         if (sess.useMultiProfile && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             try {
                 val safeId = sess.accountId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(48)
@@ -397,10 +423,26 @@ open class BaseSlotWorkerService : Service() {
             sess.profile = null
         }
 
-        // Smallest functional headless layout cuts layer/compositor bitmap RAM dramatically
+        // Prevent two accounts from sharing the default CookieManager/WebStorage if Multi-Profile fails
+        if (sess.useMultiProfile && sess.profile == null && sessions.size > 1) {
+            sendBridgeLog(sess, "⚠️ [${sess.username}] Multi-Profile không khả dụng — yêu cầu tách process riêng")
+            sess.isActive = false
+            destroyWebView(sess)
+            sessions.remove(sess.accountId)
+            sendEvent(SlotProtocol.EVT_STATUS, Bundle().apply {
+                putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                putString(SlotProtocol.KEY_STATUS, "ERROR")
+                putString(SlotProtocol.KEY_PHASE, "OFFLINE")
+                putString(SlotProtocol.KEY_ERROR, "Multi-Profile fallback")
+                putBoolean(SlotProtocol.KEY_PROFILE_FALLBACK, true)
+            })
+            return
+        }
+
+        // Fit-to-container scaling & matching dark background prevents black borders and clipped HUD
         wv.setLayerType(View.LAYER_TYPE_NONE, null)
-        wv.layout(0, 0, 320, 480)
-        wv.setInitialScale(100)
+        wv.setInitialScale(0)
+        wv.setBackgroundColor(android.graphics.Color.parseColor("#0d1117"))
 
         val chosenUa = JsScripts.pickDeviceProfile(sess.accountId, sess.deviceSeed).ua
         val ws = wv.settings
@@ -440,12 +482,10 @@ open class BaseSlotWorkerService : Service() {
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 GamePatcher.interceptGameJsIfMatched(request, userAgent = chosenUa, cacheDir = applicationContext.cacheDir)?.let { return it }
-                if (!sess.blockAssets || request == null) return super.shouldInterceptRequest(view, request)
+                if (sess.activeVisible || !sess.blockAssets || request == null) return super.shouldInterceptRequest(view, request)
                 val urlStr = request.url?.toString() ?: return null
                 if (urlStr.startsWith("data:") || urlStr.startsWith("blob:")) return null
-                if (IMAGE_EXT_REGEX.matches(urlStr)) {
-                    return WebResourceResponse("image/png", "binary", ByteArrayInputStream(TRANSPARENT_PNG))
-                }
+                // Never stub images with TRANSPARENT_PNG: Chromium caches blank sprites when tab becomes visible
                 if (MEDIA_FONT_EXT_REGEX.matches(urlStr)) {
                     return WebResourceResponse("application/octet-stream", "binary", ByteArrayInputStream(EMPTY_BYTES))
                 }
@@ -520,6 +560,27 @@ open class BaseSlotWorkerService : Service() {
                 }
             }
 
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: android.webkit.RenderProcessGoneDetail?
+            ): Boolean {
+                if (sess.webView !== view) return true
+                val savedSurf = sess.lastAttachedSurface?.let { Bundle(it) }
+                detachSurface(sess)
+                sess.pendingSurface = savedSurf
+                sess.webView = null
+                sess.autoInstalled = false
+                try { view?.destroy() } catch (_: Throwable) {}
+                if (!sess.isActive) return true
+                sendBridgeLog(sess, "⚠️ [${sess.username}] Renderer bị thu hồi RAM — tự phục hồi tab sau 1.5s...")
+                mainHandler.postDelayed({
+                    if (sess.isActive && sess.webView == null) {
+                        createAndLoadWebView(sess)
+                    }
+                }, 1500L)
+                return true
+            }
+
             override fun onReceivedHttpAuthRequest(
                 view: WebView?,
                 handler: HttpAuthHandler?,
@@ -537,12 +598,22 @@ open class BaseSlotWorkerService : Service() {
         }
 
         sess.webView = wv
-        clearBrowserDataAsync(sess) {
-            if (!sess.isActive || sess.webView !== wv) return@clearBrowserDataAsync
+        val pending = sess.pendingSurface
+        if (pending != null) {
+            attachSurface(sess, pending)
+        }
+        val loadNow = Runnable {
+            if (!sess.isActive || sess.webView !== wv) return@Runnable
             val nowStart = System.currentTimeMillis()
             sess.lastReloadAt = nowStart
             sess.loadingSince = nowStart
             wv.loadUrl(sess.gameUrl)
+        }
+        // Only clear default storage when NOT using an isolated per-account Multi-Profile
+        if (sess.profile == null) {
+            clearBrowserDataAsync(sess) { loadNow.run() }
+        } else {
+            loadNow.run()
         }
     }
 
@@ -1191,7 +1262,111 @@ open class BaseSlotWorkerService : Service() {
         })
     }
 
+    private fun applyRenderMode(sess: AccountSession, activeVisible: Boolean, fpsMs: Int, lightCanvas: Boolean, paneWidthDp: Int = 0) {
+        sess.activeVisible = activeVisible
+        sess.fpsMs = fpsMs.coerceIn(16, 500)
+        sess.lightCanvas = lightCanvas
+        val wv = sess.webView ?: return
+        try {
+            if (activeVisible) wv.onResume()
+            wv.evaluateJavascript(
+                "try{window.__pcSetRenderMode&&window.__pcSetRenderMode($activeVisible,${sess.fpsMs},$lightCanvas,$paneWidthDp);}catch(e){}",
+                null
+            )
+        } catch (_: Throwable) {}
+    }
+
+    private fun attachSurface(sess: AccountSession?, b: Bundle) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return
+        if (sess == null) return
+        val wv = sess.webView
+        val hostToken = b.getBinder(SlotProtocol.KEY_HOST_TOKEN) ?: return
+        val displayId = b.getInt(SlotProtocol.KEY_DISPLAY_ID, android.view.Display.DEFAULT_DISPLAY)
+        val w = b.getInt(SlotProtocol.KEY_WIDTH, 1080).coerceAtLeast(180)
+        val h = b.getInt(SlotProtocol.KEY_HEIGHT, 1600).coerceAtLeast(180)
+        val fpsMs = b.getInt(SlotProtocol.KEY_FPS_MS, 33).coerceIn(16, 500)
+        val lightCanvas = b.getBoolean(SlotProtocol.KEY_LIGHT_CANVAS, false)
+        val paneWidthDp = b.getInt(SlotProtocol.KEY_PANE_WIDTH_DP, 0)
+        sess.lastAttachedSurface = Bundle(b)
+        if (wv == null) {
+            sess.pendingSurface = Bundle(b)
+            return
+        }
+        try {
+            val existingHost = sess.surfaceHost as? android.view.SurfaceControlViewHost
+            if (existingHost != null && sess.surfaceHostToken === hostToken) {
+                if (sess.lastSurfaceW != w || sess.lastSurfaceH != h) {
+                    wv.layoutParams = android.widget.FrameLayout.LayoutParams(w, h)
+                    existingHost.relayout(w, h)
+                    wv.requestLayout()
+                    sess.lastSurfaceW = w
+                    sess.lastSurfaceH = h
+                }
+                applyRenderMode(sess, true, fpsMs, lightCanvas, paneWidthDp)
+                val pkg = existingHost.surfacePackage ?: return
+                sendEvent(SlotProtocol.EVT_SURFACE_PACKAGE, Bundle().apply {
+                    putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                    putParcelable(SlotProtocol.KEY_SURFACE_PACKAGE, pkg)
+                    putInt(SlotProtocol.KEY_WIDTH, w)
+                    putInt(SlotProtocol.KEY_HEIGHT, h)
+                })
+                return
+            }
+
+            // Detach from any previous SurfaceControlViewHost without destroying WebView
+            (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+            existingHost?.release()
+            sess.surfaceHost = null
+            sess.surfaceHostToken = null
+
+            val dm = getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+            val display = dm.getDisplay(displayId) ?: dm.getDisplay(android.view.Display.DEFAULT_DISPLAY) ?: return
+            val host = android.view.SurfaceControlViewHost(themedCtx(), display, hostToken)
+            wv.layoutParams = android.widget.FrameLayout.LayoutParams(w, h)
+            wv.measure(
+                View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
+            )
+            wv.layout(0, 0, w, h)
+            host.setView(wv, w, h)
+            sess.surfaceHost = host
+            sess.surfaceHostToken = hostToken
+            sess.lastSurfaceW = w
+            sess.lastSurfaceH = h
+            sess.pendingSurface = null
+            applyRenderMode(sess, true, fpsMs, lightCanvas, paneWidthDp)
+            val pkg = host.surfacePackage ?: return
+            sendEvent(SlotProtocol.EVT_SURFACE_PACKAGE, Bundle().apply {
+                putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                putParcelable(SlotProtocol.KEY_SURFACE_PACKAGE, pkg)
+                putInt(SlotProtocol.KEY_WIDTH, w)
+                putInt(SlotProtocol.KEY_HEIGHT, h)
+            })
+        } catch (err: Throwable) {
+            sendBridgeLog(sess, "⚠️ [${sess.username}] Lỗi gắn Surface trực tiếp: ${err.message}")
+        }
+    }
+
+    private fun detachSurface(sess: AccountSession?) {
+        if (sess == null) return
+        try {
+            sess.webView?.let { wv ->
+                (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+            }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                (sess.surfaceHost as? android.view.SurfaceControlViewHost)?.release()
+            }
+        } catch (_: Throwable) {}
+        sess.surfaceHost = null
+        sess.surfaceHostToken = null
+        sess.lastSurfaceW = 0
+        sess.lastSurfaceH = 0
+        sess.pendingSurface = null
+        applyRenderMode(sess, false, 220, true, 0)
+    }
+
     private fun destroyWebView(sess: AccountSession) {
+        detachSurface(sess)
         sess.webView?.let { wv ->
             try {
                 wv.evaluateJavascript("try{window.localGameStorage&&window.localGameStorage.flush&&window.localGameStorage.flush();}catch(e){}", null)
