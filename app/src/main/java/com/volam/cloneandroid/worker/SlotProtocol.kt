@@ -18,6 +18,7 @@ object SlotProtocol {
     const val CMD_ATTACH_SURFACE = 14
     const val CMD_DETACH_SURFACE = 15
     const val CMD_SET_RENDER_MODE = 16
+    const val CMD_TOUCH_EVENT = 17
 
     // SlotWorker -> Coordinator
     const val EVT_STATUS = 101
@@ -86,4 +87,5 @@ object SlotProtocol {
     const val KEY_PANE_WIDTH_DP = "paneWidthDp"
     const val KEY_SURFACE_GEN = "surfaceGen"
     const val KEY_PROFILE_FALLBACK = "profileFallback"
+    const val KEY_MOTION_EVENT = "motionEvent"
 }

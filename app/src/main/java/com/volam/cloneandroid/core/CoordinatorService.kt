@@ -13,6 +13,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
@@ -139,6 +141,11 @@ class CoordinatorService : Service() {
     private val visibleSurfaceRequests = ConcurrentHashMap<String, PendingSurfaceRequest>()
     private val forceIsolatedAccountIds = Collections.synchronizedSet(HashSet<String>())
     @Volatile private var lastWakeRenewAt: Long = 0L
+    @Volatile private var serviceCreatedAt: Long = 0L
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var netRecoverRunnable: Runnable? = null
+    private val proxyDeadRetryAt = ConcurrentHashMap<String, Long>()
+    private val proxyDeadRetryCount = ConcurrentHashMap<String, Int>()
 
     data class SurfaceAttachSpec(
         val accountId: String,
@@ -293,6 +300,7 @@ class CoordinatorService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        serviceCreatedAt = System.currentTimeMillis()
 
         val inspectFilter = IntentFilter().apply {
             addAction(InspectActivity.ACTION_INSPECT_CLOSED)
@@ -325,7 +333,65 @@ class CoordinatorService : Service() {
         }
 
         mainHandler.postDelayed(schedulerRunnable, 2500L)
+        registerNetworkCallback()
         restoreRuntimeStateIfNeeded()
+    }
+
+    private fun registerNetworkCallback() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    scheduleNetworkRecovery()
+                }
+
+                override fun onLost(network: Network) {
+                    scheduleNetworkRecovery()
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Throwable) {}
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        netRecoverRunnable?.let { mainHandler.removeCallbacks(it) }
+        netRecoverRunnable = null
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+        } catch (_: Throwable) {}
+    }
+
+    private fun scheduleNetworkRecovery() {
+        if (System.currentTimeMillis() - serviceCreatedAt < 4000L) return
+        netRecoverRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    socksBridge.resetActiveTunnels()
+                    proxyDeadRetryAt.clear()
+                    logMsg(null, "🌐 Phát hiện đổi mạng (WiFi/5G) — đã làm mới kết nối proxy & kiểm tra các tab...", "warn")
+                    for ((id, rt) in workers.entries) {
+                        if (rt.slotIndex !in 1..MAX_WORKER_SLOTS) continue
+                        if (rt.status in listOf("LOGGING_IN", "RUNNING") && rt.phase in listOf("RETRYING", "LOADING")) {
+                            val m = slotConns[rt.slotIndex]?.serviceMessenger ?: continue
+                            if (!m.binder.isBinderAlive) continue
+                            try {
+                                m.send(Message.obtain(null, SlotProtocol.CMD_RELOAD).apply {
+                                    replyTo = serviceMessenger
+                                    data = Bundle().apply { putString(SlotProtocol.KEY_ACCOUNT_ID, id) }
+                                })
+                            } catch (_: Throwable) {}
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+        }
+        netRecoverRunnable = r
+        mainHandler.postDelayed(r, 2000L)
     }
 
     private fun runtimeStateFile(): File = File(filesDir, "data/runtime-state.json")
@@ -2008,6 +2074,26 @@ class CoordinatorService : Service() {
         } catch (_: Throwable) {}
     }
 
+    fun dispatchLiveTabTouch(accountId: String, ev: android.view.MotionEvent) {
+        if (accountId.isBlank()) return
+        val rt = workers[accountId] ?: return
+        if (rt.slotIndex !in 1..MAX_WORKER_SLOTS) return
+        val m = slotConns[rt.slotIndex]?.serviceMessenger ?: return
+        if (!m.binder.isBinderAlive) return
+        val copy = android.view.MotionEvent.obtain(ev)
+        try {
+            m.send(Message.obtain(null, SlotProtocol.CMD_TOUCH_EVENT).apply {
+                data = Bundle().apply {
+                    putString(SlotProtocol.KEY_ACCOUNT_ID, accountId)
+                    putParcelable(SlotProtocol.KEY_MOTION_EVENT, copy)
+                }
+            })
+        } catch (_: Throwable) {
+        } finally {
+            try { copy.recycle() } catch (_: Throwable) {}
+        }
+    }
+
     fun quickToggleAccountAuto(accountId: String): Boolean {
         val acc = store.getAccount(accountId) ?: return false
         val nextOn = !acc.autoConfig.on
@@ -2627,8 +2713,57 @@ class CoordinatorService : Service() {
             if (schedulerRunning) {
                 runSchedulerStep()
             }
+            maybeAutoRecoverProxyDead(now)
         } finally {
             watchdogBusy = false
+        }
+    }
+
+    private fun maybeAutoRecoverProxyDead(now: Long) {
+        val backoffs = longArrayOf(45_000L, 60_000L, 90_000L, 120_000L, 180_000L)
+        for (acc in store.listAccounts()) {
+            if (!acc.enabled) continue
+            val rt = workers[acc.id] ?: continue
+            if (rt.status != "ERROR" || !rt.proxyDead || rt.manualPaused || manualPausedIds.contains(acc.id)) {
+                if (rt.status == "RUNNING") {
+                    proxyDeadRetryCount.remove(acc.id)
+                    proxyDeadRetryAt.remove(acc.id)
+                }
+                continue
+            }
+            val nextAt = proxyDeadRetryAt[acc.id] ?: 0L
+            if (now < nextAt) continue
+            val attempt = proxyDeadRetryCount[acc.id] ?: 0
+            val waitMs = backoffs[attempt.coerceAtMost(backoffs.lastIndex)]
+            proxyDeadRetryAt[acc.id] = now + waitMs
+            proxyDeadRetryCount[acc.id] = attempt + 1
+
+            val pgId = acc.proxyGroupId.ifBlank { "direct" }
+            if (pgId == "direct") continue
+            val pg = store.listProxyGroups().find { it.id == pgId } ?: continue
+            val rawUrl = pg.proxyUrl.trim()
+            if (rawUrl.isBlank()) continue
+            scope.launch(Dispatchers.IO) {
+                val reachable = try {
+                    val u = java.net.URI(rawUrl)
+                    val host = u.host.orEmpty()
+                    val port = if (u.port > 0) u.port else if (u.scheme.equals("socks5", true)) 1080 else if (u.scheme.equals("https", true)) 443 else 80
+                    socksBridge.probeTcpReachable(host, port, 3500)
+                } catch (_: Throwable) {
+                    false
+                }
+                if (reachable) {
+                    mainHandler.post {
+                        val cur = workers[acc.id]
+                        if (cur != null && cur.status == "ERROR" && cur.proxyDead && !cur.manualPaused && !manualPausedIds.contains(acc.id)) {
+                            proxyDeadRetryCount.remove(acc.id)
+                            proxyDeadRetryAt.remove(acc.id)
+                            logMsg(acc.id, "✅ [${acc.username}] Proxy đã kết nối lại — tự động khởi động lại tài khoản!", "success")
+                            try { startAccount(acc.id, bypassStagger = true) } catch (_: Throwable) {}
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -5341,6 +5476,7 @@ class CoordinatorService : Service() {
     override fun onDestroy() {
         instance = null
         vuotAiMonitorJob?.cancel()
+        unregisterNetworkCallback()
         try { unregisterReceiver(inspectClosedReceiver) } catch (_: Throwable) {}
         mainHandler.removeCallbacksAndMessages(null)
         socksBridge.stopAll()

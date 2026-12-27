@@ -1878,4 +1878,26 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(apJs.contains("stepTownTrip") && apJs.contains("startTownTrip") && apJs.contains("maybeRequestTownErrand") && apJs.contains("isTownOnlyBlocked"))
         assertTrue(uiJs.contains("prevScrollLeft") && uiJs.contains("lastTbodyHtml"))
     }
+
+    @Test
+    fun socks5Bridge_andTouchForwarding_andNetworkRecovery() {
+        val bridge = com.volam.cloneandroid.core.Socks5BridgeManager()
+        bridge.resetActiveTunnels()
+        assertFalse(bridge.probeTcpReachable("", 1080, 300))
+        assertFalse(bridge.probeTcpReachable("127.0.0.1", 0, 300))
+        assertFalse(bridge.probeTcpReachable("127.0.0.1", 1, 300))
+
+        val base = File("src/main")
+        val protoKt = File(base, "java/com/volam/cloneandroid/worker/SlotProtocol.kt").readText(Charsets.UTF_8)
+        val coordKt = File(base, "java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
+        val workerKt = File(base, "java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
+        val mainKt = File(base, "java/com/volam/cloneandroid/ui/MainActivity.kt").readText(Charsets.UTF_8)
+        val bridgeKt = File(base, "java/com/volam/cloneandroid/core/Socks5BridgeManager.kt").readText(Charsets.UTF_8)
+
+        assertTrue(protoKt.contains("CMD_TOUCH_EVENT") && protoKt.contains("KEY_MOTION_EVENT"))
+        assertTrue(coordKt.contains("fun dispatchLiveTabTouch(") && coordKt.contains("NetworkCallback") && coordKt.contains("maybeAutoRecoverProxyDead"))
+        assertTrue(workerKt.contains("fun dispatchTouch(") && workerKt.contains("createDisplayContext(display)") && workerKt.contains("ERR_INTERNET_DISCONNECTED"))
+        assertTrue(mainKt.contains("dispatchLiveTabTouch(accId") && mainKt.contains("isFocusableInTouchMode = false"))
+        assertTrue(bridgeKt.contains("keepAlive = true") && bridgeKt.contains("soTimeout = 180_000") && bridgeKt.contains("resetActiveTunnels()"))
+    }
 }

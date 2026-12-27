@@ -12,6 +12,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
 import java.util.Base64
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -61,6 +62,7 @@ class Socks5BridgeManager {
     }
 
     private val bridges = ConcurrentHashMap<String, BridgeEntry>()
+    private val activeTunnels: MutableSet<Socket> = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
     private val ioPool = Executors.newCachedThreadPool { r ->
         Thread(r, "Socks5BridgeIO").apply { isDaemon = true }
     }
@@ -157,13 +159,44 @@ class Socks5BridgeManager {
         for (gid in bridges.keys.toList()) {
             closeOne(gid)
         }
+        resetActiveTunnels()
+    }
+
+    /**
+     * Closes all currently open SOCKS5 tunnel sockets so half-open connections fail fast
+     * after a WiFi/5G handoff instead of hanging until TCP timeout.
+     */
+    fun resetActiveTunnels() {
+        val snapshot = activeTunnels.toList()
+        activeTunnels.clear()
+        for (s in snapshot) {
+            closeQuiet(s)
+        }
+    }
+
+    /**
+     * Lightweight fail-closed TCP reachability probe (never logs raw host/port).
+     */
+    fun probeTcpReachable(host: String, port: Int, timeoutMs: Int = 3500): Boolean {
+        if (host.isBlank() || port !in 1..65535) return false
+        val sock = Socket()
+        return try {
+            sock.connect(InetSocketAddress(host, port), timeoutMs)
+            true
+        } catch (_: Throwable) {
+            false
+        } finally {
+            closeQuiet(sock)
+        }
     }
 
     private fun handleClientSocket(clientSock: Socket, entry: BridgeEntry) {
         var upstream: Socket? = null
         try {
             clientSock.tcpNoDelay = true
+            clientSock.keepAlive = true
             clientSock.soTimeout = 15_000
+            activeTunnels.add(clientSock)
             val cIn = BufferedInputStream(clientSock.getInputStream())
             val cOut = clientSock.getOutputStream()
 
@@ -206,7 +239,9 @@ class Socks5BridgeManager {
             // 3. Connect upstream & keep 15s timeout across greeting + auth + CONNECT reply
             upstream = Socket()
             upstream.tcpNoDelay = true
+            upstream.keepAlive = true
             upstream.soTimeout = 15_000
+            activeTunnels.add(upstream)
             upstream.connect(InetSocketAddress(entry.remoteHost, entry.remotePort), 15_000)
             val uIn = BufferedInputStream(upstream.getInputStream())
             val uOut = upstream.getOutputStream()
@@ -284,11 +319,11 @@ class Socks5BridgeManager {
                 return
             }
 
-            // Tunnel established: clear handshake timeouts and pipe both directions
+            // Tunnel established: keep-alive + 3m idle timeout clears half-open sockets silently dropped by NAT/5G
             entry.connectCount++
             entry.lastError = ""
-            clientSock.soTimeout = 0
-            upstream.soTimeout = 0
+            clientSock.soTimeout = 180_000
+            upstream.soTimeout = 180_000
 
             val upRef = upstream
             val f1 = ioPool.submit { pipeStream(cIn, uOut) { closeQuiet(clientSock); closeQuiet(upRef) } }
@@ -297,6 +332,8 @@ class Socks5BridgeManager {
         } catch (err: Throwable) {
             recordBridgeError(entry, err.message ?: "SOCKS5 lỗi kết nối")
         } finally {
+            activeTunnels.remove(clientSock)
+            if (upstream != null) activeTunnels.remove(upstream)
             closeQuiet(clientSock)
             closeQuiet(upstream)
         }

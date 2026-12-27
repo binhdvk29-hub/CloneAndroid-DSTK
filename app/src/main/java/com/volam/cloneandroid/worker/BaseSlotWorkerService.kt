@@ -13,6 +13,7 @@ import android.os.Message
 import android.os.Messenger
 import android.os.Process
 import android.util.Base64
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
@@ -131,6 +132,7 @@ open class BaseSlotWorkerService : Service() {
         var softReloadDeferredUntil: Long = 0L
         var proxyFailStreak: Int = 0
         var lastProxyErrAt: Long = 0L
+        var lastTransientErrAt: Long = 0L
         var proxyDead: Boolean = false
         var activeProxyUrl: String = ""
         var isActive: Boolean = false
@@ -272,6 +274,7 @@ open class BaseSlotWorkerService : Service() {
             SlotProtocol.CMD_FREE_RAM -> freeRamNow(accId)
             SlotProtocol.CMD_EXPORT_INSPECT_SESSION -> exportInspectSession(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
             SlotProtocol.CMD_ATTACH_SURFACE -> attachSurface(resolveSession(accId), b)
+            SlotProtocol.CMD_TOUCH_EVENT -> dispatchTouch(resolveSession(accId), b)
             SlotProtocol.CMD_DETACH_SURFACE -> {
                 val sess = resolveSession(accId)
                 sess?.lastAttachedSurface = null
@@ -587,6 +590,7 @@ open class BaseSlotWorkerService : Service() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                sess.proxyFailStreak = 0
                 val preload = JsScripts.buildPreloadScript(
                     tabIndex = sess.tabIndex,
                     accountId = sess.accountId,
@@ -613,6 +617,9 @@ open class BaseSlotWorkerService : Service() {
                 if (isProxyErr && relevant && sess.activeProxyUrl.isNotBlank() && sess.isActive) {
                     val nowErr = System.currentTimeMillis()
                     val isAuth = errCode == ERROR_PROXY_AUTHENTICATION || desc.contains("ERR_PROXY_AUTH", ignoreCase = true)
+                    if (!isAuth && sess.lastProxyErrAt > 0L && nowErr - sess.lastProxyErrAt > 60_000L) {
+                        sess.proxyFailStreak = 0
+                    }
                     if (!isAuth && nowErr - sess.lastProxyErrAt < 3000L) return
                     sess.lastProxyErrAt = nowErr
                     sess.proxyFailStreak += if (isAuth) 3 else 1
@@ -636,6 +643,24 @@ open class BaseSlotWorkerService : Service() {
                             putString(SlotProtocol.KEY_ERROR, errMsg)
                             putBoolean(SlotProtocol.KEY_PROXY_DEAD, true)
                         })
+                    }
+                } else if (!isProxyErr && request?.isForMainFrame == true && sess.isActive) {
+                    val isTransient = Regex(
+                        "ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|ERR_TIMED_OUT|ERR_CONNECTION_RESET|ERR_CONNECTION_ABORTED|ERR_NAME_NOT_RESOLVED",
+                        RegexOption.IGNORE_CASE
+                    ).containsMatchIn(desc)
+                    if (isTransient) {
+                        val nowErr = System.currentTimeMillis()
+                        if (nowErr - sess.lastTransientErrAt >= 15_000L) {
+                            sess.lastTransientErrAt = nowErr
+                            sess.autoInstalled = false
+                            sendBridgeLog(sess, "🔌 [${sess.username}] Rớt mạng tạm thời ($desc) — tự tải lại sau 4s...")
+                            mainHandler.postDelayed({
+                                if (sess.isActive && sess.webView === view) {
+                                    try { view?.reload() } catch (_: Throwable) {}
+                                }
+                            }, 4000L)
+                        }
                     }
                 }
             }
@@ -1428,7 +1453,11 @@ open class BaseSlotWorkerService : Service() {
 
             val dm = getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
             val display = dm.getDisplay(displayId) ?: dm.getDisplay(android.view.Display.DEFAULT_DISPLAY) ?: return
-            val host = android.view.SurfaceControlViewHost(themedCtx(), display, hostToken)
+            val hostCtx = android.view.ContextThemeWrapper(
+                applicationContext.createDisplayContext(display),
+                com.volam.cloneandroid.R.style.Theme_CloneAndroid
+            )
+            val host = android.view.SurfaceControlViewHost(hostCtx, display, hostToken)
             wv.layoutParams = android.widget.FrameLayout.LayoutParams(w, h)
             wv.measure(
                 View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
@@ -1452,6 +1481,26 @@ open class BaseSlotWorkerService : Service() {
             })
         } catch (err: Throwable) {
             sendBridgeLog(sess, "⚠️ [${sess.username}] Lỗi gắn Surface trực tiếp: ${err.message}")
+        }
+    }
+
+    private fun dispatchTouch(sess: AccountSession?, b: Bundle) {
+        val ev: MotionEvent? = try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                b.getParcelable(SlotProtocol.KEY_MOTION_EVENT, MotionEvent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                b.getParcelable(SlotProtocol.KEY_MOTION_EVENT)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        if (ev == null) return
+        try {
+            sess?.webView?.dispatchTouchEvent(ev)
+        } catch (_: Throwable) {
+        } finally {
+            try { ev.recycle() } catch (_: Throwable) {}
         }
     }
 

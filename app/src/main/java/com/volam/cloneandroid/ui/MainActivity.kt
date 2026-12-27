@@ -1044,8 +1044,8 @@ class MainActivity : Activity() {
         val sv = SurfaceView(this).apply {
             setZOrderOnTop(false)
             setZOrderMediaOverlay(false)
-            isFocusable = true
-            isFocusableInTouchMode = true
+            isFocusable = false
+            isFocusableInTouchMode = false
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -1159,6 +1159,31 @@ class MainActivity : Activity() {
             }
         }
         shield.isClickable = (viewMode == 6)
+        sv.setOnTouchListener { v, ev ->
+            if (viewMode == 6 || !holder.hasLivePackage || drawerOpen || oledOpen) {
+                return@setOnTouchListener false
+            }
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN && selectedAccountId != accId) {
+                selectedAccountId = accId
+                updatePaneSelectionBorders()
+            }
+            val vw = v.width
+            val vh = v.height
+            val sw = holder.surfaceW
+            val sh = holder.surfaceH
+            if (vw > 0 && vh > 0 && sw > 0 && sh > 0 && (vw != sw || vh != sh)) {
+                val scaled = MotionEvent.obtain(ev)
+                val sx = sw.toFloat() / vw.toFloat()
+                val sy = sh.toFloat() / vh.toFloat()
+                val mat = android.graphics.Matrix().apply { setScale(sx, sy) }
+                scaled.transform(mat)
+                CoordinatorService.instance?.dispatchLiveTabTouch(accId, scaled)
+                scaled.recycle()
+            } else {
+                CoordinatorService.instance?.dispatchLiveTabTouch(accId, ev)
+            }
+            true
+        }
         sv.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(surfaceHolder: SurfaceHolder) {
                 holder.surfaceGen = surfaceGenCounter++
