@@ -2158,7 +2158,7 @@ function renderVuotAiTab(body) {
     renderAll({ forceTab: true });
   };
 
-  const saveVa = async () => {
+  const saveVa = async ({ silent = false, skipReload = false } = {}) => {
     const members = [...body.querySelectorAll('.va-member-chk:checked')].map((el) => el.value).slice(0, 6);
     const payload = {
       enabled: Boolean(document.getElementById('vaEnabled')?.checked),
@@ -2177,19 +2177,23 @@ function renderVuotAiTab(body) {
       chestMaxExpPctPerDay: Number(document.getElementById('vaChestMaxExpPct')?.value ?? 95)
     };
     await api('/api/settings', 'POST', { vuotAi: payload });
-    toast('Đã lưu cài đặt Vượt Ải');
-    await reloadVa();
+    if (!silent) toast('Đã lưu cài đặt Vượt Ải');
+    if (!skipReload) await reloadVa();
   };
 
   document.getElementById('vaBtnCopyCode')?.addEventListener('click', () => {
     const c = String(va.code || '');
     if (c && navigator.clipboard) navigator.clipboard.writeText(c).then(() => toast(`Đã chép mã phòng: ${c}`)).catch(() => {});
   });
-  document.getElementById('vaBtnJoinCode')?.addEventListener('click', async () => {
+  document.getElementById('vaBtnJoinCode')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
     const code = String(document.getElementById('vaRoomCodeInput')?.value || '').trim();
     if (!/^\d{6}$/.test(code)) return toast('Mã phòng phải gồm đúng 6 chữ số', true);
-    try { await saveVa(); const r = await api('/api/vuotai/join-code', 'POST', { code, pay: false }); toast(`Đã vào phòng ${code}: ${r.joined || 0}/${r.total || 0} acc`); await reloadVa(); }
+    const oldTxt = btn.textContent;
+    btn.disabled = true; btn.textContent = '⏳ Đang vào phòng...';
+    try { await saveVa({ silent: true, skipReload: true }); const r = await api('/api/vuotai/join-code', 'POST', { code, pay: false }); toast(`Đã vào phòng ${code}: ${r.joined || 0}/${r.total || 0} acc`); }
     catch (e) { toast(e.message, true); }
+    finally { btn.disabled = false; btn.textContent = oldTxt; await reloadVa().catch(() => {}); }
   });
 
   document.getElementById('vaBtnSave')?.addEventListener('click', () => saveVa().catch((e) => toast(e.message, true)));
@@ -2197,14 +2201,22 @@ function renderVuotAiTab(body) {
     try { await api('/api/vuotai/refresh', 'POST', {}); toast('Đã làm mới trạng thái Vượt Ải'); await reloadVa(); }
     catch (e) { toast(e.message, true); }
   });
-  document.getElementById('vaBtnPrepareFree')?.addEventListener('click', async () => {
-    try { await saveVa(); const r = await api('/api/vuotai/prepare', 'POST', { pay: false }); toast(r.readyToStart ? `🔔 Đủ ${r.readyCount}/${r.expectedCount} acc sẵn sàng — bấm Bắt đầu!` : `Đã mở phòng #${r.code} (${r.readyCount}/${r.expectedCount} acc đang vào...)`); await reloadVa(); }
+  document.getElementById('vaBtnPrepareFree')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    const oldTxt = btn.textContent;
+    btn.disabled = true; btn.textContent = '⏳ Đang gom đội...';
+    try { await saveVa({ silent: true, skipReload: true }); const r = await api('/api/vuotai/prepare', 'POST', { pay: false }); toast(r.readyToStart ? `🔔 Đủ ${r.readyCount}/${r.expectedCount} acc sẵn sàng — bấm Bắt đầu!` : `Đã mở phòng #${r.code} (${r.readyCount}/${r.expectedCount} acc đang vào...)`); }
     catch (e) { toast(e.message, true); }
+    finally { btn.disabled = false; btn.textContent = oldTxt; await reloadVa().catch(() => {}); }
   });
-  document.getElementById('vaBtnPreparePaid')?.addEventListener('click', async () => {
+  document.getElementById('vaBtnPreparePaid')?.addEventListener('click', async (ev) => {
     if (!confirm('Xác nhận mở phòng Vượt Ải TỐN 100 KIM mỗi thành viên?')) return;
-    try { await saveVa(); const r = await api('/api/vuotai/prepare', 'POST', { pay: true }); toast(r.readyToStart ? `🔔 Đủ ${r.readyCount}/${r.expectedCount} acc sẵn sàng — bấm Bắt đầu!` : `Đã mở phòng #${r.code} (${r.readyCount}/${r.expectedCount} acc đang vào...)`); await reloadVa(); }
+    const btn = ev.currentTarget;
+    const oldTxt = btn.textContent;
+    btn.disabled = true; btn.textContent = '⏳ Đang mở phòng...';
+    try { await saveVa({ silent: true, skipReload: true }); const r = await api('/api/vuotai/prepare', 'POST', { pay: true }); toast(r.readyToStart ? `🔔 Đủ ${r.readyCount}/${r.expectedCount} acc sẵn sàng — bấm Bắt đầu!` : `Đã mở phòng #${r.code} (${r.readyCount}/${r.expectedCount} acc đang vào...)`); }
     catch (e) { toast(e.message, true); }
+    finally { btn.disabled = false; btn.textContent = oldTxt; await reloadVa().catch(() => {}); }
   });
   document.getElementById('vaBtnRecall')?.addEventListener('click', async () => {
     try {
@@ -2256,19 +2268,25 @@ function renderActiveTab(forceFormRefresh = false) {
     renderSummaryTab(body);
   } else {
     if (!forceFormRefresh && body.dataset.renderedTab === activeTab && body.dataset.renderedAcc === (acc?.id || '')) {
-      if (activeTab === 'acc') {
-        const listEl = document.getElementById('accIpShiftList');
-        if (listEl) {
-          const shifts = state.shifts || [];
-          listEl.innerHTML = shifts.map((sh) => `
-            <div class="ip-row ${sh.onlineCount >= sh.cap ? 'full' : ''}">
-              <div><b>${esc(sh.groupName)}</b><div class="note" style="margin:0;">Online: <b>${sh.onlineCount}/${sh.cap}</b> · Gán: ${sh.totalAccounts} acc</div></div>
-              ${sh.needsRotation && sh.totalShifts > 1 ? `<button type="button" class="sm" data-rotate="${esc(sh.groupId)}">🔄 Đổi ca (${sh.currentShiftIdx + 1}/${sh.totalShifts})</button>` : ''}
-            </div>
-          `).join('');
+      if (activeTab === 'vuotai') {
+        const ae = document.activeElement;
+        const typingInVa = Boolean(ae && body.contains(ae) && ((ae.tagName === 'INPUT' && (ae.type === 'text' || ae.type === 'number')) || ae.tagName === 'SELECT'));
+        if (typingInVa) return;
+      } else {
+        if (activeTab === 'acc') {
+          const listEl = document.getElementById('accIpShiftList');
+          if (listEl) {
+            const shifts = state.shifts || [];
+            listEl.innerHTML = shifts.map((sh) => `
+              <div class="ip-row ${sh.onlineCount >= sh.cap ? 'full' : ''}">
+                <div><b>${esc(sh.groupName)}</b><div class="note" style="margin:0;">Online: <b>${sh.onlineCount}/${sh.cap}</b> · Gán: ${sh.totalAccounts} acc</div></div>
+                ${sh.needsRotation && sh.totalShifts > 1 ? `<button type="button" class="sm" data-rotate="${esc(sh.groupId)}">🔄 Đổi ca (${sh.currentShiftIdx + 1}/${sh.totalShifts})</button>` : ''}
+              </div>
+            `).join('');
+          }
         }
+        return;
       }
-      return;
     }
     if (activeTab === 'auto') renderAutoTab(body, acc);
     else if (activeTab === 'mail') renderMailTab(body, acc);

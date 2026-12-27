@@ -4870,6 +4870,7 @@ class CoordinatorService : Service() {
         if (!force && !pf.optBoolean("ok", false)) {
             val issues = pf.optJSONArray("issues") ?: JSONArray()
             vuotAiLastError = issues.optString(0, "Không đạt pre-flight")
+            logMsg(pf.optString("leaderId").ifBlank { null }, "⚠️ Chưa tạo được phòng Vượt Ải: $vuotAiLastError", "warn")
             emitState()
             return JSONObject().put("ok", false).put("issues", issues).put("error", vuotAiLastError)
         }
@@ -4910,6 +4911,7 @@ class CoordinatorService : Service() {
             for (id in memberIds) sendVuotAiOp(id, "clearHold", JSONObject(), 5_000L)
             vuotAiLastError = "Chưa mở phòng vì còn acc kẹt trong Tháp/PB: ${stuckNames.joinToString(", ")}"
             vuotAiStepText = ""
+            logMsg(leaderId, "⚠️ $vuotAiLastError", "warn")
             emitState()
             return JSONObject().put("ok", false).put("error", vuotAiLastError)
         }
@@ -4924,6 +4926,7 @@ class CoordinatorService : Service() {
             for (id in memberIds) sendVuotAiOp(id, "clearHold", JSONObject(), 5_000L)
             vuotAiLastError = openRes.optString("error", dataObj?.optString("error") ?: "Không mở được phòng Vượt Ải.")
             vuotAiStepText = ""
+            logMsg(leaderId, "⚠️ Mở phòng Vượt Ải thất bại: $vuotAiLastError", "warn")
             emitState()
             return JSONObject().put("ok", false).put("error", vuotAiLastError)
         }

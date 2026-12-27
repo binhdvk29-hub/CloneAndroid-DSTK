@@ -2172,6 +2172,7 @@
       const save = saveWrap?.save || {};
       const live = readLiveGameState(save);
       if (live && (live.inVuotAi || live.vaPreparing)) {
+        if (state.townTrip) state.townTrip = null;
         const stLabel = live.vuotAiStage > 0 ? ('Vượt Ải ' + live.vuotAiStage + '/29') : 'Vượt Ải: chờ phòng';
         setAction(stLabel);
         return;

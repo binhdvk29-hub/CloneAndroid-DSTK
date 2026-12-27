@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p54"
+    private const val PATCHER_CACHE_VER = "p55"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -2643,7 +2643,6 @@ function __vlmVuotAiCombatStep(dt) {
 
     if (!meta.inVa) {
       __vlmRestoreVuotAiState(false);
-      if (!meta.inLobby) window.__VLM_VA_HOLD_UNTIL__ = 0;
       return;
     }
 
@@ -3200,12 +3199,16 @@ window.__VLM_VUOT_AI__ = {
   openRoom: async function (isPrivate, pay) {
     this.leaveInstances();
     window.__VLM_VA_HOLD_UNTIL__ = Date.now() + 180000;
-    return this._post("/api/vuot-ai/open", { private: Boolean(isPrivate), pay: Boolean(pay) }, Boolean(pay));
+    const body = { private: Boolean(isPrivate) };
+    if (pay) body.pay = true;
+    return this._post("/api/vuot-ai/open", body, Boolean(pay));
   },
   joinRoom: async function (code, pay) {
     this.leaveInstances();
     window.__VLM_VA_HOLD_UNTIL__ = Date.now() + 180000;
-    return this._post("/api/vuot-ai/join", { code: String(code || "").trim(), pay: Boolean(pay) }, Boolean(pay));
+    const body = { code: String(code || "").trim() };
+    if (pay) body.pay = true;
+    return this._post("/api/vuot-ai/join", body, Boolean(pay));
   },
   startRoom: async function () {
     return this._post("/api/vuot-ai/start", {}, false);
