@@ -273,7 +273,7 @@ open class BaseSlotWorkerService : Service() {
             SlotProtocol.CMD_RUN_CLAIM_MAIL -> runClaimMail(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
             SlotProtocol.CMD_VUOT_AI_ACTION -> runVuotAiAction(resolveSession(accId), accId, b)
             SlotProtocol.CMD_SCAN_CHAR_NAME -> runScanCharName(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
-            SlotProtocol.CMD_FREE_RAM -> freeRamNow(accId)
+            SlotProtocol.CMD_FREE_RAM -> freeRamNow(accId, b.getBoolean(SlotProtocol.KEY_CLEAR_CACHE, true))
             SlotProtocol.CMD_EXPORT_INSPECT_SESSION -> exportInspectSession(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
             SlotProtocol.CMD_ATTACH_SURFACE -> attachSurface(resolveSession(accId), b)
             SlotProtocol.CMD_TOUCH_EVENT -> dispatchTouch(resolveSession(accId), b)
@@ -1313,7 +1313,7 @@ open class BaseSlotWorkerService : Service() {
         }
     }
 
-    private fun freeRamNow(accountId: String = "") {
+    private fun freeRamNow(accountId: String = "", clearCache: Boolean = true) {
         val targets = if (accountId.isNotEmpty()) {
             listOfNotNull(sessions[accountId])
         } else {
@@ -1321,7 +1321,7 @@ open class BaseSlotWorkerService : Service() {
         }
         for (sess in targets) {
             sess.webView?.let { wv ->
-                if (sess.currentPhase == "IN_GAME") {
+                if (clearCache && sess.currentPhase == "IN_GAME") {
                     wv.clearCache(false)
                 }
                 wv.evaluateJavascript(
@@ -1336,7 +1336,9 @@ open class BaseSlotWorkerService : Service() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            freeRamNow("")
+            val aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level == ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+            freeRamNow("", clearCache = aggressive)
         }
     }
 
@@ -1526,7 +1528,7 @@ open class BaseSlotWorkerService : Service() {
         sess.lastSurfaceH = 0
         sess.lastSurfaceGen = 0
         sess.pendingSurface = null
-        applyRenderMode(sess, false, 220, true, 0)
+        applyRenderMode(sess, false, 450, true, 0)
     }
 
     private fun destroyWebView(sess: AccountSession) {

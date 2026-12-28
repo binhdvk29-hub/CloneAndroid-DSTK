@@ -1911,19 +1911,25 @@ class ShiftSchedulerAndStoreTest {
         )
         assertTrue(preloadVisible.contains("__pcSkiaPatched"))
         assertTrue(preloadVisible.contains("__vlmLowRamStyle"))
+        assertTrue(preloadVisible.contains("__vlm-ul-on") && preloadVisible.contains("opacity:0.015!important;") && preloadVisible.contains("display:none!important;"))
         assertFalse(preloadVisible.contains("canvas{visibility:hidden!important;}"))
 
         val base = File("src/main")
+        val protoKt = File(base, "java/com/volam/cloneandroid/worker/SlotProtocol.kt").readText(Charsets.UTF_8)
         val workerKt = File(base, "java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
         val mainKt = File(base, "java/com/volam/cloneandroid/ui/MainActivity.kt").readText(Charsets.UTF_8)
         val coordKt = File(base, "java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
 
+        assertTrue(protoKt.contains("KEY_CLEAR_CACHE"))
         assertTrue(workerKt.contains("sess.lastReloadAt = nowStart") && workerKt.contains("softReloadOffsetMs"))
         assertFalse(workerKt.contains("wv.layout(0, 0, 1, 1)"))
-        assertTrue(workerKt.contains("5000L"))
+        assertFalse(workerKt.contains("if (IMAGE_EXT_REGEX.matches(urlStr))"))
+        assertTrue(workerKt.contains("5000L") && workerKt.contains("KEY_CLEAR_CACHE"))
         assertTrue(coordKt.contains("hadNetworkLost") && coordKt.contains("lastActiveNetKey"))
-        assertTrue(mainKt.contains("AUTO_OLED_IDLE_MS") && mainKt.contains("syncKeepScreenOn") && mainKt.contains("onUserInteraction"))
-        assertTrue(coordKt.contains("lastAutoRamCleanAt") && coordKt.contains("2 * 3600_000L") && coordKt.contains("lostRestartSeq"))
+        assertTrue(coordKt.contains("FOREGROUND_SERVICE_TYPE_SPECIAL_USE") && coordKt.contains("forceRenew"))
+        assertTrue(coordKt.contains("15 * 60_000L") && coordKt.contains("domGcCursor") && coordKt.contains("lostRestartSeq"))
         assertTrue(coordKt.contains("persistRuntimeState(runningScheduler = schedulerRunning)"))
+        assertTrue(mainKt.contains("AUTO_OLED_IDLE_MS") && mainKt.contains("syncKeepScreenOn") && mainKt.contains("onUserInteraction"))
+        assertTrue(mainKt.contains("screenWakeReceiver") && mainKt.contains("ACTION_SCREEN_ON") && mainKt.contains("lastOledTapAt"))
     }
 }

@@ -88,4 +88,5 @@ object SlotProtocol {
     const val KEY_SURFACE_GEN = "surfaceGen"
     const val KEY_PROFILE_FALLBACK = "profileFallback"
     const val KEY_MOTION_EVENT = "motionEvent"
+    const val KEY_CLEAR_CACHE = "clearCache"
 }

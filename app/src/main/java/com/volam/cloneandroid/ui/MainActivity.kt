@@ -113,6 +113,16 @@ class MainActivity : Activity() {
     private var autoOledEnabled: Boolean = true
     private var lastUserTouchAt: Long = System.currentTimeMillis()
     private var hasAnyRunningAccount: Boolean = false
+    private var lastOledTapAt: Long = 0L
+
+    private val screenWakeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!oledOpen) return
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> applyScreenDim(true)
+            }
+        }
+    }
 
     private val panes = LinkedHashMap<String, PaneHolder>()
     private var surfaceGenCounter: Int = 1
@@ -252,6 +262,18 @@ class MainActivity : Activity() {
             IntentFilter(CoordinatorService.ACTION_EXIT_UI),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        runCatching {
+            val wakeFilter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            ContextCompat.registerReceiver(
+                this,
+                screenWakeReceiver,
+                wakeFilter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -578,7 +600,16 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setOnClickListener { setOledOverlayVisible(false) }
+            setOnClickListener {
+                val now = System.currentTimeMillis()
+                if (now - lastOledTapAt <= 450L) {
+                    lastOledTapAt = 0L
+                    setOledOverlayVisible(false)
+                } else {
+                    lastOledTapAt = now
+                    Toast.makeText(this@MainActivity, "Chạm đúp 2 lần để mở khóa OLED", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
         val oledInner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -612,7 +643,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
         val oWake = TextView(this).apply {
-            text = "Chạm bất kỳ đâu để bật sáng màn hình"
+            text = "👉 Chạm đúp 2 lần để mở khóa & làm sáng màn hình"
             setTextColor(Color.parseColor("#484f58"))
             textSize = 12f
             gravity = Gravity.CENTER
@@ -1617,6 +1648,7 @@ class MainActivity : Activity() {
         }
         if (oledOpen) applyScreenDim(false)
         try { unregisterReceiver(exitReceiver) } catch (_: Throwable) {}
+        try { unregisterReceiver(screenWakeReceiver) } catch (_: Throwable) {}
         panes.clear()
         releaseDrawerWebView()
         super.onDestroy()

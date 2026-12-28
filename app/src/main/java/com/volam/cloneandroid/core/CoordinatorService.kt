@@ -141,7 +141,8 @@ class CoordinatorService : Service() {
     private val visibleSurfaceRequests = ConcurrentHashMap<String, PendingSurfaceRequest>()
     private val forceIsolatedAccountIds = Collections.synchronizedSet(HashSet<String>())
     @Volatile private var lastWakeRenewAt: Long = 0L
-    @Volatile private var lastAutoRamCleanAt: Long = 0L
+    @Volatile private var lastDomGcAt: Long = 0L
+    private var domGcCursor: Int = 0
     private val lostRestartSeq = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile private var serviceCreatedAt: Long = 0L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -329,7 +330,16 @@ class CoordinatorService : Service() {
         )
 
         createNotificationChannel()
-        startForeground(NOTIF_ID, buildNotification("Sẵn sàng • Đang chờ lệnh"))
+        val initNotif = buildNotification("Sẵn sàng • Đang chờ lệnh")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIF_ID,
+                initNotif,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIF_ID, initNotif)
+        }
 
         val listenPort = store.getSettings().port
         server = LocalDashboardServer(applicationContext, this, listenPort).also {
@@ -610,15 +620,15 @@ class CoordinatorService : Service() {
         return res
     }
 
-    private fun acquireWakeLocks() {
+    private fun acquireWakeLocks(forceRenew: Boolean = false) {
         try {
             if (wakeLock == null) {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CloneAndroid::WakeLock").apply {
                     setReferenceCounted(false)
-                    acquire(12 * 3600_000L)
                 }
-            } else if (wakeLock?.isHeld == false) {
+            }
+            if (forceRenew || wakeLock?.isHeld == false) {
                 wakeLock?.acquire(12 * 3600_000L)
             }
             if (wifiLock == null) {
@@ -627,9 +637,9 @@ class CoordinatorService : Service() {
                 val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 wifiLock = wm.createWifiLock(mode, "CloneAndroid::WifiLock").apply {
                     setReferenceCounted(false)
-                    acquire()
                 }
-            } else if (wifiLock?.isHeld == false) {
+            }
+            if (forceRenew || wifiLock?.isHeld == false) {
                 wifiLock?.acquire()
             }
         } catch (_: Throwable) {}
@@ -2678,19 +2688,33 @@ class CoordinatorService : Service() {
         try {
             // Non-blocking periodic mail transfer so a single mail scan never stalls scheduler/login polling
             val now = System.currentTimeMillis()
-            if (now - lastWakeRenewAt >= 2 * 3600_000L &&
+            if (now - lastWakeRenewAt >= 15 * 60_000L &&
                 workers.values.any { it.status in listOf("RUNNING", "LOGGING_IN", "TRANSFERRING") }
             ) {
                 lastWakeRenewAt = now
-                acquireWakeLocks()
+                acquireWakeLocks(forceRenew = true)
             }
-            if (lastAutoRamCleanAt == 0L) lastAutoRamCleanAt = now
-            if (now - lastAutoRamCleanAt >= 15 * 60_000L && !vuotAiRunning &&
-                workers.values.any { it.status == "RUNNING" }
-            ) {
-                lastAutoRamCleanAt = now
-                mainHandler.post {
-                    try { freeRamAll() } catch (_: Throwable) {}
+            // Rotating 1-tab-at-a-time DOM GC (matching Main Android ĐSTK; never wipes disk cache routinely)
+            if (lastDomGcAt == 0L) lastDomGcAt = now
+            if (now - lastDomGcAt >= 60_000L && !vuotAiRunning) {
+                val runningWorkers = workers.values
+                    .filter { it.status == "RUNNING" && it.slotIndex in 1..MAX_WORKER_SLOTS }
+                    .sortedBy { it.accountId }
+                if (runningWorkers.isNotEmpty()) {
+                    lastDomGcAt = now
+                    val pick = runningWorkers[domGcCursor % runningWorkers.size]
+                    domGcCursor = (domGcCursor + 1) % runningWorkers.size
+                    val m = slotConns[pick.slotIndex]?.serviceMessenger
+                    if (m != null && m.binder.isBinderAlive) {
+                        try {
+                            m.send(Message.obtain(null, SlotProtocol.CMD_FREE_RAM).apply {
+                                data = Bundle().apply {
+                                    putString(SlotProtocol.KEY_ACCOUNT_ID, pick.accountId)
+                                    putBoolean(SlotProtocol.KEY_CLEAR_CACHE, false)
+                                }
+                            })
+                        } catch (_: Throwable) {}
+                    }
                 }
             }
             // Recover accounts stuck in PAUSED_VISIBLE if OS killed :inspect process while backgrounded
@@ -4160,7 +4184,7 @@ class CoordinatorService : Service() {
         return count
     }
 
-    fun freeRamAll(): JSONObject {
+    fun freeRamAll(clearCache: Boolean = true): JSONObject {
         var cleaned = 0
         var killedIdle = 0
         for (sc in slotConns.values.toList()) {
@@ -4172,7 +4196,9 @@ class CoordinatorService : Service() {
             val m = sc.serviceMessenger ?: continue
             if (!m.binder.isBinderAlive) continue
             try {
-                m.send(Message.obtain(null, SlotProtocol.CMD_FREE_RAM))
+                m.send(Message.obtain(null, SlotProtocol.CMD_FREE_RAM).apply {
+                    data = Bundle().apply { putBoolean(SlotProtocol.KEY_CLEAR_CACHE, clearCache) }
+                })
                 cleaned++
             } catch (_: Throwable) {}
         }
@@ -4189,7 +4215,9 @@ class CoordinatorService : Service() {
             val now = System.currentTimeMillis()
             if (now - lastTrimAt >= 30_000L) {
                 lastTrimAt = now
-                mainHandler.post { freeRamAll() }
+                val aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+                mainHandler.post { freeRamAll(clearCache = aggressive) }
             }
         }
     }

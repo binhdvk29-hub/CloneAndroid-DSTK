@@ -450,7 +450,7 @@ object JsScripts {
         if (Number.isFinite(nextMs) && nextMs >= 16 && nextMs <= 500) {
           targetInterval = Math.floor(nextMs);
         } else {
-          targetInterval = vis ? 33 : 220;
+          targetInterval = vis ? 33 : 450;
         }
         var skip = (typeof lightCanvas === 'boolean') ? lightCanvas : !vis;
         window.__PC_FORCE_SKIP_DRAW__ = skip;
@@ -458,6 +458,11 @@ object JsScripts {
         try {
           var ls = document.getElementById('__vlmLowRamStyle');
           if (ls) ls.disabled = !skip;
+          var rootEl = document.documentElement;
+          if (rootEl) {
+            var inGameReady = Boolean(document.getElementById('heroName')) && (!window.localGameLoading || !window.localGameLoading.active);
+            rootEl.classList.toggle('__vlm-ul-on', Boolean(skip && inGameReady));
+          }
         } catch (eLs) {}
         if (!vis && window.__pcTrimDom) {
           try { window.__pcTrimDom(); } catch (eTd) {}
@@ -631,7 +636,9 @@ object JsScripts {
     if (!lowStyle) {
       lowStyle = document.createElement('style');
       lowStyle.id = '__vlmLowRamStyle';
-      lowStyle.textContent = '*,*::before,*::after{animation:none!important;transition:none!important;box-shadow:none!important;text-shadow:none!important;filter:none!important;backdrop-filter:none!important;}';
+      lowStyle.textContent = '*,*::before,*::after{animation:none!important;transition:none!important;box-shadow:none!important;text-shadow:none!important;filter:none!important;backdrop-filter:none!important;}' +
+        'html.__vlm-ul-on #chatBox,html.__vlm-ul-on #chatLines,html.__vlm-ul-on #u20lines,html.__vlm-ul-on #logBox,html.__vlm-ul-on #u20log,html.__vlm-ul-on #chatWrap,html.__vlm-ul-on #chatPanel,html.__vlm-ul-on .chat-box,html.__vlm-ul-on .chat-panel{display:none!important;}' +
+        'html.__vlm-ul-on canvas{opacity:0.015!important;}';
       (document.head || document.documentElement).appendChild(lowStyle);
     }
     lowStyle.disabled = !window.__VLM_SKIP_DRAW__;
@@ -639,7 +646,12 @@ object JsScripts {
 
   window.__pcTrimDom = function () {
     try {
-      var cap = window.__VLM_SKIP_DRAW__ === true ? 30 : 55;
+      var rootEl = document.documentElement;
+      if (rootEl) {
+        var inGameReady = Boolean(document.getElementById('heroName')) && (!window.localGameLoading || !window.localGameLoading.active);
+        rootEl.classList.toggle('__vlm-ul-on', Boolean(window.__VLM_SKIP_DRAW__ === true && inGameReady));
+      }
+      var cap = window.__VLM_SKIP_DRAW__ === true ? 15 : 55;
       var boxes = document.querySelectorAll('#log, .log, #chat, .chat, #logs, #u20lines, #chatLines, #logBox, #u20log');
       for (var b = 0; b < boxes.length; b++) {
         var box = boxes[b];
