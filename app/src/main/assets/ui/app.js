@@ -2046,7 +2046,7 @@ function computeVuotAiViewData() {
       ? '<b style="color:#2563eb;">👁 XEM</b>'
       : (isOnline ? '<b style="color:#15803d;">🟢 ON</b>' : '<b style="color:#999;">⚫ OFF</b>');
     const goldV = Number(rt.gold || 0);
-    const knb = Number(rt.knb || 0);
+    const knb = typeof sn.knb === 'number' ? sn.knb : Number(rt.knb || 0);
     const freeTxt = typeof sn.freeLeft === 'number' ? sn.freeLeft : '?';
     const paidTxt = typeof sn.paidLeft === 'number' ? sn.paidLeft : '?';
     const vac = typeof sn.chests === 'number' ? sn.chests : (Number(tel.vuotAiChests) || 0);
@@ -2118,8 +2118,14 @@ function patchVuotAiLiveOnly(body) {
   const recallBtn = document.getElementById('vaBtnRecall');
   if (recallBtn) {
     recallBtn.disabled = !data.canRecall;
-    recallBtn.textContent = `📢 Gọi lại acc chưa vào${data.canRecall ? ` (${data.missingCnt})` : ''}`;
+    recallBtn.textContent = `📢 Gọi lại (MP)${data.canRecall ? ` (${data.missingCnt})` : ''}`;
     recallBtn.style.cssText = data.canRecall ? 'background:#fef3c7;border-color:#d97706;color:#92400e;font-weight:700;' : '';
+  }
+  const recallPaidBtn = document.getElementById('vaBtnRecallPaid');
+  if (recallPaidBtn) {
+    recallPaidBtn.disabled = !data.canRecall;
+    recallPaidBtn.textContent = `💰 Gọi lại (+100 Kim)${data.canRecall ? ` (${data.missingCnt})` : ''}`;
+    recallPaidBtn.style.cssText = data.canRecall ? 'background:#ffedd5;border-color:#c2410c;color:#9a3412;font-weight:700;' : '';
   }
   const beginBtn = document.getElementById('vaBtnBegin');
   if (beginBtn) {
@@ -2185,7 +2191,8 @@ function renderVuotAiTab(body) {
         <button type="button" id="vaBtnRefresh" class="sm">🔄 Làm mới</button>
         <button type="button" id="vaBtnPrepareFree" class="sm btn-primary">🚪 1. Tạo phòng & Gom đội (MP)</button>
         <button type="button" id="vaBtnPreparePaid" class="sm">💰 1. Tạo phòng (+100 Kim)</button>
-        <button type="button" id="vaBtnRecall" class="sm" ${canRecall ? '' : 'disabled'} style="${canRecall ? 'background:#fef3c7;border-color:#d97706;color:#92400e;font-weight:700;' : ''}">📢 Gọi lại acc chưa vào${canRecall ? ` (${missingCnt})` : ''}</button>
+        <button type="button" id="vaBtnRecall" class="sm" ${canRecall ? '' : 'disabled'} style="${canRecall ? 'background:#fef3c7;border-color:#d97706;color:#92400e;font-weight:700;' : ''}">📢 Gọi lại (MP)${canRecall ? ` (${missingCnt})` : ''}</button>
+        <button type="button" id="vaBtnRecallPaid" class="sm" ${canRecall ? '' : 'disabled'} style="${canRecall ? 'background:#ffedd5;border-color:#c2410c;color:#9a3412;font-weight:700;' : ''}">💰 Gọi lại (+100 Kim)${canRecall ? ` (${missingCnt})` : ''}</button>
         <button type="button" id="vaBtnBegin" class="sm ${canBegin ? 'success' : ''}" ${canBegin ? '' : 'disabled'} style="${canBegin ? 'font-weight:700;border-width:2px;' : ''}">⚔️ 2. Bắt đầu Vượt Ải${va.phase === 'lobby' ? ` (${Number(va.readyCount) || 0}/${Number(va.expectedCount) || 0})` : ''}</button>
         <button type="button" id="vaBtnLeave" class="sm btn-danger">■ Hủy/Rời</button>
         <button type="button" id="vaBtnClaim" class="sm">🎁 Nhận EXP</button>
@@ -2194,7 +2201,8 @@ function renderVuotAiTab(body) {
       </div>
       <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center;">
         <input type="text" id="vaRoomCodeInput" inputmode="numeric" maxlength="6" placeholder="Nhập mã 6 số" value="${esc(va.code || '')}" style="width:110px;">
-        <button type="button" id="vaBtnJoinCode" class="sm">🚪 Cả đội vào bằng mã</button>
+        <button type="button" id="vaBtnJoinCode" class="sm">🚪 Vào bằng mã (MP)</button>
+        <button type="button" id="vaBtnJoinCodePaid" class="sm">💰 Vào bằng mã (+100 Kim)</button>
       </div>
     </div>
 
@@ -2321,16 +2329,24 @@ function renderVuotAiTab(body) {
     body.querySelectorAll('.va-member-chk').forEach((el) => { el.checked = false; });
     saveVa({ silent: true, skipReload: true }).then(() => toast('Đã bỏ chọn tất cả')).catch((e) => toast(e.message, true));
   });
-  document.getElementById('vaBtnJoinCode')?.addEventListener('click', async (ev) => {
-    const btn = ev.currentTarget;
-    const code = String(document.getElementById('vaRoomCodeInput')?.value || '').trim();
-    if (!/^\d{6}$/.test(code)) return toast('Mã phòng phải gồm đúng 6 chữ số', true);
-    const oldTxt = btn.textContent;
-    btn.disabled = true; btn.textContent = '⏳ Đang vào phòng...';
-    try { await saveVa({ silent: true, skipReload: true }); const r = await api('/api/vuotai/join-code', 'POST', { code, pay: false }); toast(`Đã vào phòng ${code}: ${r.joined || 0}/${r.total || 0} acc`); }
-    catch (e) { toast(e.message, true); }
-    finally { btn.disabled = false; btn.textContent = oldTxt; await reloadVa().catch(() => {}); }
-  });
+  const fmtVaFail = (arr) => (arr && arr.length) ? ` · Thiếu/Lỗi: ${arr.map((x) => `${x.name || x.id} (${x.error})`).join(', ')}` : '';
+  const bindJoinCodeBtn = (id, pay) => {
+    document.getElementById(id)?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      const code = String(document.getElementById('vaRoomCodeInput')?.value || '').trim();
+      if (!/^\d{6}$/.test(code)) return toast('Mã phòng phải gồm đúng 6 chữ số', true);
+      const oldTxt = btn.textContent;
+      btn.disabled = true; btn.textContent = '⏳ Đang vào phòng...';
+      try {
+        await saveVa({ silent: true, skipReload: true });
+        const r = await api('/api/vuotai/join-code', 'POST', { code, pay });
+        toast(`Đã vào phòng ${code}${pay ? ' (+100 Kim)' : ''}: ${r.joined || 0}/${r.total || 0} acc${fmtVaFail(r.failed)}`, Boolean(r.failed && r.failed.length));
+      } catch (e) { toast(e.message, true); }
+      finally { btn.disabled = false; btn.textContent = oldTxt; await reloadVa().catch(() => {}); }
+    });
+  };
+  bindJoinCodeBtn('vaBtnJoinCode', false);
+  bindJoinCodeBtn('vaBtnJoinCodePaid', true);
 
   document.getElementById('vaBtnSave')?.addEventListener('click', () => saveVa().catch((e) => toast(e.message, true)));
   document.getElementById('vaBtnRefresh')?.addEventListener('click', async () => {
@@ -2341,7 +2357,7 @@ function renderVuotAiTab(body) {
     const btn = ev.currentTarget;
     const oldTxt = btn.textContent;
     btn.disabled = true; btn.textContent = '⏳ Đang gom đội...';
-    try { await saveVa({ silent: true, skipReload: true }); const r = await api('/api/vuotai/prepare', 'POST', { pay: false }); toast(r.readyToStart ? `🔔 Đủ ${r.readyCount}/${r.expectedCount} acc sẵn sàng — bấm Bắt đầu!` : `Đã mở phòng #${r.code} (${r.readyCount}/${r.expectedCount} acc đang vào...)`); }
+    try { await saveVa({ silent: true, skipReload: true }); const r = await api('/api/vuotai/prepare', 'POST', { pay: false }); toast((r.readyToStart ? `🔔 Đủ ${r.readyCount}/${r.expectedCount} acc sẵn sàng — bấm Bắt đầu!` : `Đã mở phòng #${r.code} (${r.readyCount}/${r.expectedCount} acc đang vào...)`) + fmtVaFail(r.failed), Boolean(r.failed && r.failed.length)); }
     catch (e) { toast(e.message, true); }
     finally { btn.disabled = false; btn.textContent = oldTxt; await reloadVa().catch(() => {}); }
   });
@@ -2350,18 +2366,21 @@ function renderVuotAiTab(body) {
     const btn = ev.currentTarget;
     const oldTxt = btn.textContent;
     btn.disabled = true; btn.textContent = '⏳ Đang mở phòng...';
-    try { await saveVa({ silent: true, skipReload: true }); const r = await api('/api/vuotai/prepare', 'POST', { pay: true }); toast(r.readyToStart ? `🔔 Đủ ${r.readyCount}/${r.expectedCount} acc sẵn sàng — bấm Bắt đầu!` : `Đã mở phòng #${r.code} (${r.readyCount}/${r.expectedCount} acc đang vào...)`); }
+    try { await saveVa({ silent: true, skipReload: true }); const r = await api('/api/vuotai/prepare', 'POST', { pay: true }); toast((r.readyToStart ? `🔔 Đủ ${r.readyCount}/${r.expectedCount} acc sẵn sàng — bấm Bắt đầu!` : `Đã mở phòng #${r.code} (+100 Kim · ${r.readyCount}/${r.expectedCount} acc đang vào...)`) + fmtVaFail(r.failed), Boolean(r.failed && r.failed.length)); }
     catch (e) { toast(e.message, true); }
     finally { btn.disabled = false; btn.textContent = oldTxt; await reloadVa().catch(() => {}); }
   });
-  document.getElementById('vaBtnRecall')?.addEventListener('click', async () => {
-    try {
-      const r = await api('/api/vuotai/recall', 'POST', {});
-      const failTxt = (r.failed && r.failed.length) ? ` · Lỗi: ${r.failed.map((x) => `${x.name || x.id} (${x.error})`).join(', ')}` : '';
-      toast(`📢 Gọi lại #${r.code}: bỏ qua ${r.skipped || 0} acc trong phòng, gọi thêm ${r.recalled || 0} acc (${r.readyCount}/${r.expectedCount})${failTxt}`, Boolean(r.failed && r.failed.length));
-      await reloadVa();
-    } catch (e) { toast(e.message, true); }
-  });
+  const bindRecallBtn = (id, pay) => {
+    document.getElementById(id)?.addEventListener('click', async () => {
+      try {
+        const r = await api('/api/vuotai/recall', 'POST', { pay });
+        toast(`📢 Gọi lại #${r.code}${pay ? ' (+100 Kim)' : ' (MP)'}: bỏ qua ${r.skipped || 0} acc trong phòng, gọi thêm ${r.recalled || 0} acc (${r.readyCount}/${r.expectedCount})${fmtVaFail(r.failed)}`, Boolean(r.failed && r.failed.length));
+        await reloadVa();
+      } catch (e) { toast(e.message, true); }
+    });
+  };
+  bindRecallBtn('vaBtnRecall', false);
+  bindRecallBtn('vaBtnRecallPaid', true);
   document.getElementById('vaBtnBegin')?.addEventListener('click', async () => {
     try { await api('/api/vuotai/begin', 'POST', {}); toast('⚔️ Đã bắt đầu Vượt Ải!'); await reloadVa(); }
     catch (e) { toast(e.message, true); }

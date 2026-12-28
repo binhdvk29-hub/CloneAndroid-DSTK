@@ -1200,7 +1200,7 @@ class ShiftSchedulerAndStoreTest {
             File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt")
         ).first { it.exists() }.readText(Charsets.UTF_8)
         assertTrue(gpFile.contains("const recentlyHit = safe(") && gpFile.contains("recentlyHit: recentlyHit"))
-        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p61\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
+        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p62\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
         assertTrue(tpl.contains("live?.inWorldBossArena") && tpl.contains("live?.inBattlefield") && tpl.contains("inBossDom") && tpl.contains("if (live?.recentlyHit)"))
         assertTrue(tpl.contains("st && st.mainSkillName") && !tpl.contains("state.config.autopilot.mainSkillName"))
         assertTrue(uiJs.contains("function isBogusSectCharName(") && uiJs.contains("phai|giao|bang|mon"))
@@ -1469,6 +1469,17 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(workerSrc.contains("session.vaPreparing = d.optBoolean(\"vaPreparing\", false)"))
             assertTrue(workerSrc.contains("session.inWorldBossArena = d.optBoolean(\"inWorldBossArena\", false)"))
             assertTrue(workerSrc.contains("if (sess.activeVisible || sess.isProtectedBattle())"))
+            assertTrue(workerSrc.contains("if (op == \"openRoom\" || op == \"joinRoom\") 32_000L else 25_000L"))
+
+            val gpSrc = listOf(
+                File("app/src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt"),
+                File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt")
+            ).first { it.exists() }.readText(Charsets.UTF_8)
+            assertTrue(gpSrc.contains("PATCHER_CACHE_VER = \"p62\""))
+            assertTrue(gpSrc.contains("const rwFn = typeof localRewardAction === \"function\""))
+            assertTrue(gpSrc.contains("const trFn = typeof localTradePost === \"function\""))
+            assertTrue(gpSrc.contains("_enterRoom: async function"))
+            assertTrue(gpSrc.contains("INSUFFICIENT_KNB") && gpSrc.contains("NO_PAID_RUNS"))
 
             // Auto mail claim, Proxy Captain 2-tier routing, and humanized notes
             assertTrue(apJsText.contains("async function checkAutoClaimMail()"))
@@ -1601,11 +1612,11 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(gpKtSrc.contains("function __vlmVuotAiCombatStep"))
             assertTrue(gpKtSrc.contains("function __vlmPickSafeReflectSkill"))
             assertTrue(gpKtSrc.contains("window.__VLM_VUOT_AI__"))
-            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p61\""))
+            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p62\""))
             assertTrue(gpKtSrc.contains("__VLM_VA_JUST_RESTORED__") && gpKtSrc.contains("__VLM_TOWN_RUNNER__") && gpKtSrc.contains("claimAllMail: async function"))
             assertTrue(gpKtSrc.contains("canAutoDismount") && gpKtSrc.contains("Ka(false, true)"))
             assertFalse(gpKtSrc.contains("if (!meta.inLobby) window.__VLM_VA_HOLD_UNTIL__ = 0;"))
-            assertTrue(gpKtSrc.contains("if (pay) body.pay = true;"))
+            assertTrue(gpKtSrc.contains("const paidBody = Object.assign({}, baseBody, { pay: true });"))
             assertTrue(apJsText.contains("if (state.townTrip) state.townTrip = null;"))
             assertTrue(gpKtSrc.contains("function __vlmPickReflectPlan") && gpKtSrc.contains("function __vlmCountEnemiesNearTarget") && gpKtSrc.contains("__VLM_VA_BLOCK_COMPANION__") && gpKtSrc.contains("burstLeech") && gpKtSrc.contains("burstCappedAoe") && gpKtSrc.contains("isWpnSkill && leechVal >= 3"))
         assertTrue(gpKtSrc.contains("sellSharedGoldByGroups: async function"))
@@ -1964,7 +1975,7 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(protoKt.contains("CMD_COMMIT_INPUT") && protoKt.contains("KEY_INPUT_TEXT"))
         assertTrue(workerKt.contains("wv.layout(0, 0, 360, 640)") && workerKt.contains("fun commitInputText("))
         assertTrue(jsKt.contains("clientWidth === 0") && jsKt.contains("emitToHost('inputFocus'"))
-        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p61\"") && gpKt.contains("level: Number(o.lvl || o.lv || 0)"))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p62\"") && gpKt.contains("level: Number(o.lvl || o.lv || 0)"))
         assertTrue(mainKt.contains("WindowInsetsCompat.Type.ime()") && mainKt.contains("showNativeInputDialog"))
     }
 
@@ -2029,7 +2040,7 @@ class ShiftSchedulerAndStoreTest {
         val workerKt = File(base, "java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
         val coordKt = File(base, "java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
 
-        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p61\""))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p62\""))
         assertTrue(gpKt.contains("rg(\"farm\")") && gpKt.contains("savedPrev: null") && gpKt.contains("releaseTownHold: async function"))
         assertTrue(gpKt.contains("__VLM_TOWN_HOLD_UNTIL__"))
         assertTrue(tplJs.contains("__VLM_TOWN_HOLD_UNTIL__") && tplJs.contains("__townRunnerBusy"))

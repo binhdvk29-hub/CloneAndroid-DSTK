@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p61"
+    private const val PATCHER_CACHE_VER = "p62"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -3290,25 +3290,65 @@ window.__VLM_VUOT_AI__ = {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }
   },
+  _waitTownAndIdle: async function (maxMs) {
+    const limit = Math.max(1000, Number(maxMs) || 7000);
+    const t0 = Date.now();
+    this.leaveInstances();
+    while (Date.now() - t0 < limit) {
+      try {
+        if (typeof localRewardAction === "function" && localRewardAction.inFlight) {
+          await localRewardAction.inFlight.catch(() => {});
+        }
+      } catch (_) {}
+      const inInst = Boolean(typeof l !== "undefined" && l && (l.tower || l.dg));
+      const inTown = Boolean(typeof l === "undefined" || !l || l.town);
+      const rwBusy = Boolean(typeof localRewardBusy !== "undefined" && localRewardBusy);
+      if (!inInst && inTown && !rwBusy) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    await new Promise((r) => setTimeout(r, 350));
+  },
   _post: async function (url, body, useReward) {
     try {
       const ids = this._ids();
-      if (useReward && typeof window.localRewardAction === "function") {
+      const rwFn = typeof localRewardAction === "function"
+        ? localRewardAction
+        : (typeof window !== "undefined" && typeof window.localRewardAction === "function" ? window.localRewardAction : null);
+      const trFn = typeof localTradePost === "function"
+        ? localTradePost
+        : (typeof window !== "undefined" && typeof window.localTradePost === "function" ? window.localTradePost : null);
+      if (useReward && rwFn) {
+        if (url === "/api/vuot-ai/open" || url === "/api/vuot-ai/join") {
+          await this._waitTownAndIdle(7000);
+        }
+        rwFn.lastError = "";
         const rwPayload = Object.assign({ slot: ids.slot, characterId: ids.characterId }, body || {});
-        const data = await window.localRewardAction(url, rwPayload);
+        const data = await rwFn(url, rwPayload);
         await this.refreshNative();
-        return { ok: true, data: data };
+        const roomAfter = (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") ? vuotAi.room() : null;
+        const codeAfter = String((data && (data.code || (data.room && data.room.code))) || (roomAfter && roomAfter.code) || "").trim();
+        if (!data || data.ok === false) {
+          if (roomAfter && (roomAfter.phase === "lobby" || roomAfter.phase === "active") && codeAfter) {
+            return { ok: true, data: data || { ok: true, room: roomAfter, code: codeAfter }, code: codeAfter };
+          }
+          const toastTxt = (typeof document !== "undefined" && document.getElementById("toast")) ? String(document.getElementById("toast").textContent || "").trim() : "";
+          const errMsg = String((data && (data.error || data.message)) || rwFn.lastError || toastTxt || "Giao dịch Vượt Ải (100 Kim) không thành công").trim();
+          return { ok: false, error: errMsg, data: data || null };
+        }
+        return { ok: true, data: data, code: codeAfter };
       }
-      if (!useReward && typeof window.localTradePost === "function") {
+      if (!useReward && trFn) {
         const trPayload = Object.assign({
           accountId: ids.accountId,
           generation: ids.generation,
           slot: ids.slot,
           requestId: this._reqId()
         }, body || {});
-        const data = await window.localTradePost(url, trPayload);
+        const data = await trFn(url, trPayload);
         await this.refreshNative();
-        return { ok: true, data: data };
+        const roomAfter = (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") ? vuotAi.room() : null;
+        const codeAfter = String((data && (data.code || (data.room && data.room.code))) || (roomAfter && roomAfter.code) || "").trim();
+        return { ok: true, data: data, code: codeAfter };
       }
       const fallbackPayload = Object.assign({
         accountId: ids.accountId,
@@ -3325,9 +3365,11 @@ window.__VLM_VUOT_AI__ = {
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok) await this.refreshNative();
-      return { ok: res.ok, status: res.status, data: json, error: res.ok ? "" : String(json.error || json.message || res.status) };
+      const roomAfter = (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") ? vuotAi.room() : null;
+      const codeAfter = String((json && (json.code || (json.room && json.room.code))) || (roomAfter && roomAfter.code) || "").trim();
+      return { ok: res.ok, status: res.status, data: json, code: codeAfter, error: res.ok ? "" : String(json.error || json.message || res.status) };
     } catch (err) {
-      return { ok: false, error: String(err && err.message ? err.message : err) };
+      return { ok: false, status: Number(err && err.status) || 0, error: String(err && err.message ? err.message : err) };
     }
   },
   getSnapshot: async function () {
@@ -3347,7 +3389,9 @@ window.__VLM_VUOT_AI__ = {
       let srv = null;
       try {
         const qs = new URLSearchParams({ slot: String(ids.slot) }).toString();
-        if (typeof window.localTradeApi === "function") {
+        if (typeof localTradeApi === "function") {
+          srv = await localTradeApi("/api/vuot-ai/state?" + qs);
+        } else if (typeof window !== "undefined" && typeof window.localTradeApi === "function") {
           srv = await window.localTradeApi("/api/vuot-ai/state?" + qs);
         } else {
           const r = await fetch("/api/vuot-ai/state?" + qs, { credentials: "same-origin" });
@@ -3438,19 +3482,43 @@ window.__VLM_VUOT_AI__ = {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }
   },
-  openRoom: async function (isPrivate, pay) {
+  _enterRoom: async function (url, baseBody, pay) {
     this.leaveInstances();
     window.__VLM_VA_HOLD_UNTIL__ = Date.now() + 180000;
-    const body = { private: Boolean(isPrivate) };
-    if (pay) body.pay = true;
-    return this._post("/api/vuot-ai/open", body, Boolean(pay));
+    if (!pay) {
+      return this._post(url, baseBody, false);
+    }
+    let snap = null;
+    try {
+      if (typeof this.getSnapshot === "function") snap = await this.getSnapshot();
+    } catch (_) {}
+    const hasChar = typeof o !== "undefined" && o;
+    const knbNow = (snap && typeof snap.knb === "number" && (hasChar || typeof snap.freeLeft === "number" || typeof snap.paidLeft === "number"))
+      ? snap.knb
+      : ((typeof Q === "function" && Q() && Q().stat) ? (Number(Q().stat.knb) || 0) : (hasChar && typeof o.knb === "number" ? o.knb : null));
+    if (snap && typeof snap.freeLeft === "number" && snap.freeLeft > 0) {
+      const freeRes = await this._post(url, baseBody, false);
+      if (freeRes && freeRes.ok) return Object.assign({ usedPay: false }, freeRes);
+      const freeErr = String((freeRes && freeRes.error) || "");
+      const needPay = (freeRes && freeRes.status === 402) || /402|hết lượt miễn phí/i.test(freeErr);
+      if (!needPay) return freeRes;
+    }
+    if (snap && snap.paidLeft === 0) {
+      return { ok: false, code: "NO_PAID_RUNS", error: "Đã hết 2 lượt mua Kim hôm nay" };
+    }
+    if (typeof knbNow === "number" && knbNow < 100) {
+      return { ok: false, code: "INSUFFICIENT_KNB", knb: knbNow, need: 100, error: "Thiếu KNB (" + knbNow + "/100 Kim)" };
+    }
+    const paidBody = Object.assign({}, baseBody, { pay: true });
+    const paidRes = await this._post(url, paidBody, true);
+    if (paidRes && paidRes.ok) return Object.assign({ usedPay: true }, paidRes);
+    return paidRes;
+  },
+  openRoom: async function (isPrivate, pay) {
+    return this._enterRoom("/api/vuot-ai/open", { private: Boolean(isPrivate) }, Boolean(pay));
   },
   joinRoom: async function (code, pay) {
-    this.leaveInstances();
-    window.__VLM_VA_HOLD_UNTIL__ = Date.now() + 180000;
-    const body = { code: String(code || "").trim() };
-    if (pay) body.pay = true;
-    return this._post("/api/vuot-ai/join", body, Boolean(pay));
+    return this._enterRoom("/api/vuot-ai/join", { code: String(code || "").trim() }, Boolean(pay));
   },
   startRoom: async function () {
     return this._post("/api/vuot-ai/start", {}, false);

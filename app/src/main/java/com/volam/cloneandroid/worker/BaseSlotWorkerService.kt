@@ -1354,7 +1354,8 @@ open class BaseSlotWorkerService : Service() {
             else -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.getSnapshot() : {ok:false,error:'no_bridge'}"
         }
         val js = "(async function(){try{return $jsExpr;}catch(e){return {ok:false,error:String(e)};}})();"
-        evalAsyncJs(sess, js, 25_000L) { wrap ->
+        val opTimeoutMs = if (op == "openRoom" || op == "joinRoom") 32_000L else 25_000L
+        evalAsyncJs(sess, js, opTimeoutMs) { wrap ->
             val res = wrap?.optJSONObject("result") ?: JSONObject("""{"ok":false,"error":"timeout"}""")
             sendEvent(SlotProtocol.EVT_VUOT_AI_RESULT, Bundle().apply {
                 putString(SlotProtocol.KEY_REQUEST_ID, reqId)

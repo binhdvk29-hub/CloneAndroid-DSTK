@@ -5267,7 +5267,7 @@ class CoordinatorService : Service() {
     private fun isVuotAiOnline(rt: WorkerRuntimeState?): Boolean =
         rt != null && (rt.status == "RUNNING" || rt.status == "PAUSED_VISIBLE")
 
-    fun checkVuotAiPreflight(pay: Boolean = false, nowMs: Long = System.currentTimeMillis()): JSONObject {
+    fun checkVuotAiPreflight(pay: Boolean = false, nowMs: Long = System.currentTimeMillis(), manual: Boolean = false): JSONObject {
         val vn = getVnClock(nowMs)
         val cfg = store.getSettings().vuotAi
         val (leaderId, memberIds) = getVuotAiTeam(cfg)
@@ -5277,7 +5277,7 @@ class CoordinatorService : Service() {
         if ((vn.curMin in (11 * 60 + 55)..(12 * 60 + 15)) || (vn.curMin in (19 * 60 + 55)..(20 * 60 + 15))) {
             issues.put("Đang trong khung giờ Boss Hoàng Kim (11:55–12:15 hoặc 19:55–20:15 VN).")
         }
-        if (pay && cfg.paidRequireClear29 && cfg.paidBlockedTodayDate == vn.vnDate) {
+        if (pay && !manual && cfg.paidRequireClear29 && cfg.paidBlockedTodayDate == vn.vnDate) {
             issues.put("Hôm nay đã khóa lượt mua 100 Kim vì lượt trước chưa qua Ải 29.")
         }
         if (leaderId.isEmpty() || memberIds.isEmpty()) {
@@ -5294,7 +5294,7 @@ class CoordinatorService : Service() {
             if (rt!!.proxyDead) issues.put("$label: Proxy mất kết nối.")
             if (rt.stallAlert.contains("Khóa giao dịch")) issues.put("$label: đang bị khóa giao dịch (${rt.stallAlert}).")
             if (rt.gold in 0L..499L) issues.put("$label: thiếu Vạn (${rt.gold}v < 500v để mua Cửu Chuyển Ải 27).")
-            if (pay && rt.knb < 100L) issues.put("$label: thiếu KNB (${rt.knb} < 100) cho lượt mua.")
+            if (pay && !manual && rt.knb < 100L) issues.put("$label: thiếu KNB (${rt.knb} < 100) cho lượt mua.")
             if (rt.telemetry.optBoolean("inWorldBossArena", false)) warnings.put("$label: đang trong Boss Thế Giới.")
         }
         return JSONObject().apply {
@@ -5420,6 +5420,9 @@ class CoordinatorService : Service() {
                     if (isVuotAiOnline(rt)) {
                         sendVuotAiOp(id, "setCfg", cfgJson, 5_000L)
                         val snap = sendVuotAiOp(id, "snapshot", JSONObject(), 15_000L)
+                        if (snap.optBoolean("ok", false) && snap.has("knb") && !snap.isNull("knb")) {
+                            rt?.knb = snap.optLong("knb", rt?.knb ?: 0L)
+                        }
                         vuotAiSnapshots[id] = snap
                     } else {
                         vuotAiSnapshots[id] = JSONObject("""{"ok":false,"error":"offline"}""")
@@ -5608,12 +5611,35 @@ class CoordinatorService : Service() {
         emitState()
     }
 
-    suspend fun prepareVuotAiRoom(pay: Boolean = false, force: Boolean = false): JSONObject {
+    private fun isNonRetryableVaJoinError(res: JSONObject?): Boolean {
+        if (res == null) return false
+        val code = res.optString("code", "").trim()
+        if (code == "INSUFFICIENT_KNB" || code == "NO_PAID_RUNS") return true
+        val err = res.optString("error", res.optJSONObject("data")?.optString("error", "") ?: "")
+        return Regex("Thiếu KNB|hết lượt|Hết 2 lượt|không đủ|INSUFFICIENT_KNB|NO_PAID_RUNS", RegexOption.IGNORE_CASE).containsMatchIn(err)
+    }
+
+    private fun checkVaPaidQuota(sn: JSONObject?, label: String): String {
+        if (sn == null || !sn.optBoolean("ok", false)) return ""
+        val freeLeft = if (sn.has("freeLeft") && !sn.isNull("freeLeft")) sn.optInt("freeLeft", -1) else -1
+        val paidLeft = if (sn.has("paidLeft") && !sn.isNull("paidLeft")) sn.optInt("paidLeft", -1) else -1
+        if (freeLeft == 0 && paidLeft == 0) {
+            return "$label: hết lượt mua (0/2 Kim)"
+        }
+        val needsKim = freeLeft == 0 || freeLeft < 0
+        if (needsKim && sn.has("knb") && !sn.isNull("knb")) {
+            val knb = sn.optLong("knb", 0L)
+            if (knb < 100L) return "$label ($knb/100 Kim)"
+        }
+        return ""
+    }
+
+    suspend fun prepareVuotAiRoom(pay: Boolean = false, force: Boolean = false, manual: Boolean = false): JSONObject {
         if (vuotAiRunning && vuotAiPhase == "active") {
             return JSONObject().put("ok", false).put("error", "Đang có lượt Vượt Ải đang chiến đấu.")
         }
         val cfg = store.getSettings().vuotAi
-        val pf = checkVuotAiPreflight(pay)
+        val pf = checkVuotAiPreflight(pay = pay, manual = manual)
         if (!force && !pf.optBoolean("ok", false)) {
             val issues = pf.optJSONArray("issues") ?: JSONArray()
             vuotAiLastError = issues.optString(0, "Không đạt pre-flight")
@@ -5638,6 +5664,7 @@ class CoordinatorService : Service() {
         emitState()
 
         var stuckNames = mutableListOf<String>()
+        val liveSnaps = mutableMapOf<String, JSONObject>()
         for (attempt in 1..3) {
             for (id in memberIds) {
                 sendVuotAiOp(id, "setCfg", cfgJson, 5_000L)
@@ -5647,6 +5674,10 @@ class CoordinatorService : Service() {
             stuckNames = mutableListOf()
             for (id in memberIds) {
                 val sn = sendVuotAiOp(id, "snapshot", JSONObject(), 8_000L)
+                liveSnaps[id] = sn
+                if (sn.optBoolean("ok", false) && sn.has("knb") && !sn.isNull("knb")) {
+                    workers[id]?.knb = sn.optLong("knb", workers[id]?.knb ?: 0L)
+                }
                 if (sn.optBoolean("inTower", false) || sn.optBoolean("inDungeon", false)) {
                     val acc = store.getAccount(id)
                     stuckNames.add(acc?.charName?.ifBlank { acc.username } ?: id)
@@ -5663,13 +5694,37 @@ class CoordinatorService : Service() {
             return JSONObject().put("ok", false).put("error", vuotAiLastError)
         }
 
+        if (pay && !force) {
+            val shortageList = mutableListOf<String>()
+            for (id in memberIds) {
+                val acc = store.getAccount(id)
+                val rt = workers[id]
+                val label = rt?.charName?.ifBlank { acc?.charName ?: acc?.username ?: id } ?: acc?.charName?.ifBlank { acc.username } ?: id
+                val sn = liveSnaps[id]
+                val problem = checkVaPaidQuota(sn, label)
+                if (problem.isNotEmpty()) {
+                    shortageList.add(problem)
+                    vuotAiJoinErrors[id] = if (problem.contains("hết lượt")) "Hết lượt mua Kim hôm nay" else "Thiếu KNB (${sn?.optLong("knb", 0L) ?: 0L}/100 Kim)"
+                }
+            }
+            if (shortageList.isNotEmpty()) {
+                for (id in memberIds) sendVuotAiOp(id, "clearHold", JSONObject(), 5_000L)
+                val errMsg = "Thiếu KNB / hết lượt cho VA (+100 Kim): ${shortageList.joinToString(", ")}"
+                vuotAiLastError = errMsg
+                vuotAiStepText = ""
+                logMsg(leaderId, "⚠️ $errMsg", "warn")
+                emitState()
+                return JSONObject().put("ok", false).put("error", errMsg).put("missingKnb", JSONArray(shortageList))
+            }
+        }
+
         vuotAiStepText = "2/3 Đội trưởng đang mở phòng riêng tư (mã 6 số)..."
         emitState()
-        val openRes = sendVuotAiOp(leaderId, "openRoom", JSONObject().put("private", true).put("pay", pay), 20_000L)
+        val openRes = sendVuotAiOp(leaderId, "openRoom", JSONObject().put("private", true).put("pay", pay), 35_000L)
         val dataObj = openRes.optJSONObject("data")
         val code = (dataObj?.optString("code", "")?.ifBlank { dataObj.optJSONObject("room")?.optString("code", "") ?: "" }
             ?: openRes.optString("code", "")).trim()
-        if (!openRes.optBoolean("ok", false) || code.isEmpty()) {
+        if (!openRes.optBoolean("ok", false) || !Regex("^\\d{6}$").matches(code)) {
             for (id in memberIds) sendVuotAiOp(id, "clearHold", JSONObject(), 5_000L)
             vuotAiLastError = openRes.optString("error", dataObj?.optString("error") ?: "Không mở được phòng Vượt Ải.")
             vuotAiStepText = ""
@@ -5696,28 +5751,35 @@ class CoordinatorService : Service() {
         logMsg(leaderId, "⛩️ Đã mở phòng chờ Vượt Ải mã $code (${memberIds.size} thành viên, ${if (pay) "100 Kim" else "miễn phí"})")
         emitState()
 
+        val failed = JSONArray()
         for (id in others) {
             var joined = false
             var lastErr = "unknown"
             for (attempt in 1..3) {
                 delay(if (attempt == 1) 450L + kotlin.random.Random.nextLong(350L) else 900L)
-                val jr = sendVuotAiOp(id, "joinRoom", JSONObject().put("code", code).put("pay", pay), 20_000L)
-                if (jr.optBoolean("ok", false)) {
+                val jr = sendVuotAiOp(id, "joinRoom", JSONObject().put("code", code).put("pay", pay), 35_000L)
+                val errStr = jr.optString("error", jr.optJSONObject("data")?.optString("error", "") ?: "")
+                if (jr.optBoolean("ok", false) || Regex("already|đã ở trong phòng|already_in_room", RegexOption.IGNORE_CASE).containsMatchIn(errStr)) {
                     joined = true
                     break
                 }
-                lastErr = jr.optString("error", "unknown")
+                lastErr = errStr.ifBlank { "unknown" }
+                if (isNonRetryableVaJoinError(jr)) break
             }
             if (joined) {
                 vuotAiJoinErrors.remove(id)
             } else {
+                val acc = store.getAccount(id)
+                val name = acc?.charName?.ifBlank { acc.username } ?: id
                 vuotAiJoinErrors[id] = lastErr
-                logMsg(id, "⚠️ Vào phòng $code thất bại sau 3 lần thử: $lastErr", "warn")
+                failed.put(JSONObject().put("id", id).put("name", name).put("error", lastErr))
+                logMsg(id, "⚠️ Vào phòng $code thất bại: $lastErr", "warn")
             }
         }
         val st = refreshVuotAiState()
         startVuotAiMonitor()
         return JSONObject().put("ok", true).put("code", code).put("pay", pay)
+            .put("failed", failed)
             .put("readyCount", st.optInt("readyCount", 0))
             .put("expectedCount", st.optInt("expectedCount", memberIds.size))
             .put("readyToStart", st.optBoolean("readyToStart", false))
@@ -5850,11 +5912,16 @@ class CoordinatorService : Service() {
                 continue
             }
             var stillStuck = false
+            var lastSn: JSONObject? = null
             for (attempt in 1..3) {
                 sendVuotAiOp(id, "setCfg", cfgJson, 5_000L)
                 sendVuotAiOp(id, "leaveInstances", JSONObject(), 8_000L)
                 delay(1200L)
                 val sn = sendVuotAiOp(id, "snapshot", JSONObject(), 8_000L)
+                lastSn = sn
+                if (sn.optBoolean("ok", false) && sn.has("knb") && !sn.isNull("knb")) {
+                    rt?.knb = sn.optLong("knb", rt?.knb ?: 0L)
+                }
                 stillStuck = sn.optBoolean("inTower", false) || sn.optBoolean("inDungeon", false)
                 if (!stillStuck) break
             }
@@ -5865,20 +5932,34 @@ class CoordinatorService : Service() {
                 logMsg(id, "⚠️ Gọi lại phòng $code chưa xong: $errTxt", "warn")
                 continue
             }
+            if (usePay) {
+                val quotaErr = checkVaPaidQuota(lastSn, name)
+                if (quotaErr.isNotEmpty()) {
+                    val shortErr = if (quotaErr.contains("hết lượt")) "Hết lượt mua Kim hôm nay" else "Thiếu KNB (${lastSn?.optLong("knb", 0L) ?: 0L}/100 Kim)"
+                    vuotAiJoinErrors[id] = shortErr
+                    failed.put(JSONObject().put("id", id).put("name", name).put("error", shortErr))
+                    logMsg(id, "⚠️ Gọi lại phòng $code bỏ qua: $shortErr", "warn")
+                    continue
+                }
+            }
             var ok = false
+            var usedPayThis = false
             var lastErr = "unknown"
             for (attempt in 1..3) {
                 delay(if (attempt == 1) 400L + kotlin.random.Random.nextLong(300L) else 900L)
-                val jr = sendVuotAiOp(id, "joinRoom", JSONObject().put("code", code).put("pay", usePay), 20_000L)
+                val jr = sendVuotAiOp(id, "joinRoom", JSONObject().put("code", code).put("pay", usePay), 35_000L)
                 val errStr = jr.optString("error", jr.optJSONObject("data")?.optString("error", "") ?: "")
                 if (jr.optBoolean("ok", false) || Regex("already|đã ở trong phòng|already_in_room", RegexOption.IGNORE_CASE).containsMatchIn(errStr)) {
                     sendVuotAiOp(id, "refreshNative", JSONObject(), 10_000L)
+                    usedPayThis = jr.optBoolean("usedPay", false)
                     ok = true
                     break
                 }
                 lastErr = errStr.ifBlank { "unknown" }
+                if (isNonRetryableVaJoinError(jr)) break
             }
             if (ok) {
+                if (usePay && usedPayThis) vuotAiPay = true
                 vuotAiJoinErrors.remove(id)
                 recalled++
             } else {
@@ -5927,37 +6008,56 @@ class CoordinatorService : Service() {
             delay(800L)
         }
         var newlyJoined = 0
+        val failed = JSONArray()
         for (id in toJoin) {
+            val acc = store.getAccount(id)
+            val name = acc?.charName?.ifBlank { acc.username } ?: id
+            val sn = vuotAiSnapshots[id]
+            if (pay) {
+                val quotaErr = checkVaPaidQuota(sn, name)
+                if (quotaErr.isNotEmpty()) {
+                    val shortErr = if (quotaErr.contains("hết lượt")) "Hết lượt mua Kim hôm nay" else "Thiếu KNB (${sn?.optLong("knb", 0L) ?: 0L}/100 Kim)"
+                    vuotAiJoinErrors[id] = shortErr
+                    failed.put(JSONObject().put("id", id).put("name", name).put("error", shortErr))
+                    logMsg(id, "⚠️ Vào phòng $code bỏ qua: $shortErr", "warn")
+                    continue
+                }
+            }
             var ok = false
             var lastErr = "unknown"
             for (attempt in 1..3) {
                 delay(if (attempt == 1) 400L + kotlin.random.Random.nextLong(300L) else 900L)
-                val jr = sendVuotAiOp(id, "joinRoom", JSONObject().put("code", code).put("pay", pay), 20_000L)
+                val jr = sendVuotAiOp(id, "joinRoom", JSONObject().put("code", code).put("pay", pay), 35_000L)
                 val errStr = jr.optString("error", jr.optJSONObject("data")?.optString("error", "") ?: "")
                 if (jr.optBoolean("ok", false) || Regex("already|đã ở trong phòng|already_in_room", RegexOption.IGNORE_CASE).containsMatchIn(errStr)) {
                     ok = true
                     break
                 }
                 lastErr = errStr.ifBlank { "unknown" }
+                if (isNonRetryableVaJoinError(jr)) break
             }
             if (ok) {
                 vuotAiJoinErrors.remove(id)
                 newlyJoined++
             } else {
                 vuotAiJoinErrors[id] = lastErr
+                failed.put(JSONObject().put("id", id).put("name", name).put("error", lastErr))
                 logMsg(id, "⚠️ Vào phòng $code thất bại: $lastErr", "warn")
             }
         }
         val joined = alreadyIn.size + newlyJoined
         vuotAiCode = code
-        vuotAiPhase = if (joined > 0) "lobby" else vuotAiPhase
+        if (joined > 0) {
+            vuotAiPhase = "lobby"
+            vuotAiPay = pay
+        }
         vuotAiStepText = "Đã vào phòng $code: $joined/${onlineIds.size} acc"
         vuotAiRunning = joined > 0
         logMsg(null, "🚪 [Vượt Ải] Đã nhập mã $code cho đội: $joined/${onlineIds.size} acc (bỏ qua ${alreadyIn.size} acc đã trong phòng).")
         refreshVuotAiState()
         if (joined > 0) startVuotAiMonitor()
         emitState()
-        return JSONObject().put("ok", joined > 0).put("code", code).put("joined", joined).put("skipped", alreadyIn.size).put("total", onlineIds.size)
+        return JSONObject().put("ok", joined > 0).put("code", code).put("pay", pay).put("joined", joined).put("skipped", alreadyIn.size).put("total", onlineIds.size).put("failed", failed)
     }
 
     suspend fun leaveVuotAiRun(): JSONObject {

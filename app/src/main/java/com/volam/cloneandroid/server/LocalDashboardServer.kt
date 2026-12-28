@@ -541,7 +541,7 @@ class LocalDashboardServer(
             return
         }
         if (method == "POST" && p == "/api/vuotai/prepare") {
-            val r = runBlocking { coordinator.prepareVuotAiRoom(pay = body.optBoolean("pay", false), force = body.optBoolean("force", false)) }
+            val r = runBlocking { coordinator.prepareVuotAiRoom(pay = body.optBoolean("pay", false), force = body.optBoolean("force", false), manual = true) }
             broadcastSse("state", coordinator.getDashboardSnapshot().toString())
             sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
             return
