@@ -1200,7 +1200,7 @@ class ShiftSchedulerAndStoreTest {
             File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt")
         ).first { it.exists() }.readText(Charsets.UTF_8)
         assertTrue(gpFile.contains("const recentlyHit = safe(") && gpFile.contains("recentlyHit: recentlyHit"))
-        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p58\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
+        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p59\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
         assertTrue(tpl.contains("live?.inWorldBossArena") && tpl.contains("live?.inBattlefield") && tpl.contains("inBossDom") && tpl.contains("if (live?.recentlyHit)"))
         assertTrue(tpl.contains("st && st.mainSkillName") && !tpl.contains("state.config.autopilot.mainSkillName"))
         assertTrue(uiJs.contains("function isBogusSectCharName(") && uiJs.contains("phai|giao|bang|mon"))
@@ -1596,7 +1596,7 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(gpKtSrc.contains("function __vlmVuotAiCombatStep"))
             assertTrue(gpKtSrc.contains("function __vlmPickSafeReflectSkill"))
             assertTrue(gpKtSrc.contains("window.__VLM_VUOT_AI__"))
-            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p58\""))
+            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p59\""))
             assertTrue(gpKtSrc.contains("__VLM_VA_JUST_RESTORED__") && gpKtSrc.contains("__VLM_TOWN_RUNNER__") && gpKtSrc.contains("claimAllMail: async function"))
             assertTrue(gpKtSrc.contains("canAutoDismount") && gpKtSrc.contains("Ka(false, true)"))
             assertFalse(gpKtSrc.contains("if (!meta.inLobby) window.__VLM_VA_HOLD_UNTIL__ = 0;"))
@@ -1959,7 +1959,55 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(protoKt.contains("CMD_COMMIT_INPUT") && protoKt.contains("KEY_INPUT_TEXT"))
         assertTrue(workerKt.contains("wv.layout(0, 0, 360, 640)") && workerKt.contains("fun commitInputText("))
         assertTrue(jsKt.contains("clientWidth === 0") && jsKt.contains("emitToHost('inputFocus'"))
-        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p58\"") && gpKt.contains("level: Number(o.lvl || o.lv || 0)"))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p59\"") && gpKt.contains("level: Number(o.lvl || o.lv || 0)"))
         assertTrue(mainKt.contains("WindowInsetsCompat.Type.ime()") && mainKt.contains("showNativeInputDialog"))
+    }
+
+    @Test
+    fun v2013_hkmpLockedRepack_townChores_tabColors_andStability() {
+        val fMap = com.volam.cloneandroid.core.CoordinatorService.resolveHkmpFactionTargets(listOf(
+            JSONObject().put("accountId", "main").put("charName", "VDMain").put("faction", "Võ Đang").put("level", 150).put("role", "MAIN").put("online", true),
+            JSONObject().put("accountId", "nm").put("charName", "NMHigh").put("faction", "Nga My").put("level", 130).put("role", "CLONE").put("online", true)
+        ))
+        val snap = JSONObject().apply {
+            put("accountId", "nm")
+            put("role", "CLONE")
+            put("packRefused", "")
+            put("packed", JSONArray().apply {
+                put(JSONObject().put("uid", 1).put("name", "NM Khoa").put("faction", "Nga My").put("count", 3).put("locked", true))
+                put(JSONObject().put("uid", 2).put("name", "VD Mo").put("faction", "Võ Đang").put("count", 4).put("locked", false))
+                put(JSONObject().put("uid", 3).put("name", "VD Khoa").put("faction", "Võ Đang").put("count", 5).put("locked", true))
+            })
+        }
+        val cls = com.volam.cloneandroid.core.CoordinatorService.classifyHkmpBagPacks(snap, "BY_FACTION", "main", "VDMain", fMap)
+        assertEquals(1, cls.getJSONArray("toUnpackSelf").length())
+        assertEquals(1, cls.getJSONArray("toSendDirect").length())
+        assertEquals(1, cls.getJSONArray("toUnlockRepack").length())
+        assertEquals(0, cls.getJSONArray("blockedLocked").length())
+
+        val clsBlocked = com.volam.cloneandroid.core.CoordinatorService.classifyHkmpBagPacks(JSONObject(snap.toString()).put("packRefused", "refused"), "BY_FACTION", "main", "VDMain", fMap)
+        assertEquals(0, clsBlocked.getJSONArray("toUnlockRepack").length())
+        assertEquals(1, clsBlocked.getJSONArray("blockedLocked").length())
+
+        // Bottom tab bar 3-color status mapping
+        assertEquals("🟢", com.volam.cloneandroid.ui.MainActivity.resolveTabStatusDot(JSONObject().put("status", "RUNNING").put("actionStatus", "LT")))
+        assertEquals("🔵", com.volam.cloneandroid.ui.MainActivity.resolveTabStatusDot(JSONObject().put("status", "TRANSFERRING").put("actionStatus", "Đang dồn thư")))
+        assertEquals("🔵", com.volam.cloneandroid.ui.MainActivity.resolveTabStatusDot(JSONObject().put("status", "RUNNING").put("actionStatus", "Đang gom HKMP")))
+        assertEquals("🔴", com.volam.cloneandroid.ui.MainActivity.resolveTabStatusDot(JSONObject().put("status", "LOGGING_IN").put("actionStatus", "Đang tải...")))
+        assertEquals("🔴", com.volam.cloneandroid.ui.MainActivity.resolveTabStatusDot(JSONObject().put("status", "RUNNING").put("actionStatus", "Mất kết nối")))
+        assertEquals("⚫", com.volam.cloneandroid.ui.MainActivity.resolveTabStatusDot(JSONObject().put("status", "STOPPED")))
+
+        val base = File("src/main")
+        val workerKt = File(base, "java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
+        val gpKt = File(base, "java/com/volam/cloneandroid/inject/GamePatcher.kt").readText(Charsets.UTF_8)
+        val uiJs = File(base, "assets/ui/app.js").readText(Charsets.UTF_8)
+        // Only manual freeRamNow may keep wv.clearCache(false) (1 occurrence total)
+        assertEquals(1, workerKt.split("wv.clearCache(false)").size - 1)
+        assertTrue(workerKt.contains("90_000L") && workerKt.contains("180.0"))
+        assertTrue(gpKt.contains("runTownChores: async function") && gpKt.contains("locked: Boolean(it.lock)"))
+        val idxOn = uiJs.indexOf("id=\"aOn\"")
+        val idxEnsure = uiJs.indexOf("id=\"aEnsureCombat\"")
+        assertTrue(idxOn > 0 && idxEnsure > idxOn && (idxEnsure - idxOn) < 200)
+        assertTrue(uiJs.contains("Gói sẵn trong rương:"))
     }
 }

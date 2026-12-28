@@ -1059,6 +1059,7 @@ function renderAutoTab(body, acc) {
     <div class="grid-2">
       <fieldset><legend>Hoạt động ngày (volamidle.vn) · ${esc(acc.charName || acc.username)}</legend>
         <label class="ck"><input type="checkbox" id="aOn" ${ac.on !== false ? 'checked' : ''} /> Bật AutoPilot cho tài khoản này</label>
+        <label class="ck"><input type="checkbox" id="aEnsureCombat" ${ac.ensureAutoCombat !== false ? 'checked' : ''} /> ⚔️ Luôn giữ bật Tự động đánh (#ctrlBtn)</label>
         <label class="ck"><input type="checkbox" id="aQua" ${ac.doDailyGifts !== false ? 'checked' : ''} /> Điểm danh, Mốc cấp &amp; Rương Phúc Duyên</label>
         <label class="ck"><input type="checkbox" id="aDt" ${(!ac.daTauScheduleEnabled && ac.doQuestHelper !== false) ? 'checked' : ''} /> Dã Tẩu</label>
         <div class="form-row">
@@ -1136,7 +1137,6 @@ function renderAutoTab(body, acc) {
           </div>
         </div>
         <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
-          <label class="ck"><input type="checkbox" id="aEnsureCombat" ${ac.ensureAutoCombat !== false ? 'checked' : ''} /> ⚔️ Luôn giữ bật Tự động đánh (#ctrlBtn)</label>
           <div class="form-row">
             <label class="ck" style="margin:0"><input type="checkbox" id="aAntiLag" ${ac.antiLagCorner !== false ? 'checked' : ''} /> Chống kẹt góc lag sau:</label>
             <input type="number" id="aAntiLagSec" min="5" max="120" value="${ac.antiLagDelaySec || 12}" style="width:52px" /> giây
@@ -1233,7 +1233,7 @@ function renderMailTab(body, acc) {
         <button type="button" class="sm" id="btnScanHkmpShards">🔍 Quét mảnh HKMP</button>
         <button type="button" class="sm" id="btnSendHkmpShards" style="font-weight:600;">📦 Đóng gói &amp; Gửi hết về Main</button>
         <button type="button" class="sm" id="btnSendHkmpByFaction" style="font-weight:600;">🔀 Luân chuyển theo phái</button>
-        <button type="button" class="sm" id="btnUnpackMainHkmp">📂 Main nhận &amp; mở gói</button>
+        <button type="button" class="sm" id="btnUnpackMainHkmp">📂 Nhận thư &amp; mở gói</button>
       </div>
       <div id="hkmpShardBox">${renderHkmpShardBoxHtml(state.hkmpShards)}</div>
     </fieldset>
@@ -1421,9 +1421,14 @@ function renderHkmpShardBoxHtml(report) {
   const routeLine = fRoutes.length
     ? fRoutes.map((r) => `${r.faction} → ${r.targetName} (Lv.${r.targetLevel || 0})`).join(' · ') + ' · Phái khác → Main'
     : '';
+  const bagPacksLine = accList
+    .filter((a) => a.online && ((Number(a.packedPacksCount) || 0) > 0 || (Number(a.packedTotal) || 0) > 0))
+    .map((a) => `${a.charName || a.username}: ${a.packedPacksCount || 0} gói (${a.packedTotal || 0} mảnh${a.packedLockedCount > 0 ? `, 🔒 ${a.packedLockedCount} khóa` : ''})`)
+    .join(' · ');
   return `
     <div style="font-size:11px;padding:6px;background:#f4f7fb;border:1px solid #d8e0ec;border-radius:4px;margin-bottom:6px;">
       <div><b>Lúc ${esc(scanTime)}</b> · ON: <b>${t.onlineCount || 0}/${t.totalCount || 0}</b> · Main (<b>${esc(mainName)}</b>): ${mainOnline ? '<span style="color:#0a7d32;">ON</span>' : '<span style="color:#b91c1c;">OFF</span>'} · Kho Main: <b>${t.mainShardsTotal || 0}</b> mảnh (${t.mainUniqueCount || 0} món, <b style="color:#0a7d32;">${t.mainCraftableCount || 0} đủ</b>) · Phụ: <b>${t.cloneShardsTotal || 0}</b> mảnh</div>
+      ${bagPacksLine ? `<div style="color:#6d28d9;margin-top:2px;">🎒 Gói sẵn trong rương: ${esc(bagPacksLine)}</div>` : ''}
       ${routeLine ? `<div style="color:#1e40af;margin-top:2px;">🔀 Tuyến theo phái: ${esc(routeLine)}</div>` : ''}
       ${offlineAccs.length ? `<div style="color:#b45309;margin-top:2px;">⚠️ OFF: ${esc(offlineAccs.join(', '))}</div>` : ''}
       ${refusedAccs.length ? `<div style="color:#b91c1c;margin-top:2px;">⛔ Server từ chối: ${esc(refusedAccs.join(' | '))}</div>` : ''}

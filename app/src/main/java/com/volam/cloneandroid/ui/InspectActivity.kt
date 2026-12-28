@@ -280,8 +280,23 @@ class InspectActivity : Activity() {
                     val optsJson = JSONObject().put("keepInTown", payloadObj.optBoolean("keepInTown", true))
                     "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.packHkmpShards ? await window.__VLM_EXTRAS__.packHkmpShards(${payloadObj.optJSONArray("items") ?: org.json.JSONArray()}, $optsJson) : {ok:false,error:'no_bridge',packed:[],uids:[]}"
                 }
-                "unpackHkmpShards" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.unpackHkmpShards ? await window.__VLM_EXTRAS__.unpackHkmpShards() : {ok:false,unpackedPacks:0,unpackedShards:0,error:'no_bridge'}"
-                "claimMainHkmpMail" -> "(async function(){const r=await (${com.volam.cloneandroid.inject.JsScripts.buildMainClaimMailScript(humanize = false, maxPerCall = 20)});let u={ok:true,unpackedPacks:0,unpackedShards:0};try{if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.unpackHkmpShards)u=await window.__VLM_EXTRAS__.unpackHkmpShards();}catch(_){}return {ok:true,claim:r,unpack:u};})()"
+                "unpackHkmpShards" -> {
+                    val optsJson = JSONObject().apply {
+                        if (payloadObj.has("uids")) put("uids", payloadObj.optJSONArray("uids"))
+                        if (payloadObj.has("keepInTown")) put("keepInTown", payloadObj.optBoolean("keepInTown", false))
+                        put("skipChores", true)
+                    }
+                    "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.unpackHkmpShards ? await window.__VLM_EXTRAS__.unpackHkmpShards($optsJson) : {ok:false,unpackedPacks:0,unpackedShards:0,items:[],error:'no_bridge'}"
+                }
+                "claimMainHkmpMail" -> {
+                    val skipUnpack = payloadObj.optBoolean("skipUnpack", false)
+                    val uOpts = JSONObject().apply {
+                        if (payloadObj.has("uids")) put("uids", payloadObj.optJSONArray("uids"))
+                        put("keepInTown", false)
+                        put("skipChores", true)
+                    }
+                    "(async function(){const r=(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.claimAllMail)?await window.__VLM_EXTRAS__.claimAllMail({maxPerCall:20,keepInTown:true,skipChores:true}):await (${com.volam.cloneandroid.inject.JsScripts.buildMainClaimMailScript(humanize = false, maxPerCall = 20)});let u={ok:true,unpackedPacks:0,unpackedShards:0,items:[]};if(!$skipUnpack){try{if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.unpackHkmpShards)u=await window.__VLM_EXTRAS__.unpackHkmpShards($uOpts);}catch(_){}}return {ok:true,claim:r,unpack:u};})()"
+                }
                 "exchangeGoldSets" -> "window.__VLM_GAME_ACTIONS__ && window.__VLM_GAME_ACTIONS__.exchangeGoldSets ? await window.__VLM_GAME_ACTIONS__.exchangeGoldSets(${payloadObj.optJSONArray("setIds") ?: org.json.JSONArray()}) : {ok:false,error:'no_bridge'}"
                 else -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.getSnapshot() : {ok:false,error:'no_bridge'}"
             }

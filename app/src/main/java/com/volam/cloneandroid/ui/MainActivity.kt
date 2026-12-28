@@ -64,6 +64,30 @@ class MainActivity : Activity() {
         private const val AUTO_OLED_IDLE_MS = 3 * 60_000L
         @Volatile
         var activeInstance: java.lang.ref.WeakReference<MainActivity>? = null
+
+        fun resolveTabStatusDot(rt: JSONObject?): String {
+            val st = rt?.optString("status", "STOPPED") ?: "STOPPED"
+            val err = rt?.optString("error", "").orEmpty().trim()
+            val stall = rt?.optString("stallAlert", "").orEmpty().trim()
+            val act = rt?.optString("actionStatus", "").orEmpty().lowercase()
+            val phase = rt?.optString("phase", "").orEmpty().uppercase()
+            val proxyDead = rt?.optBoolean("proxyDead", false) == true
+            val transferring = st == "TRANSFERRING" || rt?.optBoolean("transferInProgress", false) == true
+
+            if (st == "STOPPED" && err.isEmpty() && !proxyDead) return "⚫"
+            val isRed = st in listOf("ERROR", "STARTING", "LOGGING_IN") ||
+                proxyDead || err.isNotEmpty() || stall.isNotEmpty() ||
+                phase in listOf("LOADING", "RETRYING", "KICK_RECOVERING", "DISCONNECTED", "ERROR") ||
+                listOf("tải lại", "reload", "mất kết nối", "kẹt", "tranh phiên", "lỗi", "đang tải", "chờ mạng", "offline", "disconnected").any { act.contains(it) }
+            if (isRed) return "🔴"
+
+            val isBlue = transferring ||
+                listOf("dồn thư", "gửi thư", "nhận thư", "hkmp", "chia ngựa", "mở gói", "đổi bộ", "bán đồ", "biện kinh", "vượt ải", "xếp chồng").any { act.contains(it) }
+            if (isBlue) return "🔵"
+
+            if (st in listOf("RUNNING", "PAUSED_VISIBLE")) return "🟢"
+            return "⚫"
+        }
     }
 
     private class PaneHolder(
@@ -1510,12 +1534,7 @@ class MainActivity : Activity() {
             val sect = obj.optString("sectShort").ifBlank { rt?.optString("sectShort").orEmpty() }
             val lv = rt?.optInt("lvl", 0) ?: 0
             val act = rt?.optString("actionStatus").orEmpty().take(if (viewMode == 6) 8 else 18)
-            val dot = when (st) {
-                "RUNNING", "TRANSFERRING" -> "🟢"
-                "LOGGING_IN" -> "🔵"
-                "ERROR" -> "🔴"
-                else -> "⚫"
-            }
+            val dot = resolveTabStatusDot(rt)
             val meta = listOfNotNull(sect.ifBlank { null }?.plus(if (lv > 0) lv else ""), act.ifBlank { null }).joinToString("·")
             val nextHTitle = if (meta.isNotEmpty() && viewMode != 6) "$dot $nm ($meta)" else "$dot $nm"
             if (h.headerTitle.text?.toString() != nextHTitle) h.headerTitle.text = nextHTitle
@@ -1547,7 +1566,9 @@ class MainActivity : Activity() {
         if (viewMode == 1) {
             val bSig = (0 until total).joinToString("|") {
                 val a = accs.optJSONObject(it) ?: return@joinToString ""
-                "${a.optString("id")}:${a.optJSONObject("runtime")?.optString("status")}:${a.optString("id") == selectedAccountId}"
+                val rt = a.optJSONObject("runtime")
+                val nm = a.optString("charName").ifBlank { a.optString("username") }
+                "${a.optString("id")}:$nm:${resolveTabStatusDot(rt)}:${a.optString("id") == selectedAccountId}"
             }
             if (bSig != lastBottomTabsSig) {
                 lastBottomTabsSig = bSig
@@ -1556,9 +1577,9 @@ class MainActivity : Activity() {
                 for (i in 0 until total) {
                     val a = accs.optJSONObject(i) ?: continue
                     val id = a.optString("id")
-                    val st = a.optJSONObject("runtime")?.optString("status") ?: "STOPPED"
+                    val rt = a.optJSONObject("runtime")
                     val nm = a.optString("charName").ifBlank { a.optString("username") }
-                    val dot = if (st == "RUNNING") "🟢" else if (st == "LOGGING_IN") "🔵" else "⚫"
+                    val dot = resolveTabStatusDot(rt)
                     val sel = id == selectedAccountId
                     val btn = Button(this).apply {
                         text = "$dot $nm"

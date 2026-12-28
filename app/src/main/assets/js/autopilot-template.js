@@ -1743,6 +1743,9 @@
       if (ap.autoRewards) {
         try { state.rewardsNextAt = 0; await checkRewardsAuto(); } catch (_) {}
       }
+      if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.runTownChores === 'function') {
+        try { await window.__VLM_EXTRAS__.runTownChores(); } catch (_) {}
+      }
       trip.doneNotes = doneNotes.join(', ');
       return true;
     }
@@ -2431,6 +2434,10 @@
       if (state.townTrip && state.townTrip.active) {
         const handledTrip = await stepTownTrip(live, save, ap, now);
         if (handledTrip) return;
+      }
+      if (live && live.town && !overlayBusy && !isGameTxBusy() && !live.inVuotAi &&
+          window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.runTownChores === 'function') {
+        try { await window.__VLM_EXTRAS__.runTownChores(); } catch (_) {}
       }
       const actionsGold = window.__VLM_GAME_ACTIONS__;
       const keepGoldSetIds = (ap.autoExchangeGoldSets !== false && Array.isArray(ap.exchangeGoldSets))

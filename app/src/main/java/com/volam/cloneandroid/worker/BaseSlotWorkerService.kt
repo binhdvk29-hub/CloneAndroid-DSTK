@@ -796,7 +796,6 @@ open class BaseSlotWorkerService : Service() {
                             sess.evalFailStreak = 0
                             sess.autoInstalled = false
                             sendBridgeLog(sess, "🔄 [${sess.username}] WebView lag/treo JS -> tự tải lại cửa sổ acc để khôi phục!")
-                            wv.clearCache(false)
                             wv.reload()
                         }
                     }
@@ -842,7 +841,6 @@ open class BaseSlotWorkerService : Service() {
                                 sess.autoInstalled = false
                                 sendBridgeLog(sess, "🔄 [${sess.username}] Vẫn đứng tiến trình sau gỡ kẹt (+3p) → tự tải lại tab!")
                                 evalAsyncJs(sess, "window.__pcQueryGame ? window.__pcQueryGame('luu', null, 3000) : null", 3500L) {
-                                    wv.clearCache(false)
                                     wv.reload()
                                 }
                                 return@evalAsyncJs
@@ -851,17 +849,16 @@ open class BaseSlotWorkerService : Service() {
                     }
 
                     val wantsTower = sess.autoConfig.thapNeDon || (sess.autoConfig.afterDailyEnabled && sess.autoConfig.thap && !sess.autoConfig.afterDailyFarm)
-                    if (!sess.inVuotAi && wantsTower && sess.lastTelemetryAt > 0L &&
-                        now - sess.lastTelemetryAt >= 40_000L &&
-                        now - sess.lastStuckReloadAt >= 40_000L
+                    if (!sess.inVuotAi && !sess.transferBusy && wantsTower && sess.lastTelemetryAt > 0L &&
+                        now - sess.lastTelemetryAt >= 90_000L &&
+                        now - sess.lastStuckReloadAt >= 120_000L
                     ) {
                         sess.lastStuckReloadAt = now
                         sess.lastTelemetryAt = now
                         sess.lastReloadAt = now
                         sess.autoInstalled = false
-                        sendBridgeLog(sess, "🔄 [${sess.username}] Phát hiện lag/treo khi Leo Tháp (>40s không phản hồi) -> tự tải lại cửa sổ acc!")
+                        sendBridgeLog(sess, "🔄 [${sess.username}] Phát hiện lag/treo khi Leo Tháp (>90s không phản hồi) -> tự tải lại cửa sổ acc!")
                         evalAsyncJs(sess, "window.__pcQueryGame ? window.__pcQueryGame('luu', null, 3000) : null", 3500L) {
-                            wv.clearCache(false)
                             wv.reload()
                         }
                         return@evalAsyncJs
@@ -869,6 +866,8 @@ open class BaseSlotWorkerService : Service() {
 
                     val verOk = autoState != null && autoState != JSONObject.NULL
                     if (!sess.autoInstalled || !verOk) {
+                        val policyJson = JSONObject().put("isMain", sess.role == "MAIN").put("allowUnpackHkmp", true).put("skipCats", org.json.JSONArray())
+                        wv.evaluateJavascript("window.__VLM_TOWN_CHORES_POLICY__=$policyJson;", null)
                         val autoScript = JsScripts.buildAutoPilotInjectScript(
                             context = applicationContext,
                             tabIndex = sess.tabIndex,
@@ -955,28 +954,38 @@ open class BaseSlotWorkerService : Service() {
                     })
                 }
 
-                // Soft reload guard to reset accumulated Chromium caches safely via __pcQueryGame('f5'/'luu')
+                // Soft reload guard: prefer non-disruptive in-place DOM GC when JS heap < 180 MB
                 val reloadMs = sess.softReloadMin * 60_000L
-                if (!sess.inVuotAi && sess.lastReloadAt > 0L && (now - sess.lastReloadAt) >= (reloadMs + sess.softReloadOffsetMs)) {
-                    val deferCap = if (sess.softReloadDeferredUntil > 0L) sess.softReloadDeferredUntil else (now + 15 * 60_000L)
-                    if (sess.inTowerMidBoss && now < deferCap) {
-                        if (sess.softReloadDeferredUntil == 0L) sess.softReloadDeferredUntil = now + 15 * 60_000L
-                        sess.lastReloadAt = now - (reloadMs - 2 * 60_000L).coerceAtLeast(0L)
-                        return@evalAsyncJs
-                    }
-                    sess.softReloadDeferredUntil = 0L
-                    evalAsyncJs(sess, "window.__pcQueryGame ? window.__pcQueryGame('f5', null, 3000) : null", 4000L) { f5Wrap ->
-                        val f5Obj = f5Wrap?.optJSONObject("result")
-                        if (f5Obj != null && !f5Obj.optBoolean("ok", true)) {
-                            sess.lastReloadAt = System.currentTimeMillis() - (reloadMs - 5 * 60_000L).coerceAtLeast(0L)
-                        } else {
+                if (!sess.inVuotAi && !sess.transferBusy && sess.lastReloadAt > 0L && (now - sess.lastReloadAt) >= (reloadMs + sess.softReloadOffsetMs)) {
+                    val elapsedReload = now - sess.lastReloadAt
+                    wv.evaluateJavascript("(function(){try{var p=window.performance&&performance.memory;return p?(p.usedJSHeapSize/1048576):0;}catch(e){return 0;}})();") { hStr ->
+                        val curHeap = hStr?.trim()?.toDoubleOrNull() ?: 0.0
+                        if (curHeap < 180.0 && elapsedReload < reloadMs * 3L) {
                             sess.lastReloadAt = System.currentTimeMillis()
-                            evalAsyncJs(sess, "window.__pcQueryGame ? window.__pcQueryGame('luu', null, 3000) : null", 4000L) {
-                                wv.evaluateJavascript("(function(){return window.__pcSnapshotStorage?window.__pcSnapshotStorage():null;})();") { raw ->
-                                    saveSnapshotFromEval(sess, raw)
-                                    sess.autoInstalled = false
-                                    wv.clearCache(false)
-                                    wv.reload()
+                            try {
+                                wv.evaluateJavascript("(function(){try{['chatLog','log','msgLog'].forEach(function(id){var el=document.getElementById(id);if(el&&el.children&&el.children.length>80){while(el.children.length>40)el.removeChild(el.firstChild);}});}catch(e){}})();", null)
+                            } catch (_: Throwable) {}
+                            return@evaluateJavascript
+                        }
+                        val deferCap = if (sess.softReloadDeferredUntil > 0L) sess.softReloadDeferredUntil else (now + 15 * 60_000L)
+                        if (sess.inTowerMidBoss && now < deferCap) {
+                            if (sess.softReloadDeferredUntil == 0L) sess.softReloadDeferredUntil = now + 15 * 60_000L
+                            sess.lastReloadAt = now - (reloadMs - 2 * 60_000L).coerceAtLeast(0L)
+                            return@evaluateJavascript
+                        }
+                        sess.softReloadDeferredUntil = 0L
+                        evalAsyncJs(sess, "window.__pcQueryGame ? window.__pcQueryGame('f5', null, 3000) : null", 4000L) { f5Wrap ->
+                            val f5Obj = f5Wrap?.optJSONObject("result")
+                            if (f5Obj != null && !f5Obj.optBoolean("ok", true)) {
+                                sess.lastReloadAt = System.currentTimeMillis() - (reloadMs - 5 * 60_000L).coerceAtLeast(0L)
+                            } else {
+                                sess.lastReloadAt = System.currentTimeMillis()
+                                evalAsyncJs(sess, "window.__pcQueryGame ? window.__pcQueryGame('luu', null, 3000) : null", 4000L) {
+                                    wv.evaluateJavascript("(function(){return window.__pcSnapshotStorage?window.__pcSnapshotStorage():null;})();") { raw ->
+                                        saveSnapshotFromEval(sess, raw)
+                                        sess.autoInstalled = false
+                                        wv.reload()
+                                    }
                                 }
                             }
                         }
@@ -1244,8 +1253,23 @@ open class BaseSlotWorkerService : Service() {
                 val optsJson = JSONObject().put("keepInTown", payloadObj.optBoolean("keepInTown", true))
                 "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.packHkmpShards ? await window.__VLM_EXTRAS__.packHkmpShards(${payloadObj.optJSONArray("items") ?: org.json.JSONArray()}, $optsJson) : {ok:false,error:'no_bridge',packed:[],uids:[]}"
             }
-            "unpackHkmpShards" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.unpackHkmpShards ? await window.__VLM_EXTRAS__.unpackHkmpShards() : {ok:false,unpackedPacks:0,unpackedShards:0,error:'no_bridge'}"
-            "claimMainHkmpMail" -> "(async function(){const r=await (${JsScripts.buildMainClaimMailScript(humanize = false, maxPerCall = 20)});let u={ok:true,unpackedPacks:0,unpackedShards:0};try{if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.unpackHkmpShards)u=await window.__VLM_EXTRAS__.unpackHkmpShards();}catch(_){}return {ok:true,claim:r,unpack:u};})()"
+            "unpackHkmpShards" -> {
+                val optsJson = JSONObject().apply {
+                    if (payloadObj.has("uids")) put("uids", payloadObj.optJSONArray("uids"))
+                    if (payloadObj.has("keepInTown")) put("keepInTown", payloadObj.optBoolean("keepInTown", false))
+                    put("skipChores", true)
+                }
+                "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.unpackHkmpShards ? await window.__VLM_EXTRAS__.unpackHkmpShards($optsJson) : {ok:false,unpackedPacks:0,unpackedShards:0,items:[],error:'no_bridge'}"
+            }
+            "claimMainHkmpMail" -> {
+                val skipUnpack = payloadObj.optBoolean("skipUnpack", false)
+                val uOpts = JSONObject().apply {
+                    if (payloadObj.has("uids")) put("uids", payloadObj.optJSONArray("uids"))
+                    put("keepInTown", false)
+                    put("skipChores", true)
+                }
+                "(async function(){const r=(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.claimAllMail)?await window.__VLM_EXTRAS__.claimAllMail({maxPerCall:20,keepInTown:true,skipChores:true}):await (${JsScripts.buildMainClaimMailScript(humanize = false, maxPerCall = 20)});let u={ok:true,unpackedPacks:0,unpackedShards:0,items:[]};if(!$skipUnpack){try{if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.unpackHkmpShards)u=await window.__VLM_EXTRAS__.unpackHkmpShards($uOpts);}catch(_){}}return {ok:true,claim:r,unpack:u};})()"
+            }
             "exchangeGoldSets" -> "window.__VLM_GAME_ACTIONS__ && window.__VLM_GAME_ACTIONS__.exchangeGoldSets ? await window.__VLM_GAME_ACTIONS__.exchangeGoldSets(${payloadObj.optJSONArray("setIds") ?: org.json.JSONArray()}) : {ok:false,error:'no_bridge'}"
             else -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.getSnapshot() : {ok:false,error:'no_bridge'}"
         }
@@ -1581,6 +1605,18 @@ open class BaseSlotWorkerService : Service() {
         sess.lastSurfaceH = 0
         sess.lastSurfaceGen = 0
         sess.pendingSurface = null
+        sess.webView?.let { wv ->
+            try {
+                wv.onResume()
+                wv.resumeTimers()
+                if (wv.width == 0 || wv.height == 0) {
+                    val wSpec = android.view.View.MeasureSpec.makeMeasureSpec(360, android.view.View.MeasureSpec.EXACTLY)
+                    val hSpec = android.view.View.MeasureSpec.makeMeasureSpec(640, android.view.View.MeasureSpec.EXACTLY)
+                    wv.measure(wSpec, hSpec)
+                    wv.layout(0, 0, 360, 640)
+                }
+            } catch (_: Throwable) {}
+        }
         applyRenderMode(sess, false, 450, true, 0)
     }
 
@@ -1592,7 +1628,6 @@ open class BaseSlotWorkerService : Service() {
                 wv.stopLoading()
                 wv.loadUrl("about:blank")
                 wv.clearHistory()
-                wv.clearCache(false)
                 wv.removeAllViews()
                 wv.destroy()
             } catch (_: Throwable) {}

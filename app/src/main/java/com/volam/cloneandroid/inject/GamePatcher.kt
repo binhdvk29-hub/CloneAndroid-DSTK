@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p58"
+    private const val PATCHER_CACHE_VER = "p59"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -3482,6 +3482,10 @@ window.__VLM_TOWN_RUNNER__ = {
       return await fn();
     } finally {
       this.depth = Math.max(0, this.depth - 1);
+      if (isOuter && !keepInTown && !(opts && opts.skipChores) && typeof l !== "undefined" && l && l.town &&
+          window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.runTownChores === "function") {
+        try { await window.__VLM_EXTRAS__.runTownChores(); } catch (_) {}
+      }
       if (isOuter && !keepInTown && prev && !prev.wasInTown) {
         try { await this.confirmReturn(prev.prevMode, 5); } catch (_) {}
       }
@@ -3861,43 +3865,63 @@ window.__VLM_EXTRAS__ = {
     return res;
   },
   claimAllMail: async function (opts) {
-    try {
-      const slot = (typeof m0 === "number" && m0 >= 0) ? m0 : (Number(localStorage.getItem("jxidle_slot") || 0) || 0);
-      const maxPerCall = Math.max(1, Math.min(50, Number(opts && opts.maxPerCall) || 20));
-      const box = (typeof localTradeApi === "function")
-        ? await localTradeApi("/api/mail?slot=" + encodeURIComponent(slot))
-        : await (await fetch("/api/mail?slot=" + encodeURIComponent(slot), { credentials: "same-origin", cache: "no-store" })).json();
-      const inbox = (box && box.inbox) || box || {};
-      const msgs = Array.isArray(inbox.messages) ? inbox.messages : (Array.isArray(box && box.messages) ? box.messages : []);
-      let claimed = 0;
-      const errors = [];
-      for (let i = 0; i < msgs.length && claimed < maxPerCall; i++) {
-        const msg = msgs[i];
-        if (!msg || msg.claimed || msg.claimedAt || msg.status === "claimed") continue;
-        const cr = await this.claimMail(msg.id, { skipStash: true });
-        if (cr && cr.ok) claimed++;
-        else errors.push(String((cr && (cr.error || cr.reason)) || "claim_failed"));
+    const self = this;
+    const body = async function () {
+      try {
+        if ((typeof self.isTownOnlyActive === "function" && self.isTownOnlyActive() ||
+             typeof self.inHardCombat === "function" && self.inHardCombat()) &&
+            typeof self.isTownReady === "function" && !self.isTownReady() &&
+            typeof self.ensureTownReady === "function") {
+          const tw = await self.ensureTownReady(12000);
+          if (!tw || !tw.ok) return { ok: false, claimed: 0, failed: 1, errors: ["need_town"] };
+        }
+        const slot = (typeof m0 === "number" && m0 >= 0) ? m0 : (Number(localStorage.getItem("jxidle_slot") || 0) || 0);
+        const maxPerCall = Math.max(1, Math.min(50, Number(opts && opts.maxPerCall) || 20));
+        const box = (typeof localTradeApi === "function")
+          ? await localTradeApi("/api/mail?slot=" + encodeURIComponent(slot))
+          : await (await fetch("/api/mail?slot=" + encodeURIComponent(slot), { credentials: "same-origin", cache: "no-store" })).json();
+        const inbox = (box && box.inbox) || box || {};
+        const msgs = Array.isArray(inbox.messages) ? inbox.messages : (Array.isArray(box && box.messages) ? box.messages : []);
+        let claimed = 0;
+        const errors = [];
+        for (let i = 0; i < msgs.length && claimed < maxPerCall; i++) {
+          const msg = msgs[i];
+          if (!msg || msg.claimed || msg.claimedAt || msg.status === "claimed") continue;
+          const cr = await self.claimMail(msg.id, { skipStash: true });
+          if (cr && cr.ok) claimed++;
+          else errors.push(String((cr && (cr.error || cr.reason)) || "claim_failed"));
+        }
+        if (claimed > 0 && !(opts && opts.skipStash)) {
+          try { await self.stashNewHorses({ keepInTown: Boolean(opts && opts.keepInTown) }); } catch (_) {}
+        }
+        return { ok: true, claimed: claimed, failed: errors.length, errors: errors };
+      } catch (err) {
+        return { ok: false, claimed: 0, failed: 1, errors: [String((err && err.message) || err)] };
       }
-      if (claimed > 0 && !(opts && opts.skipStash)) {
-        try { await this.stashNewHorses({ keepInTown: Boolean(opts && opts.keepInTown) }); } catch (_) {}
-      }
-      return { ok: true, claimed: claimed, failed: errors.length, errors: errors };
-    } catch (err) {
-      return { ok: false, claimed: 0, failed: 1, errors: [String((err && err.message) || err)] };
+    };
+    if (typeof window !== "undefined" && window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.run === "function") {
+      return await window.__VLM_TOWN_RUNNER__.run(body, Object.assign({ skipChores: true }, opts || {}));
     }
+    return await body();
   },
   sendMail: async function (payload) {
     const opts = arguments[1];
     const self = this;
+    const normPayload = Object.assign({}, payload || {});
+    if (Array.isArray(normPayload.itemUids)) {
+      normPayload.itemUids = normPayload.itemUids
+        .map(function (u) { return Number(u); })
+        .filter(function (n) { return Number.isSafeInteger(n) && n > 0; });
+    }
     const body = async function () {
       if ((self.isTownOnlyActive() || self.inHardCombat()) && !self.isTownReady()) {
         const tw = await self.ensureTownReady(12000);
         if (!tw || !tw.ok) return { ok: false, error: "need_town", reason: "need_town" };
       }
-      return await self.runMailMutation("/api/mail/send", payload || {}, false);
+      return await self.runMailMutation("/api/mail/send", normPayload, false);
     };
     if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.run === "function") {
-      return await window.__VLM_TOWN_RUNNER__.run(body, opts);
+      return await window.__VLM_TOWN_RUNNER__.run(body, Object.assign({ skipChores: true }, opts || {}));
     }
     return await body();
   },
@@ -3943,16 +3967,18 @@ window.__VLM_EXTRAS__ = {
       const packed = [];
       for (let i = 0; i < inv.length; i++) {
         const it = inv[i];
-        if (!it || !it.pack || it.pack.k !== "shard" || !it.pack.n || it.lock) continue;
+        if (!it || !it.pack || it.pack.k !== "shard" || !it.pack.n) continue;
         const pName = String(it.pack.n);
         const pCnt = Math.max(0, Math.floor(Number(it.pack.c) || 0));
         if (pCnt <= 0) continue;
+        const numUid = Number(it.uid);
         packed.push({
-          uid: String(it.uid),
+          uid: Number.isSafeInteger(numUid) && numUid > 0 ? numUid : it.uid,
           name: pName,
           count: pCnt,
           cost: Number(NA[pName]) || 0,
-          faction: typeof hkFactionName === "function" ? String(hkFactionName(pName) || "") : ""
+          faction: typeof hkFactionName === "function" ? String(hkFactionName(pName) || "") : "",
+          locked: Boolean(it.lock)
         });
       }
       const invUsed = inv.length;
@@ -4033,7 +4059,8 @@ window.__VLM_EXTRAS__ = {
             }
           }
           if (found) {
-            const uid = String(found.uid);
+            const numUid = Number(found.uid);
+            const uid = Number.isSafeInteger(numUid) && numUid > 0 ? numUid : found.uid;
             const cnt = Math.max(0, Math.floor(Number(found.pack.c) || want));
             packed.push({ uid: uid, name: name, count: cnt });
             uids.push(uid);
@@ -4048,7 +4075,7 @@ window.__VLM_EXTRAS__ = {
       }
     };
     if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.run === "function") {
-      return await window.__VLM_TOWN_RUNNER__.run(body, opts);
+      return await window.__VLM_TOWN_RUNNER__.run(body, Object.assign({ skipChores: true }, opts || {}));
     }
     return await body();
   },
@@ -4070,7 +4097,14 @@ window.__VLM_EXTRAS__ = {
             (typeof localRewardPending === "function" && localRewardPending())) {
           return { ok: false, unpackedPacks: 0, unpackedShards: 0, items: [], error: "busy" };
         }
-        const targets = o.inv.filter((x) => x && x.pack && x.pack.k === "shard" && !x.lock);
+        const uidFilter = (opts && Array.isArray(opts.uids))
+          ? new Set(opts.uids.map(function (u) { return String(u); }))
+          : null;
+        const targets = o.inv.filter(function (x) {
+          if (!x || !x.pack || x.pack.k !== "shard") return false;
+          if (uidFilter && !uidFilter.has(String(x.uid))) return false;
+          return true;
+        });
         let unpackedPacks = 0;
         let unpackedShards = 0;
         const items = [];
@@ -4079,8 +4113,10 @@ window.__VLM_EXTRAS__ = {
           const it = targets[i];
           const pName = String(it.pack.n || "");
           const pCnt = Math.max(0, Math.floor(Number(it.pack.c) || 0));
+          const numUid = Number(it.uid);
+          const openArg = Number.isSafeInteger(numUid) && numUid > 0 ? numUid : it.uid;
           const res = typeof localEquipmentCommand === "function"
-            ? await localEquipmentCommand("open-shards", [it.uid], () => w9(it))
+            ? await localEquipmentCommand("open-shards", [openArg], () => w9(it))
             : w9(it);
           if (!res || !res.ok) {
             lastErr = String((res && (res.msg || res.error)) || "unpack_failed");
@@ -4088,7 +4124,7 @@ window.__VLM_EXTRAS__ = {
           }
           unpackedPacks++;
           unpackedShards += pCnt;
-          items.push({ name: pName, count: pCnt });
+          items.push({ uid: openArg, name: pName, count: pCnt, wasLocked: Boolean(it.lock) });
           if (i + 1 < targets.length) {
             await new Promise((r) => setTimeout(r, 120));
           }
@@ -4105,9 +4141,128 @@ window.__VLM_EXTRAS__ = {
       }
     };
     if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.run === "function") {
-      return await window.__VLM_TOWN_RUNNER__.run(body, opts);
+      return await window.__VLM_TOWN_RUNNER__.run(body, Object.assign({ skipChores: true }, opts || {}));
     }
     return await body();
+  },
+  runTownChores: async function (opts) {
+    const self = this;
+    const force = Boolean(opts && opts.force);
+    if (opts && opts.skipChores) return { ok: true, skipped: true, reason: "skip_opt" };
+    if (window.__VLM_TOWN_CHORES_RUNNING__) return { ok: true, skipped: true, reason: "running" };
+    if (!force && (Date.now() - (window.__VLM_LAST_TOWN_CHORES_AT__ || 0) < 90000)) {
+      return { ok: true, skipped: true, reason: "cooldown" };
+    }
+    if (typeof l === "undefined" || !l || !l.town || typeof o === "undefined" || !o || !Array.isArray(o.inv)) {
+      return { ok: true, skipped: true, reason: "not_in_town" };
+    }
+    if (typeof self.isTownOnlyActive === "function" && self.isTownOnlyActive() &&
+        typeof self.isTownReady === "function" && !self.isTownReady()) {
+      return { ok: true, skipped: true, reason: "town_not_ready" };
+    }
+    if (typeof __vlmVuotAiMeta === "function" && __vlmVuotAiMeta().vaPreparing) {
+      return { ok: true, skipped: true, reason: "va_preparing" };
+    }
+    if ((typeof self.busy === "function" && self.busy()) || (window.localGameStorage && window.localGameStorage.frozen)) {
+      return { ok: true, skipped: true, reason: "busy" };
+    }
+    window.__VLM_TOWN_CHORES_RUNNING__ = true;
+    const policy = (window.__VLM_TOWN_CHORES_POLICY__ && typeof window.__VLM_TOWN_CHORES_POLICY__ === "object")
+      ? window.__VLM_TOWN_CHORES_POLICY__
+      : {};
+    const skipCats = new Set(Array.isArray(policy.skipCats) ? policy.skipCats.map(function (c) { return String(c || "").toLowerCase(); }) : []);
+    const isMain = Boolean(policy.isMain);
+    const out = { ok: true, merged: 0, sold: 0, unpackedPacks: 0, openedChests: 0, usedVlmt: 0, usedTtk: 0 };
+    try {
+      // 1. Xếp chồng
+      try {
+        if (typeof stackMergeSavings === "function" && !(typeof stackMergeBusy !== "undefined" && stackMergeBusy)) {
+          const saving = Number(stackMergeSavings(o.inv)) || 0;
+          if (saving > 0) {
+            if (typeof localProgressionHoldEnabled === "function" && localProgressionHoldEnabled() && o.characterId && typeof localRewardAction === "function") {
+              const mr = await localRewardAction("/api/progression/action", { slot: m0, characterId: o.characterId, action: "merge-stacks", args: [] });
+              if (mr && mr.applied) out.merged = Number(mr.applied) || saving;
+              if (typeof localProgressionRefresh === "function") try { localProgressionRefresh(); } catch (_) {}
+            } else if (typeof stackMergeRun === "function") {
+              stackMergeRun();
+              out.merged = saving;
+            }
+          }
+        }
+      } catch (_) {}
+      // 2. Bán đồ thừa
+      try {
+        const ga = window.__VLM_GAME_ACTIONS__;
+        if (ga && typeof ga.sellTownTrash === "function") {
+          const sr = await ga.sellTownTrash();
+          if (sr && sr.ok && sr.sold > 0) out.sold = Number(sr.sold) || 0;
+        }
+      } catch (_) {}
+      // 3. Mở gói mảnh HKMP (Main mở hết; acc phụ chỉ mở gói đúng phái của mình)
+      try {
+        if (policy.allowUnpackHkmp !== false && typeof w9 === "function") {
+          const normFac = function (s) {
+            return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase().replace(/\s+/g, " ").trim();
+          };
+          const selfFac = normFac((typeof I === "object" && I && I[o.fac] && I[o.fac].n) ? I[o.fac].n : "");
+          const uidsToOpen = [];
+          for (let i = 0; i < o.inv.length; i++) {
+            const it = o.inv[i];
+            if (!it || !it.pack || it.pack.k !== "shard" || !it.pack.n) continue;
+            if (isMain) {
+              uidsToOpen.push(it.uid);
+            } else if (selfFac && typeof hkFactionName === "function") {
+              const pFac = normFac(hkFactionName(it.pack.n));
+              if (pFac && pFac === selfFac) uidsToOpen.push(it.uid);
+            }
+          }
+          if (uidsToOpen.length > 0) {
+            const ur = await self.unpackHkmpShards({ uids: uidsToOpen, keepInTown: true, skipChores: true });
+            out.unpackedPacks = Number(ur && ur.unpackedPacks) || 0;
+          }
+        }
+      } catch (_) {}
+      // 4. Mở rương ngựa (trừ khi acc phụ đang cấu hình dồn rngua về Main)
+      try {
+        const maxInv = typeof INV_MAX === "number" ? INV_MAX : 60;
+        if (!skipCats.has("rngua") && typeof E4 === "function" && (Number(E4("rngua")) || 0) > 0 && o.inv.length < maxInv) {
+          const hr = await self.openHorseChests({ keepInTown: true, skipChores: true });
+          out.openedChests = Number(hr && hr.opened) || 0;
+        }
+      } catch (_) {}
+      // 5. Ăn Võ Lâm Mật Tịch & Tẩy Tủy Kinh (đủ cấp & chưa max; max thì bỏ qua)
+      try {
+        const canLevel = typeof Bt === "function" ? Boolean(Bt()) : false;
+        if (canLevel && typeof O4 === "function" && typeof E4 === "function") {
+          const bookKinds = ["vlmt", "ttk"];
+          for (let bk = 0; bk < bookKinds.length; bk++) {
+            const kind = bookKinds[bk];
+            if (skipCats.has(kind)) continue;
+            if (!O4(kind)) continue;
+            let used = 0;
+            for (let step = 0; step < 5; step++) {
+              if (!O4(kind) || (Number(E4(kind)) || 0) <= 0) break;
+              if (typeof localProgressionAuthority === "function" && localProgressionAuthority() && typeof localProgressionAction === "function") {
+                const br = await localProgressionAction("shop-use", [kind]);
+                if (!br) break;
+              } else if (typeof C7 === "function") {
+                C7(kind, 1);
+              } else {
+                break;
+              }
+              used++;
+              await new Promise(function (r) { setTimeout(r, 150); });
+            }
+            if (kind === "vlmt") out.usedVlmt = used;
+            else out.usedTtk = used;
+          }
+        }
+      } catch (_) {}
+      window.__VLM_LAST_TOWN_CHORES_AT__ = Date.now();
+      return out;
+    } finally {
+      window.__VLM_TOWN_CHORES_RUNNING__ = false;
+    }
   }
 };
 
