@@ -1237,7 +1237,11 @@ open class BaseSlotWorkerService : Service() {
             "unlockAndCollectValuables" -> "window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.unlockAndCollectValuables ? await window.__VLM_VUOT_AI__.unlockAndCollectValuables(${payloadObj}) : {ok:false,unlockedCount:0,transferableUids:[],error:'no_bridge'}"
             "getGoldSetPieceSnapshot" -> "window.__VLM_GAME_ACTIONS__ && window.__VLM_GAME_ACTIONS__.getGoldSetPieceSnapshot ? await window.__VLM_GAME_ACTIONS__.getGoldSetPieceSnapshot() : {ok:false,pieces:[],error:'no_bridge'}"
             "sendItemMail" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.sendMail ? await window.__VLM_EXTRAS__.sendMail(${payloadObj}) : {ok:false,error:'no_bridge'}"
-            "claimAllMail" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.claimAllMail ? await window.__VLM_EXTRAS__.claimAllMail() : {ok:false,error:'no_bridge'}"
+            "claimAllMail" -> {
+                val keepInTown = payloadObj.optBoolean("keepInTown", false)
+                val optsJson = JSONObject().put("keepInTown", keepInTown)
+                "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.claimAllMail ? await window.__VLM_EXTRAS__.claimAllMail($optsJson) : {ok:false,error:'no_bridge'}"
+            }
             "openHorseChests" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.openHorseChests ? await window.__VLM_EXTRAS__.openHorseChests() : {ok:false,opened:0,error:'no_bridge'}"
             "sellSpareHorses" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.sellSpareHorses ? await window.__VLM_EXTRAS__.sellSpareHorses(${payloadObj.optJSONArray("uids") ?: org.json.JSONArray()}) : {ok:false,sold:0,error:'no_bridge'}"
             "horseSnapshot" -> "(async function(){if(!window.__VLM_EXTRAS__||!window.__VLM_EXTRAS__.getHorseSnapshot)return {ok:false,error:'no_bridge'};try{if(window.__VLM_EXTRAS__.stashNewHorses)await window.__VLM_EXTRAS__.stashNewHorses();}catch(_){}return window.__VLM_EXTRAS__.getHorseSnapshot();})()"
@@ -1271,7 +1275,10 @@ open class BaseSlotWorkerService : Service() {
                 "(async function(){const r=(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.claimAllMail)?await window.__VLM_EXTRAS__.claimAllMail({maxPerCall:20,keepInTown:true,skipChores:true}):await (${JsScripts.buildMainClaimMailScript(humanize = false, maxPerCall = 20)});let u={ok:true,unpackedPacks:0,unpackedShards:0,items:[]};if(!$skipUnpack){try{if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.unpackHkmpShards)u=await window.__VLM_EXTRAS__.unpackHkmpShards($uOpts);}catch(_){}}return {ok:true,claim:r,unpack:u};})()"
             }
             "releaseTownHold" -> "window.__VLM_TOWN_RUNNER__ && window.__VLM_TOWN_RUNNER__.releaseTownHold ? await window.__VLM_TOWN_RUNNER__.releaseTownHold() : {ok:true}"
-            "exchangeGoldSets" -> "window.__VLM_GAME_ACTIONS__ && window.__VLM_GAME_ACTIONS__.exchangeGoldSets ? await window.__VLM_GAME_ACTIONS__.exchangeGoldSets(${payloadObj.optJSONArray("setIds") ?: org.json.JSONArray()}) : {ok:false,error:'no_bridge'}"
+            "exchangeGoldSets" -> {
+                val setArr = payloadObj.optJSONArray("setIds") ?: org.json.JSONArray()
+                "(async function(){const a=window.__VLM_GAME_ACTIONS__;if(!a||!a.exchangeGoldSets)return {ok:false,error:'no_bridge'};const work=()=>a.exchangeGoldSets($setArr);if(window.__VLM_TOWN_RUNNER__&&typeof window.__VLM_TOWN_RUNNER__.run==='function')return await window.__VLM_TOWN_RUNNER__.run(work,{maxWaitMs:12000});return await work();})()"
+            }
             else -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.getSnapshot() : {ok:false,error:'no_bridge'}"
         }
         val js = "(async function(){try{return $jsExpr;}catch(e){return {ok:false,error:String(e)};}})();"

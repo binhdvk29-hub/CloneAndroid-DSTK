@@ -1200,7 +1200,7 @@ class ShiftSchedulerAndStoreTest {
             File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt")
         ).first { it.exists() }.readText(Charsets.UTF_8)
         assertTrue(gpFile.contains("const recentlyHit = safe(") && gpFile.contains("recentlyHit: recentlyHit"))
-        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p60\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
+        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p61\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
         assertTrue(tpl.contains("live?.inWorldBossArena") && tpl.contains("live?.inBattlefield") && tpl.contains("inBossDom") && tpl.contains("if (live?.recentlyHit)"))
         assertTrue(tpl.contains("st && st.mainSkillName") && !tpl.contains("state.config.autopilot.mainSkillName"))
         assertTrue(uiJs.contains("function isBogusSectCharName(") && uiJs.contains("phai|giao|bang|mon"))
@@ -1596,7 +1596,7 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(gpKtSrc.contains("function __vlmVuotAiCombatStep"))
             assertTrue(gpKtSrc.contains("function __vlmPickSafeReflectSkill"))
             assertTrue(gpKtSrc.contains("window.__VLM_VUOT_AI__"))
-            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p60\""))
+            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p61\""))
             assertTrue(gpKtSrc.contains("__VLM_VA_JUST_RESTORED__") && gpKtSrc.contains("__VLM_TOWN_RUNNER__") && gpKtSrc.contains("claimAllMail: async function"))
             assertTrue(gpKtSrc.contains("canAutoDismount") && gpKtSrc.contains("Ka(false, true)"))
             assertFalse(gpKtSrc.contains("if (!meta.inLobby) window.__VLM_VA_HOLD_UNTIL__ = 0;"))
@@ -1959,7 +1959,7 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(protoKt.contains("CMD_COMMIT_INPUT") && protoKt.contains("KEY_INPUT_TEXT"))
         assertTrue(workerKt.contains("wv.layout(0, 0, 360, 640)") && workerKt.contains("fun commitInputText("))
         assertTrue(jsKt.contains("clientWidth === 0") && jsKt.contains("emitToHost('inputFocus'"))
-        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p60\"") && gpKt.contains("level: Number(o.lvl || o.lv || 0)"))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p61\"") && gpKt.contains("level: Number(o.lvl || o.lv || 0)"))
         assertTrue(mainKt.contains("WindowInsetsCompat.Type.ime()") && mainKt.contains("showNativeInputDialog"))
     }
 
@@ -2024,11 +2024,50 @@ class ShiftSchedulerAndStoreTest {
         val workerKt = File(base, "java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
         val coordKt = File(base, "java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
 
-        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p60\""))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p61\""))
         assertTrue(gpKt.contains("rg(\"farm\")") && gpKt.contains("savedPrev: null") && gpKt.contains("releaseTownHold: async function"))
         assertTrue(gpKt.contains("__VLM_TOWN_HOLD_UNTIL__"))
         assertTrue(tplJs.contains("__VLM_TOWN_HOLD_UNTIL__") && tplJs.contains("__townRunnerBusy"))
         assertTrue(workerKt.contains("\"releaseTownHold\""))
         assertTrue(coordKt.contains("unpackToFreeBag") && coordKt.contains("cappedTargets"))
+        assertTrue(gpKt.contains("wbTowerGuard") && gpKt.contains("disarmTowerMode") && gpKt.contains("__VLM_GOLD_SET_FAIL_CD__"))
+        assertTrue(tplJs.contains("isStaleStopped") && tplJs.contains("if (inActiveBoss) {"))
+        val mainKtSrc = File(base, "java/com/volam/cloneandroid/ui/MainActivity.kt").readText(Charsets.UTF_8)
+        assertTrue(mainKtSrc.contains("minHeight = dp(42)") && mainKtSrc.contains("WindowInsetsCompat.Type.systemGestures()"))
+    }
+
+    @Test
+    fun v2015_sequentialTransferLock_andHkmpCraftPrioritySorting() {
+        val combined = mapOf(
+            "Sparse" to (1 to 12),
+            "Near" to (5 to 6),
+            "ExtraSet" to (9 to 6),
+            "CraftGap3" to (6 to 6),
+            "CraftGap1" to (6 to 6)
+        )
+        val targetHave = mapOf(
+            "Sparse" to 0,
+            "Near" to 4,
+            "ExtraSet" to 6,
+            "CraftGap3" to 3,
+            "CraftGap1" to 5
+        )
+        val items = listOf(
+            JSONObject().put("name", "Sparse").put("count", 1).put("cost", 12),
+            JSONObject().put("name", "Near").put("count", 1).put("cost", 6),
+            JSONObject().put("name", "ExtraSet").put("count", 3).put("cost", 6),
+            JSONObject().put("name", "CraftGap3").put("count", 3).put("cost", 6),
+            JSONObject().put("name", "CraftGap1").put("count", 1).put("cost", 6)
+        )
+        val sorted = com.volam.cloneandroid.core.CoordinatorService.sortHkmpItemsByPriority(items, combined, targetHave)
+        assertEquals(
+            listOf("CraftGap1", "CraftGap3", "ExtraSet", "Near", "Sparse"),
+            sorted.map { it.optString("name") }
+        )
+
+        val coordKt = File("src/main/java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
+        assertTrue(coordKt.contains("interAccountTransferBusy"))
+        assertTrue(coordKt.contains("orderedSnaps"))
+        assertTrue(coordKt.contains("delay(2500L)") && coordKt.contains("delay(1800L)") && coordKt.contains("delay(3000L)"))
     }
 }

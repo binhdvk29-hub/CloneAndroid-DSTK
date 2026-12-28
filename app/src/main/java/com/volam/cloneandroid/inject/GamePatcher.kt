@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p60"
+    private const val PATCHER_CACHE_VER = "p61"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -816,6 +816,9 @@ window.__VLM_GAME_BUFFS__ = {
     if (typeof o === "undefined" || !o || !o.fac || !Array.isArray(o.inv)) {
       return { ok: false, reason: "no_char" };
     }
+    if (typeof localTownOnlyEnabled === "function" && localTownOnlyEnabled() && typeof localTownReady === "function" && !localTownReady()) {
+      return { ok: false, reason: "need_town" };
+    }
     if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
         (typeof localRewardPending === "function" && localRewardPending()) ||
         (window.localGameStorage && window.localGameStorage.frozen) ||
@@ -832,6 +835,10 @@ window.__VLM_GAME_BUFFS__ = {
   buyAndUseFromKtc: async function (itemKey, reqQty) {
     if (typeof o === "undefined" || !o || !o.fac) {
       return { ok: false, reason: "no_char" };
+    }
+    if ((itemKey === "tt" || itemKey === "ttsp" || itemKey === "qht") &&
+        typeof localTownOnlyEnabled === "function" && localTownOnlyEnabled() && typeof localTownReady === "function" && !localTownReady()) {
+      return { ok: false, reason: "need_town" };
     }
     if (window.__vlmKtcBuyBusy) return { ok: false, reason: "busy" };
     if (typeof localRewardBusy !== "undefined" && localRewardBusy) return { ok: false, reason: "reward_busy" };
@@ -927,9 +934,9 @@ window.__VLM_GAME_STATE__ = {
     const dthtCount = safe(function () { return typeof N === "function" ? (N("misc", "dtht") | 0) : 0; }, 0);
     const dtFinishUsed = safe(function () { return Number(dtProg && dtProg.finishUsed) || 0; }, 0);
     const dtTaskSig = safe(function () {
-      const t = dtProg && dtProg.task;
+      const t = dtProg && (dtProg.task || dtProg.cur);
       if (!t) return "";
-      return [dtProg.today || 0, t.t || "", t.z ?? "", t.c ?? "", t.k || "", t.n || "", t.p ?? ""].join("|");
+      return [dtProg.today | 0, t.t || "", t.zi != null ? t.zi : (t.z != null ? t.z : ""), t.za != null ? t.za : "", t.tid || "", t.need || 0, t.cost || 0].join("|");
     }, "");
     const lb = safe(function () { return typeof N === "function" ? (Number(N("misc", "lb")) || 0) : 0; }, 0);
     const serverAuthority = safe(function () {
@@ -1004,11 +1011,30 @@ window.__VLM_GAME_STATE__ = {
       (document.getElementById("sceneTransition") && !document.getElementById("sceneTransition").hidden) ||
       (window.localGameLoading && window.localGameLoading.active)
     );
+    const isInVaNow = safe(function () {
+      const room = (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") ? vuotAi.room() : null;
+      if (room && room.phase === "active") return true;
+      const b = (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.battle === "function")
+        ? worldBossNativeClient.battle() : null;
+      if (b && String((b.worldBoss && b.worldBoss.eventId) || "").startsWith("vuotai-")) return true;
+      const hud = document.getElementById("vuotAiHud");
+      return Boolean(hud && !hud.hidden && hud.offsetParent !== null);
+    }, false);
     const inWorldBossArena = Boolean(
-      document.querySelector(".world-boss-native-hud") ||
-      document.getElementById("worldBossArena") ||
-      (typeof l !== "undefined" && l && l.worldBoss && l.worldBoss.eventId && !String(l.worldBoss.eventId).startsWith("vuotai-"))
+      !isInVaNow && (
+        document.querySelector(".world-boss-native-hud") ||
+        (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.active === "function" && worldBossNativeClient.active()) ||
+        (typeof l !== "undefined" && l && l.worldBoss && l.worldBoss.eventId && !String(l.worldBoss.eventId).startsWith("vuotai-"))
+      )
     );
+    const inBoatNow = Boolean(typeof l !== "undefined" && l && l.dg && l.dg.kind === "boat");
+    const jobsBusyNow = Boolean(typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0);
+    const mapAvailableNow = safe(function () {
+      if (typeof MapsEngine === "undefined" || typeof MapsEngine.isMapAvailable !== "function") return true;
+      if (curZone === null || typeof k0 === "undefined" || !k0[curZone]) return true;
+      const z = (curAlt > 0 && typeof Un !== "undefined" && Un[curZone] && Un[curZone][curAlt - 1]) ? Un[curZone][curAlt - 1] : k0[curZone];
+      return z ? MapsEngine.isMapAvailable(z.id) !== false : true;
+    }, true);
     const vaLive = safe(function () {
       const room = (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") ? vuotAi.room() : null;
       const b = (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.battle === "function")
@@ -1045,8 +1071,8 @@ window.__VLM_GAME_STATE__ = {
     const deadNow = Boolean(typeof l !== "undefined" && l && (l.deadT > 0 || l.trongThuong));
     const wbCanChallenge = safe(function () {
       return typeof d2 === "function" && !d2() &&
-        !(typeof l !== "undefined" && l && l.town && (l.tpCd || 0) > 0) &&
-        !(typeof l !== "undefined" && l && l.battlefield) &&
+        !(typeof l !== "undefined" && l && (l.sat || (l.town && (l.tpCd || 0) > 0) || l.battlefield)) &&
+        !isInVaNow && !inWorldBossArena && !rewardBusy &&
         (o.lvl >= 20 || (typeof Q === "function" && Q().stat && Q().stat.reborn > 0)) &&
         typeof I1 === "function" && (I1().wbTries | 0) < (typeof qe === "number" ? qe : 3);
     }, false);
@@ -1163,6 +1189,7 @@ window.__VLM_GAME_STATE__ = {
       town: Boolean(typeof l !== "undefined" && l && l.town),
       dead: deadNow,
       inDg: Boolean(typeof l !== "undefined" && l && l.dg),
+      inBoat: inBoatNow,
       inWb: inWbNow,
       wbElapsed: inWbNow ? (Number(l.dg.t) || 0) : 0,
       wbLimit: inWbNow ? (Number(l.dg.limit) || 75) : 75,
@@ -1216,6 +1243,8 @@ window.__VLM_GAME_STATE__ = {
       pendingTx: pendingTx,
       rewardBusy: rewardBusy,
       storageFrozen: storageFrozen,
+      jobsBusy: jobsBusyNow,
+      mapAvailable: mapAvailableNow,
       aroundActive: aroundActive,
       kps: Number(o.kps) || 0,
       enemyCount: enemyCount,
@@ -1420,21 +1449,31 @@ window.__VLM_GAME_ACTIONS__ = {
       const enabledKeys = (Array.isArray(setIds) ? setIds : []).map(function (sid) { return idToKey[String(sid || "").trim()] || String(sid || "").trim(); }).filter(Boolean);
       if (!enabledKeys.length) return false;
       const rej = window.__VLM_GOLD_SET_REJECTED__ instanceof Set ? window.__VLM_GOLD_SET_REJECTED__ : null;
+      const failCd = window.__VLM_GOLD_SET_FAIL_CD__ || null;
+      const needEqId = typeof localEquipmentAuthority === "function" && localEquipmentAuthority();
+      const nowCd = Date.now();
       for (const set of GOLD_SET_EXCHANGE) {
         if (!enabledKeys.includes(set.key)) continue;
         const pieces = goldSetPieces(set);
         if (!pieces.length) continue;
+        const pickedIds = [];
         let complete = true;
         for (const piece of pieces) {
           const found = o.inv.find(function (it) {
             if (!it || goldSetOf(it) !== set || it.n !== piece.n) return false;
             if (typeof goldSetRefusal === "function" && goldSetRefusal(it)) return false;
+            if (needEqId && !it.equipmentId) return false;
             const eid = String(it.equipmentId || it.uid || "");
             return !(rej && eid && rej.has(eid));
           });
           if (!found) { complete = false; break; }
+          pickedIds.push(String(found.equipmentId || found.uid || ""));
         }
-        if (complete) return true;
+        if (complete) {
+          const cdKey = set.key + ":" + pickedIds.join(",");
+          if (failCd && (failCd[cdKey] || 0) > nowCd) continue;
+          return true;
+        }
       }
       return false;
     } catch (_) { return false; }
@@ -1574,68 +1613,78 @@ window.__VLM_GAME_ACTIONS__ = {
     const errors = [];
     const dayNow = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
     const slotNow = typeof m0 === "undefined" ? "" : String(m0);
+    const failCd = (window.__VLM_GOLD_SET_FAIL_CD__ = window.__VLM_GOLD_SET_FAIL_CD__ || {});
+    const needEqId = typeof localEquipmentAuthority === "function" && localEquipmentAuthority();
     for (const set of GOLD_SET_EXCHANGE) {
       if (exchanged >= 2 || used >= daily) break;
       if (!enabledKeys.includes(set.key)) continue;
       const pieces = goldSetPieces(set);
       if (!pieces.length) continue;
-      const picked = [];
-      let complete = true;
-      for (const piece of pieces) {
-        const found = o.inv.find(function (it) {
-          if (!it || goldSetOf(it) !== set || it.n !== piece.n) return false;
-          if (typeof goldSetRefusal === "function" && goldSetRefusal(it)) return false;
-          const eid = String(it.equipmentId || it.uid || "");
-          if (eid && rej.has(eid)) return false;
-          return true;
-        });
-        if (!found) { complete = false; break; }
-        picked.push(found);
-      }
-      if (!complete) continue;
-      const chk = goldSetCheck(picked);
-      if (!chk || chk.error) continue;
-      const ids = picked.map(function (it) { return it.equipmentId; });
-      try {
-        const res = await localEquipmentCommand("gold-set-exchange", [ids], function () {
-          const r = typeof goldSetExchange === "function" ? goldSetExchange(picked) : { ok: false, msg: "no_fn" };
-          if (r && r.ok) o.knb = (o.knb || 0) + (Number(r.kim) || set.kim || 0);
-          return r;
-        });
-        if (res && res.ok) {
-          exchanged++;
-          totalKim += Number(res.kim) || set.kim || 0;
-          used++;
-          doneSets.push(set.n);
-          window.__VLM_GOLD_SET_QUOTA__ = { used: used, daily: daily, day: dayNow, slot: slotNow, at: Date.now() };
-        } else {
-          const msg = String((res && (res.msg || res.error)) || "");
+      const skipIds = new Set();
+      while (exchanged < 2 && used < daily) {
+        const picked = [];
+        let complete = true;
+        for (const piece of pieces) {
+          const found = o.inv.find(function (it) {
+            if (!it || goldSetOf(it) !== set || it.n !== piece.n) return false;
+            if (it.lock || (Number(it.enh) || 0) > 0) return false;
+            if (typeof goldSetRefusal === "function" && goldSetRefusal(it)) return false;
+            if (needEqId && !it.equipmentId) return false;
+            const eid = String(it.equipmentId || it.uid || "");
+            if (eid && (rej.has(eid) || skipIds.has(eid))) return false;
+            return true;
+          });
+          if (!found) { complete = false; break; }
+          picked.push(found);
+        }
+        if (!complete) break;
+        const chk = goldSetCheck(picked);
+        if (!chk || chk.error) break;
+        const ids = picked.map(function (it) { return it.equipmentId; });
+        const cdKey = set.key + ":" + ids.join(",");
+        if ((failCd[cdKey] || 0) > Date.now()) {
+          for (const it of picked) {
+            const eid = String(it.equipmentId || it.uid || "");
+            if (eid) skipIds.add(eid);
+          }
+          continue;
+        }
+        try {
+          if (typeof localRewardAction === "function") localRewardAction.lastError = "";
+          const res = await localEquipmentCommand("gold-set-exchange", [ids], function () {
+            const r = typeof goldSetExchange === "function" ? goldSetExchange(picked) : { ok: false, msg: "no_fn" };
+            if (r && r.ok) o.knb = (o.knb || 0) + (Number(r.kim) || set.kim || 0);
+            return r;
+          });
+          if (res && res.ok) {
+            exchanged++;
+            totalKim += Number(res.kim) || set.kim || 0;
+            used++;
+            doneSets.push(set.n);
+            delete failCd[cdKey];
+            window.__VLM_GOLD_SET_QUOTA__ = { used: used, daily: daily, day: dayNow, slot: slotNow, at: Date.now() };
+            if (exchanged < 2 && used < daily) await new Promise(function (r) { setTimeout(r, 350); });
+          } else {
+            const msg = String((res && (res.msg || res.error)) || (typeof localRewardAction === "function" && localRewardAction.lastError) || "");
+            errors.push(set.n + ": " + msg);
+            if (/tối đa|giới hạn|10 bộ|hôm nay/i.test(msg)) {
+              used = daily;
+              window.__VLM_GOLD_SET_QUOTA__ = { used: daily, daily: daily, day: dayNow, slot: slotNow, at: Date.now() };
+            } else if (/giftcode|gm|quà|không nhận|không hợp lệ/i.test(msg)) {
+              failCd[cdKey] = Date.now() + 900000;
+            }
+            break;
+          }
+        } catch (err) {
+          const msg = String((err && err.message) || err);
           errors.push(set.n + ": " + msg);
           if (/tối đa|giới hạn|10 bộ|hôm nay/i.test(msg)) {
             used = daily;
             window.__VLM_GOLD_SET_QUOTA__ = { used: daily, daily: daily, day: dayNow, slot: slotNow, at: Date.now() };
-            break;
+          } else if (/giftcode|gm|quà|không nhận|không hợp lệ/i.test(msg)) {
+            failCd[cdKey] = Date.now() + 900000;
           }
-          if (/giftcode|gm|quà|không nhận/i.test(msg)) {
-            for (const it of picked) {
-              const eid = String(it.equipmentId || it.uid || "");
-              if (eid) rej.add(eid);
-            }
-          }
-        }
-      } catch (err) {
-        const msg = String((err && err.message) || err);
-        errors.push(set.n + ": " + msg);
-        if (/tối đa|giới hạn|10 bộ|hôm nay/i.test(msg)) {
-          used = daily;
-          window.__VLM_GOLD_SET_QUOTA__ = { used: daily, daily: daily, day: dayNow, slot: slotNow, at: Date.now() };
           break;
-        }
-        if (/giftcode|gm|quà|không nhận/i.test(msg)) {
-          for (const it of picked) {
-            const eid = String(it.equipmentId || it.uid || "");
-            if (eid) rej.add(eid);
-          }
         }
       }
     }
@@ -1739,9 +1788,11 @@ window.__VLM_GAME_ACTIONS__ = {
     if ((l.tpCd || 0) > 0) {
       return { ok: false, reason: "cooldown_or_dead" };
     }
+    if (window.__VLM_SAVED_AUTO_MAP__ === undefined) window.__VLM_SAVED_AUTO_MAP__ = (o.autoMap !== false);
+    const needForce = Boolean(l.dg || l.tower);
     try {
-      nc(true);
-      return { ok: true, going: true };
+      const pr = nc(needForce || true);
+      return { ok: true, going: true, promise: pr && typeof pr.then === "function" ? pr : null };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
@@ -1754,12 +1805,30 @@ window.__VLM_GAME_ACTIONS__ = {
     if (typeof l !== "undefined" && l && (inVa || l.battlefield || l.__vlmVaState || (l.dg && l.dg.kind === "wb") || l.deadT > 0 || l.trongThuong)) {
       return { ok: false, reason: "in_combat_instance" };
     }
+    const allowExit = !opts || opts.allowExitTower !== false;
+    if (typeof l !== "undefined" && l && (l.tower || (l.dg && l.dg.kind !== "wb"))) {
+      if (!allowExit) return { ok: false, reason: "in_combat_instance" };
+      if (typeof rg === "function" && (o.mode || "farm") !== "farm") {
+        try { rg("farm"); } catch (_) {}
+      }
+      try {
+        if (l.tower && typeof Cs === "function") await Promise.race([Promise.resolve(Cs(false)), new Promise(function (r) { setTimeout(r, 5000); })]);
+        else if (l.dg && l.dg.kind !== "wb" && typeof Qt === "function") await Promise.race([Promise.resolve(Qt()), new Promise(function (r) { setTimeout(r, 5000); })]);
+      } catch (_) {}
+      const exDeadline = Date.now() + 2500;
+      while (typeof l !== "undefined" && l && (l.tower || l.dg) && Date.now() < exDeadline) {
+        await new Promise(function (r) { setTimeout(r, 200); });
+      }
+    }
     const cdDeadline = Date.now() + 5500;
     while (typeof l !== "undefined" && l && !l.town && (l.tpCd || 0) > 0 && Date.now() < cdDeadline) {
       await new Promise(function (resolve) { setTimeout(resolve, 250); });
     }
     const g = this.goTown(opts);
     if (!g || !g.ok) return { ok: false, reason: (g && g.reason) || "go_town_failed" };
+    if (g.promise) {
+      try { await Promise.race([g.promise, new Promise(function (r) { setTimeout(r, 7000); })]); } catch (_) {}
+    }
     const deadline = Date.now() + Math.max(1000, Number(maxWaitMs) || 12000);
     while (Date.now() < deadline) {
       if (this.isTownReady()) return { ok: true, ready: true };
@@ -1783,8 +1852,8 @@ window.__VLM_GAME_ACTIONS__ = {
       return { ok: false, reason: "busy" };
     }
     try {
-      en();
-      return { ok: true, left: true };
+      const pr = en();
+      return { ok: true, left: true, promise: pr && typeof pr.then === "function" ? pr : null };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
@@ -1931,8 +2000,10 @@ window.__VLM_GAME_ACTIONS__ = {
       const cap = typeof qe === "number" ? qe : 3;
       const lvlOk = o.lvl >= 20 || (typeof Q === "function" && Q().stat && Q().stat.reborn > 0);
       const tpBlocked = Boolean(typeof l !== "undefined" && l && l.town && (l.tpCd || 0) > 0);
-      const inBf = Boolean(typeof l !== "undefined" && l && l.battlefield);
-      if (!d2() && !tpBlocked && !inBf && lvlOk && r && (r.wbTries | 0) < cap) {
+      const inBf = Boolean(typeof l !== "undefined" && l && (l.battlefield || l.sat));
+      const inVaNow = Boolean((typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function" && (() => { const rm = vuotAi.room(); return rm && rm.phase === "active"; })()) || (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.battle === "function" && (() => { const b = worldBossNativeClient.battle(); return b && String((b.worldBoss && b.worldBoss.eventId) || "").startsWith("vuotai-"); })()));
+      const rwBusy = Boolean(typeof localRewardBusy !== "undefined" && localRewardBusy);
+      if (!d2() && !tpBlocked && !inBf && !inVaNow && !rwBusy && lvlOk && r && (r.wbTries | 0) < cap) {
         wu();
         return { ok: true, challenged: true };
       }
@@ -2198,6 +2269,50 @@ window.__VLM_GAME_ACTIONS__ = {
 };
 
 window.__VLM_WORLD_BOSS__ = {
+  getLocalState: function () {
+    const hud = document.querySelector(".world-boss-native-hud");
+    let hudEnded = false;
+    if (hud) {
+      const prog = hud.querySelector("progress[data-hp]");
+      const msg = (hud.querySelector("[data-message]")?.textContent || "").trim();
+      const maxVal = prog ? Number(prog.max) : 0;
+      const curVal = prog ? Number(prog.value) : 0;
+      if ((maxVal > 0 && curVal <= 0) || /kết thúc|tiêu diệt|hết giờ/i.test(msg)) {
+        hudEnded = true;
+      }
+    }
+    const isVaClient = Boolean(
+      (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function" && (() => { const r = vuotAi.room(); return r && r.phase === "active"; })()) ||
+      (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.battle === "function" && (() => { const b = worldBossNativeClient.battle(); return b && String((b.worldBoss && b.worldBoss.eventId) || "").startsWith("vuotai-"); })()) ||
+      (() => { const h = document.getElementById("vuotAiHud"); return h && !h.hidden && h.offsetParent !== null; })()
+    );
+    const nativeActive = Boolean(
+      !isVaClient &&
+      typeof worldBossNativeClient !== "undefined" &&
+      worldBossNativeClient &&
+      typeof worldBossNativeClient.active === "function" &&
+      worldBossNativeClient.active()
+    );
+    const inArena = Boolean(
+      !isVaClient && (
+        hud ||
+        document.querySelector(".world-boss-world") ||
+        nativeActive ||
+        (typeof l !== "undefined" && l && l.worldBoss && l.worldBoss.eventId && !String(l.worldBoss.eventId).startsWith("vuotai-"))
+      )
+    );
+    const inTown = Boolean(typeof l !== "undefined" && l && l.town);
+    const backBtn = document.getElementById("bBack");
+    const hasBackBtn = Boolean(backBtn && !backBtn.hidden && backBtn.offsetParent !== null);
+    return { inArena, nativeActive, hudEnded, inTown, hasBackBtn };
+  },
+  disarmTowerMode: function () {
+    if (typeof o !== "undefined" && o && o.mode === "tower") {
+      o.mode = "farm";
+      return true;
+    }
+    return false;
+  },
   getStatus: async function () {
     if (typeof o === "undefined" || !o || !o.fac || typeof localTradeApi !== "function" || typeof m0 !== "number") {
       return { ok: false, reason: "not_ready" };
@@ -2208,16 +2323,23 @@ window.__VLM_WORLD_BOSS__ = {
         new URLSearchParams({ slot: m0, characterId: o.characterId }));
       const boss = data && data.boss;
       const sched = data && data.schedule;
-      const live = Boolean(boss && boss.phase === "active" && data.serverNow < boss.endsAt);
-      const inArena = Boolean(
-        document.querySelector(".world-boss-native-hud") ||
-        (typeof l !== "undefined" && l && l.worldBoss && l.worldBoss.eventId)
+      const serverNow = Number(data && data.serverNow) || Date.now();
+      const hp = boss && Number.isFinite(Number(boss.hp)) ? Number(boss.hp) : 0;
+      const maxHp = boss && Number.isFinite(Number(boss.maxHp)) ? Number(boss.maxHp) : 0;
+      const reason = boss && boss.reason ? String(boss.reason) : "";
+      const eventId = String((boss && (boss.id || boss.eventId)) || "");
+      const dead = Boolean(
+        boss && (
+          boss.phase === "ended" ||
+          reason === "killed" ||
+          (maxHp > 0 && hp <= 0) ||
+          (Number(boss.endsAt) > 0 && serverNow >= Number(boss.endsAt))
+        )
       );
+      const live = Boolean(boss && boss.phase === "active" && !dead && serverNow < boss.endsAt);
+      const loc = this.getLocalState();
       const refTimes = live ? boss : (sched || boss || {});
       const myDamage = Math.max(0, Number(data && data.me && data.me.damage) || 0);
-      const bossHp = Math.max(0, Number(boss && boss.hp) || 0);
-      const bossMaxHp = Math.max(0, Number(boss && boss.maxHp) || 0);
-      const eventId = String((boss && (boss.id || boss.eventId)) || "");
       const hit1m = myDamage >= 1000000;
       window.__VLM_WB_LIVE__ = {
         eventId: eventId,
@@ -2231,43 +2353,72 @@ window.__VLM_WORLD_BOSS__ = {
         enabled: Boolean(data && data.enabled),
         native: native,
         live: live,
+        dead: dead,
+        hp: hp,
+        maxHp: maxHp,
+        reason: reason,
         continuous: Boolean(data && data.continuous),
         phase: boss ? boss.phase : "none",
         eventId: eventId,
         myDamage: myDamage,
         hit1m: hit1m,
-        bossHp: bossHp,
-        bossMaxHp: bossMaxHp,
-        serverNow: Number(data && data.serverNow) || Date.now(),
+        bossHp: hp,
+        bossMaxHp: maxHp,
+        serverNow: serverNow,
         startsAt: Number(refTimes && refTimes.startsAt) || 0,
         endsAt: Number(refTimes && refTimes.endsAt) || 0,
         participating: Boolean(data && data.me && data.me.participating),
-        inArena: inArena
+        inArena: loc.inArena,
+        nativeActive: loc.nativeActive,
+        hudEnded: loc.hudEnded,
+        inTown: loc.inTown
       };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
   },
-  leaveInstanceIfNeeded: function () {
+  leaveInstanceIfNeeded: async function () {
     if (typeof l === "undefined" || !l) return false;
     let exited = false;
-    if (l.tower && typeof Cs === "function") { Cs(false); exited = true; }
-    if (l.dg && typeof Qt === "function") { Qt(); exited = true; }
-    if (l.sat && typeof zs === "function") { zs(); exited = true; }
+    try {
+      if (l.tower && typeof Cs === "function") { await Promise.race([Promise.resolve(Cs(false)), new Promise((r) => setTimeout(r, 4000))]); exited = true; }
+      if (typeof o !== "undefined" && o && o.mode === "tower") { o.mode = "farm"; }
+      if (l.dg && typeof Qt === "function") { await Promise.race([Promise.resolve(Qt()), new Promise((r) => setTimeout(r, 4000))]); exited = true; }
+      if (l.sat) {
+        if (typeof localEquipmentSourceActive === "function" && localEquipmentSourceActive() && typeof localEquipmentSourceCommand === "function") {
+          await Promise.race([Promise.resolve(localEquipmentSourceCommand("activity-leave")), new Promise((r) => setTimeout(r, 4000))]);
+        } else if (typeof Qt === "function") {
+          await Promise.race([Promise.resolve(Qt()), new Promise((r) => setTimeout(r, 4000))]);
+        }
+        exited = true;
+      }
+      if (exited) {
+        const dl = Date.now() + 3000;
+        while ((l.tower || l.dg || l.sat) && Date.now() < dl) {
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      }
+    } catch (_) {}
     return exited;
   },
   openAndJoin: async function () {
     if (typeof N1 !== "function") return { ok: false, reason: "no_fn" };
-    this.leaveInstanceIfNeeded();
+    await this.leaveInstanceIfNeeded();
     N1("world-boss");
     for (let i = 0; i < 12; i++) {
       await new Promise((r) => setTimeout(r, 250));
-      const btn = document.getElementById("worldBossJoin");
-      if (btn && !btn.disabled) {
-        btn.click();
+      const joinBtn = document.getElementById("worldBossJoin");
+      if (joinBtn && !joinBtn.disabled) {
+        joinBtn.click();
         return { ok: true, joined: true };
       }
-      if (document.getElementById("worldBossArena") || document.querySelector(".world-boss-native-hud")) {
+      const enterArenaBtn = document.getElementById("worldBossArena");
+      if (enterArenaBtn && !enterArenaBtn.disabled && enterArenaBtn.offsetParent !== null) {
+        enterArenaBtn.click();
+        return { ok: true, joined: true, enteredArena: true };
+      }
+      const locNow = this.getLocalState();
+      if (locNow.inArena || document.querySelector(".world-boss-native-hud")) {
         return { ok: true, alreadyIn: true };
       }
     }
@@ -2285,6 +2436,35 @@ window.__VLM_WORLD_BOSS__ = {
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
+  },
+  finishAndExitArena: async function () {
+    const loc = this.getLocalState();
+    let synced = false;
+    if ((loc.nativeActive || loc.inArena) &&
+        typeof localEquipmentSourceCommand === "function" &&
+        typeof localEquipmentSourceActive === "function" &&
+        localEquipmentSourceActive()) {
+      for (let si = 0; si < 2; si++) {
+        try {
+          await localEquipmentSourceCommand("sync");
+          synced = true;
+        } catch (_) {}
+        if (typeof l !== "undefined" && l && l.town) break;
+        if (si === 0) await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+    this.closeArenaIfEnded();
+    try {
+      if (document.getElementById("worldBossPanel") && typeof n0 === "function") n0();
+    } catch (_) {}
+    let exitedTown = false;
+    if (typeof l !== "undefined" && l && l.town) {
+      const backBtn = document.getElementById("bBack");
+      if (backBtn) {
+        try { backBtn.click(); exitedTown = true; } catch (_) {}
+      }
+    }
+    return { ok: true, synced, exitedTown };
   }
 };
 
@@ -3449,39 +3629,60 @@ window.__VLM_TOWN_RUNNER__ = {
     return { ok: true, returned: false };
   },
   confirmReturn: async function (prevMode, maxAttempts) {
-    const attempts = Math.max(1, Number(maxAttempts) || 5);
+    const attempts = Math.max(6, Number(maxAttempts) || 6);
     const targetMode = prevMode || "farm";
     const ga = window.__VLM_GAME_ACTIONS__;
-    const capped = Boolean(window.__VLM_TOWER_DAILY_CAPPED__);
+    const todayKey = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    const capped = Boolean(window.__VLM_TOWER_DAILY_CAPPED__ && window.__VLM_TOWER_DAILY_CAPPED__.day === todayKey);
+    const restoreAfterLeave = function () {
+      if (window.__VLM_SAVED_AUTO_MAP__ !== undefined && typeof o !== "undefined" && o) {
+        o.autoMap = Boolean(window.__VLM_SAVED_AUTO_MAP__);
+        delete window.__VLM_SAVED_AUTO_MAP__;
+      }
+      if (targetMode === "tower" && !capped && typeof l !== "undefined" && l && !l.tower) {
+        if (typeof o !== "undefined" && o && o.mode !== "tower" && typeof rg === "function") try { rg("tower"); } catch (_) {}
+        else if (typeof A2 === "function") try { A2(); } catch (_) {}
+      } else if ((targetMode === "quest" || targetMode === "dg") && typeof o !== "undefined" && o && o.mode !== targetMode && typeof rg === "function") {
+        try { rg(targetMode); } catch (_) {}
+      }
+    };
     for (let i = 0; i < attempts; i++) {
       const inVa = Boolean(typeof __vlmVuotAiMeta === "function" && __vlmVuotAiMeta().vaPreparing);
       if (inVa) return { ok: true, returned: false, reason: "va_preparing", mode: targetMode };
       if (typeof l === "undefined" || !l) return { ok: false, returned: false, reason: "no_state", mode: targetMode };
       if (!l.town) {
-        if (targetMode === "tower" && !capped && !l.tower && typeof rg === "function") {
-          try { rg("tower"); } catch (_) {}
-        } else if ((targetMode === "quest" || targetMode === "dg") && typeof rg === "function" && (typeof o === "undefined" || !o || o.mode !== targetMode)) {
-          try { rg(targetMode); } catch (_) {}
-        }
+        restoreAfterLeave();
         return { ok: true, returned: true, mode: l.tower ? "tower" : ((typeof o !== "undefined" && o && o.mode) || targetMode) };
       }
-      const busy = Boolean((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
-        (typeof localRewardPending === "function" && localRewardPending()) ||
-        (window.localGameStorage && window.localGameStorage.frozen));
-      if (!busy && (l.tpCd || 0) <= 0) {
-        if (targetMode === "tower" && !capped && typeof rg === "function") {
-          try { rg("tower"); } catch (_) {}
-        } else if ((targetMode === "quest" || targetMode === "dg") && typeof rg === "function") {
-          try { rg(targetMode); } catch (_) {}
-        } else {
-          if (targetMode === "quest" && typeof o !== "undefined" && o) o.mode = "quest";
-          if (ga && typeof ga.leaveTown === "function") try { ga.leaveTown(); } catch (_) {}
-          else if (typeof en === "function") try { en(); } catch (_) {}
-        }
+      const waitEnd = Date.now() + 4000;
+      while (Date.now() < waitEnd && l.town) {
+        const bWait = Boolean((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+          (typeof localRewardPending === "function" && localRewardPending()) ||
+          (window.localGameStorage && window.localGameStorage.frozen));
+        if (!bWait && (l.tpCd || 0) <= 0) break;
+        await new Promise(function (r) { setTimeout(r, 250); });
       }
-      await new Promise(function (r) { setTimeout(r, 450); });
+      if (!l.town) {
+        restoreAfterLeave();
+        return { ok: true, returned: true, mode: l.tower ? "tower" : ((typeof o !== "undefined" && o && o.mode) || targetMode) };
+      }
+      let pr = null;
+      if (ga && typeof ga.leaveTown === "function") {
+        try { const lr = ga.leaveTown(); if (lr && lr.promise) pr = lr.promise; } catch (_) {}
+      } else if (typeof en === "function") {
+        try { pr = en(); } catch (_) {}
+      }
+      if (pr && typeof pr.then === "function") {
+        try { await Promise.race([pr, new Promise(function (r) { setTimeout(r, 8000); })]); } catch (_) {}
+      }
+      if (!l.town) {
+        restoreAfterLeave();
+        return { ok: true, returned: true, mode: l.tower ? "tower" : ((typeof o !== "undefined" && o && o.mode) || targetMode) };
+      }
+      await new Promise(function (r) { setTimeout(r, 600); });
     }
     const leftNow = Boolean(typeof l !== "undefined" && l && !l.town);
+    if (leftNow) restoreAfterLeave();
     return { ok: leftNow, returned: leftNow, reason: leftNow ? "" : "still_in_town", mode: targetMode };
   },
   run: async function (fn, opts) {
@@ -4774,7 +4975,16 @@ var __vlmRestoreScrolls = function (saved) {
 
         val towerCapAnchor = "if (Number.isSafeInteger(outcome.towerDailyCapped)) {"
         val towerCapRepl =
-            "if (Number.isSafeInteger(outcome.towerDailyCapped)) {\n" +
+            "if (Array.isArray(outcome.messages) && outcome.messages.some(function(msg){ return String(msg || \"\").indexOf(\"đã nhận thưởng lần đầu đủ\") >= 0; })) {\n" +
+            "    try {\n" +
+            "      const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);\n" +
+            "      const __rec = { count: 2000, day: __day, at: Date.now() };\n" +
+            "      window.__VLM_TOWER_DAILY_CAPPED__ = __rec;\n" +
+            "      const __cid = String((typeof o !== \"undefined\" && o && (o.characterId || o.name)) || \"default\");\n" +
+            "      localStorage.setItem(\"vlm_tower_srv_cap_v1_\" + __cid, JSON.stringify(__rec));\n" +
+            "    } catch {}\n" +
+            "  }\n" +
+            "  if (Number.isSafeInteger(outcome.towerDailyCapped)) {\n" +
             "    try {\n" +
             "      const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);\n" +
             "      const __cap = Number(outcome.towerDailyCapped) || 500;\n" +
@@ -4785,6 +4995,19 @@ var __vlmRestoreScrolls = function (saved) {
             "    } catch {}"
         if (patched.contains(towerCapAnchor)) {
             patched = patched.replace(towerCapAnchor, towerCapRepl)
+        }
+
+        val wbTowerGuard =
+            "if ((typeof worldBossNativeClient !== \"undefined\" && worldBossNativeClient && typeof worldBossNativeClient.active === \"function\" && worldBossNativeClient.active()) ||\n" +
+            "    document.querySelector(\".world-boss-native-hud\") || document.querySelector(\".world-boss-world\") ||\n" +
+            "    (typeof vuotAi !== \"undefined\" && vuotAi && typeof vuotAi.room === \"function\" && (function(){ var r = vuotAi.room(); return r && r.phase === \"active\"; })())) return;\n"
+        val phAnchor = "var ph = function (A) {\n  if (\n    !(o.mode !== \"tower\" || !o.fac || l.tower || l.dg || l.deadT > 0 || l.sat) &&"
+        if (patched.contains(phAnchor)) {
+            patched = patched.replace(phAnchor, "var ph = function (A) {\n  " + wbTowerGuard + "  if (\n    !(o.mode !== \"tower\" || !o.fac || l.tower || l.dg || l.deadT > 0 || l.sat) &&")
+        }
+        val a2Anchor = "A2 = function () {\n  if (l.dg) {"
+        if (patched.contains(a2Anchor)) {
+            patched = patched.replace(a2Anchor, "A2 = function () {\n  " + wbTowerGuard + "  if (l.dg) {")
         }
 
         return patched

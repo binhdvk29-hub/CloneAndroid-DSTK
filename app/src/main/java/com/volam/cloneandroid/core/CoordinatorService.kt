@@ -120,6 +120,43 @@ class CoordinatorService : Service() {
             return targets
         }
 
+        fun scoreHkmpShardPriority(count: Int, cost: Int, targetHave: Int, combinedTotal: Int): Double {
+            val c = cost.coerceAtLeast(0)
+            val th = targetHave.coerceAtLeast(0)
+            val ct = maxOf(th, combinedTotal.coerceAtLeast(0))
+            val cnt = count.coerceAtLeast(0)
+            if (c > 0 && ct >= c && th < c) {
+                val gap = (c - th).coerceAtLeast(1)
+                return 3_000_000.0 + (100_000 - gap * 1_000).coerceAtLeast(0) + ((ct.toDouble() / c) * 100.0).toInt().coerceAtMost(999) + cnt.coerceAtMost(99) / 100.0
+            }
+            if (c > 0 && ct >= c && th >= c) {
+                val nextPct = (((ct % c).toDouble() / c) * 100.0).toInt().coerceAtMost(99)
+                return 2_000_000.0 + nextPct * 1_000 + cnt.coerceAtMost(999)
+            }
+            if (c > 0 && ct < c) {
+                val pct = ((ct.toDouble() / c) * 1000.0).toInt().coerceAtMost(999)
+                val rem = (c - ct).coerceAtLeast(0).coerceAtMost(999)
+                return 1_000_000.0 + pct * 1_000 + (999 - rem) + cnt.coerceAtMost(99) / 100.0
+            }
+            return cnt.coerceAtMost(999_999).toDouble()
+        }
+
+        fun sortHkmpItemsByPriority(
+            items: List<JSONObject>,
+            combinedTotals: Map<String, Pair<Int, Int>>,
+            targetHaveMap: Map<String, Int>
+        ): List<JSONObject> {
+            return items.sortedWith(compareByDescending<JSONObject> { it ->
+                val nm = it.optString("name", "").trim()
+                val info = combinedTotals[nm]
+                val cost = maxOf(it.optInt("cost", 0), info?.second ?: 0)
+                val ct = info?.first ?: it.optInt("count", 0)
+                val th = targetHaveMap[nm] ?: 0
+                scoreHkmpShardPriority(it.optInt("count", 0), cost, th, ct)
+            }.thenByDescending { it.optInt("count", 0) }
+             .thenBy { it.optString("name", "") })
+        }
+
         fun isServerMailLimitError(errStr: String?): Boolean {
             val norm = normNoAccent(errStr ?: "").lowercase().trim()
             if (norm.isEmpty()) return false
@@ -344,7 +381,10 @@ class CoordinatorService : Service() {
     @Volatile
     private var horseShareBusy: Boolean = false
     private var hkmpShardReport: JSONObject? = null
+    @Volatile
     private var hkmpShardBusy: Boolean = false
+    @Volatile
+    private var interAccountTransferBusy: Boolean = false
 
     @Volatile
     private var sharedDirectCapHint: Pair<Int, Long>? = null
@@ -2988,7 +3028,7 @@ class CoordinatorService : Service() {
     }
 
     private fun maybeRunGoldRebalance(settings: AppSettings) {
-        if (!settings.goldRebalanceEnabled) return
+        if (!settings.goldRebalanceEnabled || interAccountTransferBusy) return
         val now = System.currentTimeMillis()
         if (now < lastGoldRebalanceAt) return
         val nextGapMs = (20 + kotlin.random.Random.nextInt(16)) * 60_000L
@@ -3079,7 +3119,7 @@ class CoordinatorService : Service() {
     }
 
     suspend fun maybeRunGoldSetShare(settings: AppSettings = store.getSettings(), manual: Boolean = false): JSONObject {
-        if (goldSetShareBusy) return JSONObject().put("ok", false).put("sent", 0).put("exchanged", 0).put("kim", 0).put("reason", "busy")
+        if (goldSetShareBusy || interAccountTransferBusy) return JSONObject().put("ok", false).put("sent", 0).put("exchanged", 0).put("kim", 0).put("reason", "busy")
         if (!manual && !settings.goldSetShareEnabled) return JSONObject().put("ok", true).put("sent", 0).put("exchanged", 0).put("kim", 0).put("reason", "disabled")
         val now = System.currentTimeMillis()
         if (!manual && now < lastGoldSetShareAt) return JSONObject().put("ok", true).put("sent", 0).put("exchanged", 0).put("kim", 0).put("reason", "cooldown")
@@ -3095,6 +3135,7 @@ class CoordinatorService : Service() {
         if (running.size < 2) return JSONObject().put("ok", true).put("sent", 0).put("exchanged", 0).put("kim", 0).put("reason", "need_2_running")
 
         goldSetShareBusy = true
+        interAccountTransferBusy = true
         try {
             data class GsPiece(val accId: String, val uid: String, val setId: String, val setName: String, val pieceName: String, val kim: Int, val total: Int)
             class GsAcc(val accId: String, val username: String, val charName: String, val role: String, var used: Int, val daily: Int, var freeSlots: Int, val busy: Boolean, val pieces: List<GsPiece>)
@@ -3212,8 +3253,8 @@ class CoordinatorService : Service() {
                 val vnDate = getVnClock().vnDate
                 val setIdsArr = JSONArray(enabledSets.toList())
                 for (rid in receivers) {
-                    sendVuotAiOp(rid, "claimAllMail", JSONObject(), 20_000L)
-                    val ex = sendVuotAiOp(rid, "exchangeGoldSets", JSONObject().put("setIds", setIdsArr), 25_000L)
+                    sendVuotAiOp(rid, "claimAllMail", JSONObject().put("keepInTown", true), 20_000L)
+                    val ex = sendVuotAiOp(rid, "exchangeGoldSets", JSONObject().put("setIds", setIdsArr), 30_000L)
                     val exCnt = ex.optInt("exchanged", 0)
                     val exKim = ex.optInt("kim", 0)
                     if (exCnt > 0) {
@@ -3227,11 +3268,12 @@ class CoordinatorService : Service() {
             return JSONObject().put("ok", true).put("sent", sent).put("exchanged", exchanged).put("kim", kim)
         } finally {
             goldSetShareBusy = false
+            interAccountTransferBusy = false
         }
     }
 
     suspend fun maybeRunHorseShare(settings: AppSettings = store.getSettings(), manual: Boolean = false): JSONObject {
-        if (horseShareBusy) return JSONObject().put("ok", false).put("sent", 0).put("opened", 0).put("sold", 0).put("reason", "busy")
+        if (horseShareBusy || interAccountTransferBusy) return JSONObject().put("ok", false).put("sent", 0).put("opened", 0).put("sold", 0).put("reason", "busy")
         if (!manual && !settings.horseShareEnabled) return JSONObject().put("ok", true).put("sent", 0).put("opened", 0).put("sold", 0).put("reason", "disabled")
         val now = System.currentTimeMillis()
         if (!manual && now < lastHorseShareAt) return JSONObject().put("ok", true).put("sent", 0).put("opened", 0).put("sold", 0).put("reason", "cooldown")
@@ -3252,6 +3294,7 @@ class CoordinatorService : Service() {
         if (running.size < 2 && !settings.horseAutoOpenChests) return JSONObject().put("ok", true).put("sent", 0).put("opened", 0).put("sold", 0).put("reason", "need_2_running")
 
         horseShareBusy = true
+        interAccountTransferBusy = true
         try {
             data class HorseItem(val uid: String, val name: String, val species: String, val tier: Int)
             data class AccSnap(
@@ -3273,6 +3316,7 @@ class CoordinatorService : Service() {
                         opened += got
                         logMsg(acc.id, "🎁 [Chia Ngựa] ${acc.username}: mở $got Rương Ngựa", "success")
                     }
+                    delay(2000L)
                 }
                 val snap = sendVuotAiOp(acc.id, "horseSnapshot", JSONObject(), 18_000L)
                 if (!snap.optBoolean("ok", false)) continue
@@ -3349,6 +3393,7 @@ class CoordinatorService : Service() {
                 } else {
                     logMsg(bestDonor.acc.id, "⚠️ [Chia Ngựa] ${bestDonor.acc.username} → ${rec.acc.username} thất bại: ${res.optString("error", "unknown")}", "warn")
                 }
+                delay(2200L)
             }
 
             if (claimIds.isNotEmpty()) {
@@ -3382,6 +3427,7 @@ class CoordinatorService : Service() {
                             sold += cnt
                             logMsg(donor.acc.id, "🪙 [Chia Ngựa] ${donor.acc.username}: bán $cnt ngựa dư (toàn dàn đã đủ): ${names.joinToString(", ")}", "success")
                         }
+                        delay(2000L)
                     }
                 }
             }
@@ -3393,6 +3439,7 @@ class CoordinatorService : Service() {
             return JSONObject().put("ok", true).put("sent", sent).put("opened", opened).put("sold", sold)
         } finally {
             horseShareBusy = false
+            interAccountTransferBusy = false
         }
     }
 
@@ -3677,11 +3724,21 @@ class CoordinatorService : Service() {
             return JSONObject().put("ok", false).put("error", "Tài khoản chưa online.")
         }
         val payload = JSONObject().put("setIds", JSONArray(acc.autoConfig.exchangeGoldSets))
-        val res = sendVuotAiOp(accountId, "exchangeGoldSets", payload, 30_000L)
+        val res = sendVuotAiOp(accountId, "exchangeGoldSets", payload, 35_000L)
         if (res.optInt("exchanged", 0) > 0) {
             val setsArr = res.optJSONArray("sets")
             val setsStr = if (setsArr != null) (0 until setsArr.length()).joinToString(", ") { setsArr.optString(it) } else ""
             logMsg(accountId, "👑 [Thu Hồi Sứ] ${acc.charName.ifBlank { acc.username }}: đổi ${res.optInt("exchanged")} bộ ($setsStr) → +${res.optInt("kim")} KNB qua Thư (${res.optInt("used")}/${res.optInt("daily")})", "success")
+        } else {
+            val errsArr = res.optJSONArray("errors")
+            val errStr = if (errsArr != null && errsArr.length() > 0) {
+                (0 until errsArr.length()).joinToString("; ") { errsArr.optString(it) }
+            } else {
+                res.optString("reason").ifBlank { res.optString("error") }
+            }
+            if (errStr.isNotBlank()) {
+                logMsg(accountId, "⚠️ [Thu Hồi Sứ] ${acc.charName.ifBlank { acc.username }}: chưa đổi được bộ ($errStr)", "warn")
+            }
         }
         return res
     }
@@ -3695,64 +3752,75 @@ class CoordinatorService : Service() {
     }
 
     suspend fun unpackMainHkmpShards(): JSONObject {
-        val allAccounts = store.listAccounts()
-        val snaps = collectHkmpShardSnapshots()
-        val mainAcc = allAccounts.firstOrNull { it.role == "MAIN" }
-        val mainRt = mainAcc?.let { workers[it.id] }
-        val mainCharName = (mainRt?.charName?.ifBlank { mainAcc.charName } ?: mainAcc?.charName ?: "").trim()
-        val factionRouteMap = resolveHkmpFactionTargets(snaps)
-        var claimed = 0
-        var unpackedPacks = 0
-        var unpackedShards = 0
-        for (acc in allAccounts) {
-            val rt = workers[acc.id] ?: continue
-            if (!isVuotAiOnline(rt)) continue
-            for (round in 0 until 3) {
-                val r = sendVuotAiOp(acc.id, "claimMainHkmpMail", JSONObject().put("skipUnpack", true), 40_000L)
-                val got = r.optJSONObject("claim")?.optInt("claimed", 0) ?: 0
-                claimed += got
-                if (got < 20) break
-            }
-            if (acc.role == "MAIN") {
-                val ur = sendVuotAiOp(acc.id, "unpackHkmpShards", JSONObject().put("keepInTown", false), 30_000L)
-                unpackedPacks += ur.optInt("unpackedPacks", 0)
-                unpackedShards += ur.optInt("unpackedShards", 0)
-            } else {
-                val fresh = sendVuotAiOp(acc.id, "hkmpSnapshot", JSONObject(), 15_000L)
-                if (fresh.optBoolean("ok", false)) {
-                    fresh.put("accountId", acc.id).put("role", acc.role)
-                    val cls = classifyHkmpBagPacks(fresh, "BY_FACTION", mainAcc?.id ?: "", mainCharName, factionRouteMap)
-                    val selfArr = cls.optJSONArray("toUnpackSelf") ?: JSONArray()
-                    if (selfArr.length() > 0) {
-                        val uids = JSONArray()
-                        for (k in 0 until selfArr.length()) {
-                            val u = selfArr.optJSONObject(k)?.opt("uid")
-                            if (u != null && u != JSONObject.NULL) uids.put(u)
-                        }
-                        if (uids.length() > 0) {
-                            val ur = sendVuotAiOp(acc.id, "unpackHkmpShards", JSONObject().put("uids", uids).put("keepInTown", false), 30_000L)
-                            unpackedPacks += ur.optInt("unpackedPacks", 0)
-                            unpackedShards += ur.optInt("unpackedShards", 0)
+        if (hkmpShardBusy || interAccountTransferBusy) {
+            return JSONObject().put("ok", false).put("error", "Đang xử lý luân chuyển tài nguyên liên tài khoản, vui lòng chờ lượt hiện tại hoàn tất...")
+        }
+        hkmpShardBusy = true
+        interAccountTransferBusy = true
+        try {
+            val allAccounts = store.listAccounts()
+            val snaps = collectHkmpShardSnapshots()
+            val mainAcc = allAccounts.firstOrNull { it.role == "MAIN" }
+            val mainRt = mainAcc?.let { workers[it.id] }
+            val mainCharName = (mainRt?.charName?.ifBlank { mainAcc.charName } ?: mainAcc?.charName ?: "").trim()
+            val factionRouteMap = resolveHkmpFactionTargets(snaps)
+            var claimed = 0
+            var unpackedPacks = 0
+            var unpackedShards = 0
+            for (acc in allAccounts) {
+                val rt = workers[acc.id] ?: continue
+                if (!isVuotAiOnline(rt)) continue
+                for (round in 0 until 3) {
+                    val r = sendVuotAiOp(acc.id, "claimMainHkmpMail", JSONObject().put("skipUnpack", true), 40_000L)
+                    val got = r.optJSONObject("claim")?.optInt("claimed", 0) ?: 0
+                    claimed += got
+                    if (got < 20) break
+                }
+                if (acc.role == "MAIN") {
+                    val ur = sendVuotAiOp(acc.id, "unpackHkmpShards", JSONObject().put("keepInTown", false), 30_000L)
+                    unpackedPacks += ur.optInt("unpackedPacks", 0)
+                    unpackedShards += ur.optInt("unpackedShards", 0)
+                } else {
+                    val fresh = sendVuotAiOp(acc.id, "hkmpSnapshot", JSONObject(), 15_000L)
+                    if (fresh.optBoolean("ok", false)) {
+                        fresh.put("accountId", acc.id).put("role", acc.role)
+                        val cls = classifyHkmpBagPacks(fresh, "BY_FACTION", mainAcc?.id ?: "", mainCharName, factionRouteMap)
+                        val selfArr = cls.optJSONArray("toUnpackSelf") ?: JSONArray()
+                        if (selfArr.length() > 0) {
+                            val uids = JSONArray()
+                            for (k in 0 until selfArr.length()) {
+                                val u = selfArr.optJSONObject(k)?.opt("uid")
+                                if (u != null && u != JSONObject.NULL) uids.put(u)
+                            }
+                            if (uids.length() > 0) {
+                                val ur = sendVuotAiOp(acc.id, "unpackHkmpShards", JSONObject().put("uids", uids).put("keepInTown", false), 30_000L)
+                                unpackedPacks += ur.optInt("unpackedPacks", 0)
+                                unpackedShards += ur.optInt("unpackedShards", 0)
+                            }
                         }
                     }
                 }
+                delay(2000L)
             }
-        }
-        if (claimed > 0 || unpackedPacks > 0) {
-            logMsg(null, "📂 [Mảnh HKMP] Đã nhận $claimed thư & mở $unpackedPacks gói (+$unpackedShards mảnh)", "success")
-        }
-        val report = scanHkmpShards()
-        return JSONObject().apply {
-            put("ok", true)
-            put("claimed", claimed)
-            put("unpackedPacks", unpackedPacks)
-            put("unpackedShards", unpackedShards)
-            put("report", report)
+            if (claimed > 0 || unpackedPacks > 0) {
+                logMsg(null, "📂 [Mảnh HKMP] Đã nhận $claimed thư & mở $unpackedPacks gói (+$unpackedShards mảnh)", "success")
+            }
+            val report = scanHkmpShards()
+            return JSONObject().apply {
+                put("ok", true)
+                put("claimed", claimed)
+                put("unpackedPacks", unpackedPacks)
+                put("unpackedShards", unpackedShards)
+                put("report", report)
+            }
+        } finally {
+            hkmpShardBusy = false
+            interAccountTransferBusy = false
         }
     }
 
     suspend fun runHkmpShardTransfer(mode: String = "TO_MAIN"): JSONObject {
-        if (hkmpShardBusy) return JSONObject().put("ok", false).put("error", "Đang xử lý gom mảnh HKMP...")
+        if (hkmpShardBusy || interAccountTransferBusy) return JSONObject().put("ok", false).put("error", "Đang xử lý luân chuyển tài nguyên liên tài khoản, vui lòng chờ lượt hiện tại hoàn tất...")
         val transferMode = if (mode.equals("BY_FACTION", ignoreCase = true)) "BY_FACTION" else "TO_MAIN"
         val allAccounts = store.listAccounts()
         val mainAcc = allAccounts.firstOrNull { it.role == "MAIN" }
@@ -3767,9 +3835,30 @@ class CoordinatorService : Service() {
         }
 
         hkmpShardBusy = true
+        interAccountTransferBusy = true
         try {
             val snaps = collectHkmpShardSnapshots()
             val factionRouteMap = resolveHkmpFactionTargets(snaps)
+            val combinedTotals = HashMap<String, Pair<Int, Int>>()
+            val targetHaveByChar = HashMap<String, HashMap<String, Int>>()
+            for (s in snaps) {
+                if (!s.optBoolean("online", false)) continue
+                val cName = s.optString("charName", "").trim()
+                val haveMap = if (cName.isNotEmpty()) targetHaveByChar.getOrPut(cName) { HashMap() } else null
+                for (arrKey in listOf("shards", "packed")) {
+                    val arr = s.optJSONArray(arrKey) ?: continue
+                    for (i in 0 until arr.length()) {
+                        val it = arr.optJSONObject(i) ?: continue
+                        val nm = it.optString("name", "").trim()
+                        val cnt = it.optInt("count", 0).coerceAtLeast(0)
+                        val cost = it.optInt("cost", 0).coerceAtLeast(0)
+                        if (nm.isEmpty() || cnt <= 0) continue
+                        val prev = combinedTotals[nm]
+                        combinedTotals[nm] = (prev?.first ?: 0) + cnt to maxOf(prev?.second ?: 0, cost)
+                        if (haveMap != null) haveMap[nm] = (haveMap[nm] ?: 0) + cnt
+                    }
+                }
+            }
             var sentPacks = 0
             var sentShards = 0
             var sentMails = 0
@@ -3812,7 +3901,28 @@ class CoordinatorService : Service() {
                 return (mainAcc?.id ?: "") to mainCharName
             }
 
-            for (snap in snaps) {
+            fun scoreOutgoingSnap(s: JSONObject): Double {
+                if (!s.optBoolean("online", false)) return -1.0
+                val sId = s.optString("accountId", "")
+                val sRole = s.optString("role", "CLONE")
+                var best = 0.0
+                for (arrKey in listOf("shards", "packed")) {
+                    val arr = s.optJSONArray(arrKey) ?: continue
+                    for (i in 0 until arr.length()) {
+                        val it = arr.optJSONObject(i) ?: continue
+                        val t = pickTarget(sId, sRole, it.optString("faction", "")) ?: continue
+                        val nm = it.optString("name", "").trim()
+                        val info = combinedTotals[nm]
+                        val th = targetHaveByChar[t.second]?.get(nm) ?: 0
+                        val sc = scoreHkmpShardPriority(it.optInt("count", 0), maxOf(it.optInt("cost", 0), info?.second ?: 0), th, info?.first ?: 0)
+                        if (sc > best) best = sc
+                    }
+                }
+                return best
+            }
+            val orderedSnaps = snaps.sortedByDescending { scoreOutgoingSnap(it) }
+
+            for (snap in orderedSnaps) {
                 if (!snap.optBoolean("online", false)) continue
                 val accId = snap.optString("accountId")
                 val username = snap.optString("username")
@@ -3923,11 +4033,21 @@ class CoordinatorService : Service() {
 
                 // Pre-send already-packed shards grouped by target; keepInTown=true until very last action
                 var preIdx = 0
-                val packedEntries = packedByTarget.entries.toList()
+                val packedEntries = packedByTarget.entries.map { (toName, pair) ->
+                    val sorted = sortHkmpItemsByPriority(pair.second, combinedTotals, targetHaveByChar[toName] ?: emptyMap())
+                    toName to (pair.first to sorted)
+                }.sortedByDescending { (toName, pair) ->
+                    val first = pair.second.firstOrNull()
+                    if (first == null) 0.0 else {
+                        val nm = first.optString("name", "").trim()
+                        val info = combinedTotals[nm]
+                        scoreHkmpShardPriority(first.optInt("count", 0), maxOf(first.optInt("cost", 0), info?.second ?: 0), targetHaveByChar[toName]?.get(nm) ?: 0, info?.first ?: 0)
+                    }
+                }
                 try {
                     for ((pgi, entry) in packedEntries.withIndex()) {
-                        val toName = entry.key
-                        val (targetAccId, items) = entry.value
+                        val toName = entry.first
+                        val (targetAccId, items) = entry.second
                         val tKey = normNoAccent(toName).lowercase().trim()
                         val isLastTarget = !willPackAfter && pgi == packedEntries.lastIndex
                         if (cappedTargets.contains(tKey) || cappedSenders.contains(accId)) {
@@ -3987,7 +4107,7 @@ class CoordinatorService : Service() {
                                     }
                                     break
                                 }
-                                delay(1200L)
+                                delay(1800L)
                             }
                             idx = end
                         }
@@ -4000,10 +4120,23 @@ class CoordinatorService : Service() {
                         skipped.put(JSONObject().put("username", username).put("reason", "bag_full"))
                         logMsg(accId, "⚠️ [Mảnh HKMP] $username hành trang đầy, không thể đóng gói", "warn")
                     } else if (shardsByTarget.isNotEmpty() && packRefused.isEmpty() && batchSize > 0 && !cappedSenders.contains(accId)) {
-                        val targetEntries = shardsByTarget.entries.filter { !cappedTargets.contains(normNoAccent(it.key).lowercase().trim()) }
+                        val targetEntries = shardsByTarget.entries
+                            .filter { !cappedTargets.contains(normNoAccent(it.key).lowercase().trim()) }
+                            .map { (toName, pair) ->
+                                val sorted = sortHkmpItemsByPriority(pair.second, combinedTotals, targetHaveByChar[toName] ?: emptyMap())
+                                toName to (pair.first to sorted)
+                            }
+                            .sortedByDescending { (toName, pair) ->
+                                val first = pair.second.firstOrNull()
+                                if (first == null) 0.0 else {
+                                    val nm = first.optString("name", "").trim()
+                                    val info = combinedTotals[nm]
+                                    scoreHkmpShardPriority(first.optInt("count", 0), maxOf(first.optInt("cost", 0), info?.second ?: 0), targetHaveByChar[toName]?.get(nm) ?: 0, info?.first ?: 0)
+                                }
+                            }
                         for ((ti, entry) in targetEntries.withIndex()) {
-                            val toName = entry.key
-                            val (targetAccId, rawList) = entry.value
+                            val toName = entry.first
+                            val (targetAccId, rawList) = entry.second
                             val tKey = normNoAccent(toName).lowercase().trim()
                             if (cappedTargets.contains(tKey) || cappedSenders.contains(accId)) continue
                             val chunks = mutableListOf<JSONObject>()
@@ -4068,7 +4201,7 @@ class CoordinatorService : Service() {
                                     skipped.put(JSONObject().put("username", username).put("reason", pErr))
                                     break
                                 }
-                                delay(1200L)
+                                delay(1800L)
                                 ci = end
                             }
                         }
@@ -4083,10 +4216,11 @@ class CoordinatorService : Service() {
                     val destStr = if (sentTargets.isNotEmpty()) sentTargets.joinToString(", ") else mainCharName
                     logMsg(accId, "👑 [Mảnh HKMP] $username → $destStr: đã gửi $accSentPacks gói ($accSentShards mảnh)", "success")
                 }
+                delay(2500L)
             }
 
             if (recipientIds.isNotEmpty()) {
-                if (sentMails > 0) delay(2500L)
+                if (sentMails > 0) delay(3000L)
                 for (recId in recipientIds) {
                     val recAcc = allAccounts.firstOrNull { it.id == recId } ?: continue
                     val recRt = workers[recId] ?: continue
@@ -4119,6 +4253,7 @@ class CoordinatorService : Service() {
                             }
                         }
                     }
+                    delay(2000L)
                 }
             }
 
@@ -4137,6 +4272,7 @@ class CoordinatorService : Service() {
             }
         } finally {
             hkmpShardBusy = false
+            interAccountTransferBusy = false
         }
     }
 

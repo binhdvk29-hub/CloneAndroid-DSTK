@@ -461,12 +461,13 @@ class MainActivity : Activity() {
         panesHost = gridHost
         col.addView(gridHost)
 
-        // 3. Ultra-slim Bottom 6-Tab Switcher (VISIBLE only in mode 1)
+        // 3. Bottom 6-Tab Switcher (VISIBLE only in mode 1, raised well above Android swipe gesture area)
         val bScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             visibility = View.GONE
             setBackgroundColor(Color.parseColor("#0f141a"))
-            setPadding(dp(6), dp(4), dp(6), dp(4))
+            setPadding(dp(8), dp(8), dp(8), dp(12))
+            minimumHeight = dp(56)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -713,10 +714,12 @@ class MainActivity : Activity() {
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val sys = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
-                    WindowInsetsCompat.Type.displayCutout() or
-                    WindowInsetsCompat.Type.ime()
+                    WindowInsetsCompat.Type.displayCutout()
             )
-            v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
+            val gestures = insets.getInsets(WindowInsetsCompat.Type.systemGestures())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottomPad = maxOf(sys.bottom, gestures.bottom, ime.bottom, dp(12))
+            v.setPadding(sys.left, sys.top, sys.right, bottomPad)
             insets
         }
         setContentView(root)
@@ -1583,19 +1586,19 @@ class MainActivity : Activity() {
                     val sel = id == selectedAccountId
                     val btn = Button(this).apply {
                         text = "$dot $nm"
-                        textSize = 11f
+                        textSize = 12.5f
                         isAllCaps = false
                         setTextColor(Color.parseColor(if (sel) "#ffffff" else "#c9d1d9"))
-                        background = roundedBg(if (sel) "#1f6feb" else "#161b22", if (sel) "#388bfd" else "#30363d", 1, 6)
-                        setPadding(dp(8), dp(3), dp(8), dp(3))
-                        minHeight = dp(28)
-                        minimumHeight = dp(28)
+                        background = roundedBg(if (sel) "#1f6feb" else "#161b22", if (sel) "#388bfd" else "#30363d", 1, 8)
+                        setPadding(dp(12), dp(8), dp(12), dp(8))
+                        minHeight = dp(42)
+                        minimumHeight = dp(42)
                         minWidth = 0
                         minimumWidth = 0
                         layoutParams = LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { rightMargin = dp(5) }
+                        ).apply { rightMargin = dp(6) }
                         setOnClickListener {
                             selectedAccountId = id
                             lastGridSig = ""
