@@ -1232,6 +1232,7 @@ function renderMailTab(body, acc) {
       <div class="form-row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px;">
         <button type="button" class="sm" id="btnScanHkmpShards">🔍 Quét mảnh HKMP</button>
         <button type="button" class="sm" id="btnSendHkmpShards" style="font-weight:600;">📦 Đóng gói &amp; Gửi hết về Main</button>
+        <button type="button" class="sm" id="btnSendHkmpByFaction" style="font-weight:600;">🔀 Luân chuyển theo phái</button>
         <button type="button" class="sm" id="btnUnpackMainHkmp">📂 Main nhận &amp; mở gói</button>
       </div>
       <div id="hkmpShardBox">${renderHkmpShardBoxHtml(state.hkmpShards)}</div>
@@ -1416,9 +1417,14 @@ function renderHkmpShardBoxHtml(report) {
       </table>`
     : '<div class="note" style="margin-top:4px;">✅ Các acc phụ online hiện không có mảnh HKMP chờ gom.</div>';
 
+  const fRoutes = Array.isArray(report.factionRoutes) ? report.factionRoutes : [];
+  const routeLine = fRoutes.length
+    ? fRoutes.map((r) => `${r.faction} → ${r.targetName} (Lv.${r.targetLevel || 0})`).join(' · ') + ' · Phái khác → Main'
+    : '';
   return `
     <div style="font-size:11px;padding:6px;background:#f4f7fb;border:1px solid #d8e0ec;border-radius:4px;margin-bottom:6px;">
       <div><b>Lúc ${esc(scanTime)}</b> · ON: <b>${t.onlineCount || 0}/${t.totalCount || 0}</b> · Main (<b>${esc(mainName)}</b>): ${mainOnline ? '<span style="color:#0a7d32;">ON</span>' : '<span style="color:#b91c1c;">OFF</span>'} · Kho Main: <b>${t.mainShardsTotal || 0}</b> mảnh (${t.mainUniqueCount || 0} món, <b style="color:#0a7d32;">${t.mainCraftableCount || 0} đủ</b>) · Phụ: <b>${t.cloneShardsTotal || 0}</b> mảnh</div>
+      ${routeLine ? `<div style="color:#1e40af;margin-top:2px;">🔀 Tuyến theo phái: ${esc(routeLine)}</div>` : ''}
       ${offlineAccs.length ? `<div style="color:#b45309;margin-top:2px;">⚠️ OFF: ${esc(offlineAccs.join(', '))}</div>` : ''}
       ${refusedAccs.length ? `<div style="color:#b91c1c;margin-top:2px;">⛔ Server từ chối: ${esc(refusedAccs.join(' | '))}</div>` : ''}
     </div>
@@ -1454,11 +1460,13 @@ function bindHkmpShardEvents() {
 
   const scanBtn = document.getElementById('btnScanHkmpShards');
   const sendBtn = document.getElementById('btnSendHkmpShards');
+  const factionBtn = document.getElementById('btnSendHkmpByFaction');
   const unpackBtn = document.getElementById('btnUnpackMainHkmp');
   const setBusy = (busy) => {
     hkmpBusy = busy;
     if (scanBtn) scanBtn.disabled = busy;
     if (sendBtn) sendBtn.disabled = busy;
+    if (factionBtn) factionBtn.disabled = busy;
     if (unpackBtn) unpackBtn.disabled = busy;
   };
   setBusy(hkmpBusy);
@@ -1482,28 +1490,35 @@ function bindHkmpShardEvents() {
       }
     };
   }
-  if (sendBtn) {
-    sendBtn.onclick = async () => {
-      setBusy(true);
-      const oldTxt = sendBtn.textContent;
-      sendBtn.textContent = 'Đang đóng gói & gửi...';
-      try {
-        const r = await api('/api/hkmp-shards/send', 'POST');
-        if (r.report) state.hkmpShards = r.report;
-        refreshHkmpShardBox();
-        const skipNote = Array.isArray(r.skipped) && r.skipped.length ? ` (bỏ qua ${r.skipped.length} acc)` : '';
-        if (r.sentPacks > 0 || r.unpackedPacks > 0) {
-          toast(`👑 Xong: gửi ${r.sentPacks} gói (${r.sentShards} mảnh) về ${r.targetMain}; Main mở ${r.unpackedPacks} gói (+${r.unpackedShards} mảnh)${skipNote}!`);
-        } else {
-          toast(`Không có mảnh HKMP nào trên acc phụ online để gửi${skipNote}.`);
-        }
-      } catch (e) {
-        alert(e.message);
-      } finally {
-        sendBtn.textContent = oldTxt;
-        setBusy(false);
+  const runSendMode = async (btn, mode, busyLabel, donePrefix) => {
+    setBusy(true);
+    const oldTxt = btn.textContent;
+    btn.textContent = busyLabel;
+    try {
+      const r = await api('/api/hkmp-shards/send', 'POST', { mode });
+      if (r.report) state.hkmpShards = r.report;
+      refreshHkmpShardBox();
+      const skipList = Array.isArray(r.skipped) ? r.skipped : [];
+      const skipNote = skipList.length ? ` (bỏ qua ${skipList.length}: ${skipList.map((s) => `${s.username}:${s.reason}`).join(', ')})` : '';
+      if (r.sentPacks > 0 || r.unpackedPacks > 0) {
+        toast(`${donePrefix}: gửi ${r.sentPacks} gói (${r.sentShards} mảnh); tự mở ${r.unpackedPacks} gói (+${r.unpackedShards} mảnh)${skipNote}!`);
+      } else if (skipList.length > 0) {
+        toast(`⚠️ Không gửi được mảnh HKMP${skipNote}.`);
+      } else {
+        toast(`Không có mảnh HKMP nào cần chuyển${mode === 'BY_FACTION' ? ' theo phái' : ' về Main'}.`);
       }
-    };
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      btn.textContent = oldTxt;
+      setBusy(false);
+    }
+  };
+  if (sendBtn) {
+    sendBtn.onclick = () => runSendMode(sendBtn, 'TO_MAIN', 'Đang đóng gói & gửi...', '👑 Gom về Main xong');
+  }
+  if (factionBtn) {
+    factionBtn.onclick = () => runSendMode(factionBtn, 'BY_FACTION', 'Đang luân chuyển...', '🔀 Luân chuyển theo phái xong');
   }
   if (unpackBtn) {
     unpackBtn.onclick = async () => {

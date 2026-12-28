@@ -277,6 +277,7 @@ open class BaseSlotWorkerService : Service() {
             SlotProtocol.CMD_EXPORT_INSPECT_SESSION -> exportInspectSession(resolveSession(accId), accId, b.getString(SlotProtocol.KEY_REQUEST_ID, ""))
             SlotProtocol.CMD_ATTACH_SURFACE -> attachSurface(resolveSession(accId), b)
             SlotProtocol.CMD_TOUCH_EVENT -> dispatchTouch(resolveSession(accId), b)
+            SlotProtocol.CMD_COMMIT_INPUT -> commitInputText(resolveSession(accId), b)
             SlotProtocol.CMD_DETACH_SURFACE -> {
                 val sess = resolveSession(accId)
                 sess?.lastAttachedSurface = null
@@ -710,6 +711,13 @@ open class BaseSlotWorkerService : Service() {
         val pending = sess.pendingSurface
         if (pending != null) {
             attachSurface(sess, pending)
+        } else {
+            // Detached WebViews default to 0x0, breaking isVis() checks and stalling loading.js Image.decode()
+            wv.measure(
+                View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY)
+            )
+            wv.layout(0, 0, 360, 640)
         }
         val loadNow = Runnable {
             if (!sess.isActive || sess.webView !== wv) return@Runnable
@@ -1224,10 +1232,18 @@ open class BaseSlotWorkerService : Service() {
             "openHorseChests" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.openHorseChests ? await window.__VLM_EXTRAS__.openHorseChests() : {ok:false,opened:0,error:'no_bridge'}"
             "sellSpareHorses" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.sellSpareHorses ? await window.__VLM_EXTRAS__.sellSpareHorses(${payloadObj.optJSONArray("uids") ?: org.json.JSONArray()}) : {ok:false,sold:0,error:'no_bridge'}"
             "horseSnapshot" -> "(async function(){if(!window.__VLM_EXTRAS__||!window.__VLM_EXTRAS__.getHorseSnapshot)return {ok:false,error:'no_bridge'};try{if(window.__VLM_EXTRAS__.stashNewHorses)await window.__VLM_EXTRAS__.stashNewHorses();}catch(_){}return window.__VLM_EXTRAS__.getHorseSnapshot();})()"
-            "sendHorseMail" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.sendMail ? await window.__VLM_EXTRAS__.sendMail(${payloadObj}) : {ok:false,error:'no_bridge'}"
+            "sendHorseMail" -> {
+                val keepInTown = payloadObj.optBoolean("keepInTown", false)
+                val cleanBody = JSONObject(payloadObj.toString()).apply { remove("keepInTown") }
+                val optsJson = JSONObject().put("keepInTown", keepInTown)
+                "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.sendMail ? await window.__VLM_EXTRAS__.sendMail($cleanBody, $optsJson) : {ok:false,error:'no_bridge'}"
+            }
             "claimHorseMail" -> "(async function(){const r=await (${JsScripts.buildMainClaimMailScript(humanize = true, maxPerCall = 10)});try{if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.stashNewHorses)await window.__VLM_EXTRAS__.stashNewHorses();}catch(_){}return {ok:true,claim:r};})()"
             "hkmpSnapshot" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.getHkmpShardSnapshot ? await window.__VLM_EXTRAS__.getHkmpShardSnapshot() : {ok:false,error:'no_bridge'}"
-            "packHkmpShards" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.packHkmpShards ? await window.__VLM_EXTRAS__.packHkmpShards(${payloadObj.optJSONArray("items") ?: org.json.JSONArray()}) : {ok:false,error:'no_bridge',packed:[],uids:[]}"
+            "packHkmpShards" -> {
+                val optsJson = JSONObject().put("keepInTown", payloadObj.optBoolean("keepInTown", true))
+                "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.packHkmpShards ? await window.__VLM_EXTRAS__.packHkmpShards(${payloadObj.optJSONArray("items") ?: org.json.JSONArray()}, $optsJson) : {ok:false,error:'no_bridge',packed:[],uids:[]}"
+            }
             "unpackHkmpShards" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.unpackHkmpShards ? await window.__VLM_EXTRAS__.unpackHkmpShards() : {ok:false,unpackedPacks:0,unpackedShards:0,error:'no_bridge'}"
             "claimMainHkmpMail" -> "(async function(){const r=await (${JsScripts.buildMainClaimMailScript(humanize = false, maxPerCall = 20)});let u={ok:true,unpackedPacks:0,unpackedShards:0};try{if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.unpackHkmpShards)u=await window.__VLM_EXTRAS__.unpackHkmpShards();}catch(_){}return {ok:true,claim:r,unpack:u};})()"
             "exchangeGoldSets" -> "window.__VLM_GAME_ACTIONS__ && window.__VLM_GAME_ACTIONS__.exchangeGoldSets ? await window.__VLM_GAME_ACTIONS__.exchangeGoldSets(${payloadObj.optJSONArray("setIds") ?: org.json.JSONArray()}) : {ok:false,error:'no_bridge'}"
@@ -1509,6 +1525,43 @@ open class BaseSlotWorkerService : Service() {
         } finally {
             try { ev.recycle() } catch (_: Throwable) {}
         }
+    }
+
+    private fun commitInputText(sess: AccountSession?, b: Bundle) {
+        val wv = sess?.webView ?: return
+        val text = b.getString(SlotProtocol.KEY_INPUT_TEXT, "") ?: ""
+        val submit = b.getBoolean(SlotProtocol.KEY_INPUT_SUBMIT, false)
+        val qText = JSONObject.quote(text)
+        val js = """
+            (function(){
+              try {
+                var el = window.__vlmActiveInput;
+                if (!el || !el.isConnected) return false;
+                var val = $qText;
+                var tag = String(el.tagName || '').toUpperCase();
+                var proto = tag === 'TEXTAREA'
+                  ? (window.HTMLTextAreaElement && HTMLTextAreaElement.prototype)
+                  : (window.HTMLInputElement && HTMLInputElement.prototype);
+                var desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
+                if (desc && desc.set) desc.set.call(el, val);
+                else el.value = val;
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+                if ($submit) {
+                  var kd = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+                  el.dispatchEvent(new KeyboardEvent('keydown', kd));
+                  el.dispatchEvent(new KeyboardEvent('keypress', kd));
+                  el.dispatchEvent(new KeyboardEvent('keyup', kd));
+                  if (el.form && typeof el.form.requestSubmit === 'function') el.form.requestSubmit();
+                  else if (el.form) el.form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+                }
+                return true;
+              } catch (e) { return false; }
+            })();
+        """.trimIndent()
+        try {
+            wv.evaluateJavascript(js, null)
+        } catch (_: Throwable) {}
     }
 
     private fun detachSurface(sess: AccountSession?) {

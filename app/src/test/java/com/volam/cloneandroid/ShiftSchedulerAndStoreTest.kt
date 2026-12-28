@@ -1200,7 +1200,7 @@ class ShiftSchedulerAndStoreTest {
             File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt")
         ).first { it.exists() }.readText(Charsets.UTF_8)
         assertTrue(gpFile.contains("const recentlyHit = safe(") && gpFile.contains("recentlyHit: recentlyHit"))
-        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p57\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
+        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p58\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
         assertTrue(tpl.contains("live?.inWorldBossArena") && tpl.contains("live?.inBattlefield") && tpl.contains("inBossDom") && tpl.contains("if (live?.recentlyHit)"))
         assertTrue(tpl.contains("st && st.mainSkillName") && !tpl.contains("state.config.autopilot.mainSkillName"))
         assertTrue(uiJs.contains("function isBogusSectCharName(") && uiJs.contains("phai|giao|bang|mon"))
@@ -1596,7 +1596,7 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(gpKtSrc.contains("function __vlmVuotAiCombatStep"))
             assertTrue(gpKtSrc.contains("function __vlmPickSafeReflectSkill"))
             assertTrue(gpKtSrc.contains("window.__VLM_VUOT_AI__"))
-            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p57\""))
+            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p58\""))
             assertTrue(gpKtSrc.contains("__VLM_VA_JUST_RESTORED__") && gpKtSrc.contains("__VLM_TOWN_RUNNER__") && gpKtSrc.contains("claimAllMail: async function"))
             assertTrue(gpKtSrc.contains("canAutoDismount") && gpKtSrc.contains("Ka(false, true)"))
             assertFalse(gpKtSrc.contains("if (!meta.inLobby) window.__VLM_VA_HOLD_UNTIL__ = 0;"))
@@ -1931,5 +1931,35 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(coordKt.contains("persistRuntimeState(runningScheduler = schedulerRunning)"))
         assertTrue(mainKt.contains("AUTO_OLED_IDLE_MS") && mainKt.contains("syncKeepScreenOn") && mainKt.contains("onUserInteraction"))
         assertTrue(mainKt.contains("screenWakeReceiver") && mainKt.contains("ACTION_SCREEN_ON") && mainKt.contains("lastOledTapAt"))
+    }
+
+    @Test
+    fun v2012_loadingLayout_hkmpFactionRouting_andNativeKeyboard() {
+        val snaps = listOf(
+            JSONObject().put("accountId", "a1").put("username", "u1").put("charName", "VDLow").put("faction", "Võ Đang").put("level", 112).put("role", "CLONE").put("online", true),
+            JSONObject().put("accountId", "a2").put("username", "u2").put("charName", "VDHigh").put("faction", "Võ Đang").put("level", 150).put("role", "MAIN").put("online", true),
+            JSONObject().put("accountId", "a3").put("username", "u3").put("charName", "NMOne").put("faction", "Nga My").put("level", 129).put("role", "CLONE").put("online", true),
+            JSONObject().put("accountId", "a4").put("username", "u4").put("charName", "NDOne").put("faction", "Ngũ Độc").put("level", 119).put("role", "CLONE").put("online", true),
+            JSONObject().put("accountId", "a5").put("username", "u5").put("charName", "NMLow").put("faction", "Nga My").put("level", 105).put("role", "CLONE").put("online", true)
+        )
+        val map = com.volam.cloneandroid.core.CoordinatorService.resolveHkmpFactionTargets(snaps)
+        assertEquals("VDHigh", map["vo dang"]?.optString("targetName"))
+        assertEquals("NMOne", map["nga my"]?.optString("targetName"))
+        assertEquals("NDOne", map["ngu doc"]?.optString("targetName"))
+
+        val base = File("src/main")
+        val manifest = File(base, "AndroidManifest.xml").readText(Charsets.UTF_8)
+        val protoKt = File(base, "java/com/volam/cloneandroid/worker/SlotProtocol.kt").readText(Charsets.UTF_8)
+        val workerKt = File(base, "java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
+        val jsKt = File(base, "java/com/volam/cloneandroid/inject/JsScripts.kt").readText(Charsets.UTF_8)
+        val gpKt = File(base, "java/com/volam/cloneandroid/inject/GamePatcher.kt").readText(Charsets.UTF_8)
+        val mainKt = File(base, "java/com/volam/cloneandroid/ui/MainActivity.kt").readText(Charsets.UTF_8)
+
+        assertTrue(manifest.contains("windowSoftInputMode=\"adjustResize\""))
+        assertTrue(protoKt.contains("CMD_COMMIT_INPUT") && protoKt.contains("KEY_INPUT_TEXT"))
+        assertTrue(workerKt.contains("wv.layout(0, 0, 360, 640)") && workerKt.contains("fun commitInputText("))
+        assertTrue(jsKt.contains("clientWidth === 0") && jsKt.contains("emitToHost('inputFocus'"))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p58\"") && gpKt.contains("level: Number(o.lvl || o.lv || 0)"))
+        assertTrue(mainKt.contains("WindowInsetsCompat.Type.ime()") && mainKt.contains("showNativeInputDialog"))
     }
 }

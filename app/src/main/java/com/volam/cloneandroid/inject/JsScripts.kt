@@ -668,6 +668,40 @@ object JsScripts {
   try {
     window.alert = function (msg) { emitToHost('alert', String(msg || '')); };
   } catch (eDlg) {}
+
+  try {
+    var lastInputEmitAt = 0;
+    var isEditableInput = function (el) {
+      if (!el || !el.tagName) return false;
+      var tag = String(el.tagName).toUpperCase();
+      if (tag === 'TEXTAREA') return !el.disabled && !el.readOnly;
+      if (tag === 'INPUT') {
+        var tp = String(el.type || 'text').toLowerCase();
+        if (tp === 'checkbox' || tp === 'radio' || tp === 'button' || tp === 'submit' || tp === 'reset' || tp === 'hidden' || tp === 'file' || tp === 'range' || tp === 'color') return false;
+        return !el.disabled && !el.readOnly;
+      }
+      return false;
+    };
+    var notifyInput = function (ev) {
+      try {
+        if (window.__VLM_SKIP_DRAW__ === true) return;
+        var el = ev && ev.target;
+        if (!isEditableInput(el)) return;
+        var nowI = Date.now();
+        if (window.__vlmActiveInput === el && nowI - lastInputEmitAt < 350) return;
+        lastInputEmitAt = nowI;
+        window.__vlmActiveInput = el;
+        emitToHost('inputFocus', {
+          value: String(el.value || ''),
+          placeholder: String(el.placeholder || ''),
+          inputType: String(el.type || 'text'),
+          inputMode: String(el.inputMode || '')
+        });
+      } catch (eIn) {}
+    };
+    document.addEventListener('focusin', notifyInput, true);
+    document.addEventListener('click', notifyInput, true);
+  } catch (eIme) {}
 })();
         """.trimIndent()
     }
@@ -699,6 +733,9 @@ object JsScripts {
         var st = window.getComputedStyle ? getComputedStyle(cur) : null;
         if (st && (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0)) return false;
         cur = cur.parentElement;
+      }
+      if (document.documentElement && document.documentElement.clientWidth === 0) {
+        return true;
       }
       if (typeof el.getClientRects === 'function') {
         return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
@@ -789,9 +826,12 @@ object JsScripts {
 
   var appLoading = document.getElementById('appLoading');
   if (isVis(appLoading)) {
+    window.__vlmAppLoadSince = window.__vlmAppLoadSince || Date.now();
     var lbl = document.querySelector('[data-loading-label]');
     var lblTxt = lbl ? String(lbl.textContent || '').trim() : '';
-    if (window.__VLM_SKIP_DRAW__ && window.localGameLoading && typeof window.localGameLoading.finish === 'function' && /chưa tải được/i.test(lblTxt)) {
+    var hasGameUiReady = Boolean(document.getElementById('accountGate') || document.getElementById('csel') || document.getElementById('u20menu') || typeof window.__VLM_GAME_STATE__ === 'object');
+    var hiddenStuck = window.__VLM_SKIP_DRAW__ && (Date.now() - window.__vlmAppLoadSince >= 15000) && hasGameUiReady;
+    if (window.__VLM_SKIP_DRAW__ && window.localGameLoading && typeof window.localGameLoading.finish === 'function' && (/chưa tải được/i.test(lblTxt) || hiddenStuck)) {
       try { window.localGameLoading.finish(); } catch (_) {}
       return { phase: 'LOADING', action: 'Bỏ qua tài nguyên ảnh bị chặn, vào thẳng game...' };
     }

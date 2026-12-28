@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p57"
+    private const val PATCHER_CACHE_VER = "p58"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -3636,15 +3636,18 @@ window.__VLM_EXTRAS__ = {
   runMailMutation: async function (url, payload, includeStorage) {
     const storage = window.localGameStorage, auth = window.localGameAuth;
     if (!storage || !auth || typeof localTradeApi !== "function" || typeof bn !== "function" || typeof y8 !== "function" || typeof t1 !== "function") {
-      return { ok: false, reason: "no_mail_api" };
+      return { ok: false, error: "no_mail_api", reason: "no_mail_api" };
     }
-    if (!window.crypto || typeof window.crypto.randomUUID !== "function") return { ok: false, reason: "no_crypto" };
+    if (!window.crypto || typeof window.crypto.randomUUID !== "function") return { ok: false, error: "no_crypto", reason: "no_crypto" };
     for (let attempt = 0; attempt < 3; attempt++) {
-      if (!this.ready() || this.inHardCombat()) return { ok: false, reason: "busy" };
+      if (!this.ready() || this.inHardCombat()) return { ok: false, error: "busy", reason: "busy" };
       if (!this.busy() && !storage.frozen && !storage.pending) break;
       if (attempt < 2) await new Promise(function (r) { setTimeout(r, 700); });
     }
-    if (this.busy() || storage.frozen) return { ok: false, reason: storage.frozen ? "frozen" : "busy" };
+    if (this.busy() || storage.frozen) {
+      const why = storage.frozen ? "frozen" : "busy";
+      return { ok: false, error: why, reason: why };
+    }
     const character = o, characterSlot = m0;
     let frozen = false;
     try {
@@ -3884,7 +3887,19 @@ window.__VLM_EXTRAS__ = {
     }
   },
   sendMail: async function (payload) {
-    return this.runMailMutation("/api/mail/send", payload || {}, false);
+    const opts = arguments[1];
+    const self = this;
+    const body = async function () {
+      if ((self.isTownOnlyActive() || self.inHardCombat()) && !self.isTownReady()) {
+        const tw = await self.ensureTownReady(12000);
+        if (!tw || !tw.ok) return { ok: false, error: "need_town", reason: "need_town" };
+      }
+      return await self.runMailMutation("/api/mail/send", payload || {}, false);
+    };
+    if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.run === "function") {
+      return await window.__VLM_TOWN_RUNNER__.run(body, opts);
+    }
+    return await body();
   },
   getHkmpShardSnapshot: async function () {
     try {
@@ -3947,6 +3962,7 @@ window.__VLM_EXTRAS__ = {
         ok: true,
         charName: String(o.name || ""),
         faction: facName,
+        level: Number(o.lvl || o.lv || 0) || 0,
         shards: shards,
         packed: packed,
         invUsed: invUsed,

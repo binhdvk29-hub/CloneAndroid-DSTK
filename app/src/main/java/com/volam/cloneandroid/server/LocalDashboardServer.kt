@@ -506,7 +506,8 @@ class LocalDashboardServer(
             return
         }
         if (method == "POST" && p == "/api/hkmp-shards/send") {
-            val r = runBlocking { coordinator.runHkmpShardTransfer() }
+            val mode = if (body.optString("mode", "TO_MAIN").equals("BY_FACTION", ignoreCase = true)) "BY_FACTION" else "TO_MAIN"
+            val r = runBlocking { coordinator.runHkmpShardTransfer(mode) }
             broadcastSse("state", coordinator.getDashboardSnapshot().toString())
             sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
             return

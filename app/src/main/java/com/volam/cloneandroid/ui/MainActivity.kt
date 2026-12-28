@@ -114,6 +114,7 @@ class MainActivity : Activity() {
     private var lastUserTouchAt: Long = System.currentTimeMillis()
     private var hasAnyRunningAccount: Boolean = false
     private var lastOledTapAt: Long = 0L
+    private var inputDialogShowing: Boolean = false
 
     private val screenWakeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -686,7 +687,11 @@ class MainActivity : Activity() {
         root.addView(oled)
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
-            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val sys = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
             v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
             insets
         }
@@ -762,6 +767,8 @@ class MainActivity : Activity() {
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
+            isFocusable = true
+            isFocusableInTouchMode = true
             overScrollMode = View.OVER_SCROLL_NEVER
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 settings.offscreenPreRaster = false
@@ -977,6 +984,53 @@ class MainActivity : Activity() {
                 }
             }
         }
+        coord.onInputFocusRequested = { accId, value, placeholder, inputType, inputMode ->
+            if (!drawerOpen && !oledOpen && activityResumed && !inputDialogShowing && !isFinishing && !isDestroyed) {
+                showNativeInputDialog(accId, value, placeholder, inputType, inputMode)
+            }
+        }
+    }
+
+    private fun showNativeInputDialog(
+        accId: String,
+        initialValue: String,
+        placeholder: String,
+        inputType: String,
+        inputMode: String
+    ) {
+        inputDialogShowing = true
+        val isNumeric = inputType.equals("number", ignoreCase = true) ||
+            inputMode.equals("numeric", ignoreCase = true) ||
+            inputMode.equals("decimal", ignoreCase = true)
+        val edit = android.widget.EditText(this).apply {
+            setText(initialValue)
+            setSelection(text.length)
+            hint = placeholder.ifBlank { if (isNumeric) "Nhập số..." else "Nhập nội dung..." }
+            isSingleLine = true
+            setInputType(
+                if (isNumeric) {
+                    android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                } else {
+                    android.text.InputType.TYPE_CLASS_TEXT
+                }
+            )
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle(if (isNumeric) "Nhập số liệu" else "Nhập nội dung / Chat")
+            .setView(edit)
+            .setPositiveButton(if (isNumeric) "Nhập" else "Gửi / Enter") { _, _ ->
+                CoordinatorService.instance?.commitLiveTabInput(accId, edit.text.toString(), submit = !isNumeric)
+            }
+            .setNeutralButton(if (isNumeric) "Enter" else "Chỉ nhập") { _, _ ->
+                CoordinatorService.instance?.commitLiveTabInput(accId, edit.text.toString(), submit = isNumeric)
+            }
+            .setNegativeButton("Hủy", null)
+            .setOnDismissListener { inputDialogShowing = false }
+            .create()
+        dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dlg.show()
+        edit.requestFocus()
     }
 
     private fun scheduleSurfaceSync(immediate: Boolean = false) {
@@ -1645,6 +1699,7 @@ class MainActivity : Activity() {
             it.detachAllLiveTabSurfaces()
             if (it.onFocusLiveTabRequested != null) it.onFocusLiveTabRequested = null
             if (it.onSurfacePackageReady != null) it.onSurfacePackageReady = null
+            if (it.onInputFocusRequested != null) it.onInputFocusRequested = null
         }
         if (oledOpen) applyScreenDim(false)
         try { unregisterReceiver(exitReceiver) } catch (_: Throwable) {}

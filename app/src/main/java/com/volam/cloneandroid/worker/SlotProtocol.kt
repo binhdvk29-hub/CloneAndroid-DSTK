@@ -19,6 +19,7 @@ object SlotProtocol {
     const val CMD_DETACH_SURFACE = 15
     const val CMD_SET_RENDER_MODE = 16
     const val CMD_TOUCH_EVENT = 17
+    const val CMD_COMMIT_INPUT = 18
 
     // SlotWorker -> Coordinator
     const val EVT_STATUS = 101
@@ -89,4 +90,6 @@ object SlotProtocol {
     const val KEY_PROFILE_FALLBACK = "profileFallback"
     const val KEY_MOTION_EVENT = "motionEvent"
     const val KEY_CLEAR_CACHE = "clearCache"
+    const val KEY_INPUT_TEXT = "inputText"
+    const val KEY_INPUT_SUBMIT = "inputSubmit"
 }
