@@ -297,6 +297,7 @@ class InspectActivity : Activity() {
                     }
                     "(async function(){const r=(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.claimAllMail)?await window.__VLM_EXTRAS__.claimAllMail({maxPerCall:20,keepInTown:true,skipChores:true}):await (${com.volam.cloneandroid.inject.JsScripts.buildMainClaimMailScript(humanize = false, maxPerCall = 20)});let u={ok:true,unpackedPacks:0,unpackedShards:0,items:[]};if(!$skipUnpack){try{if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.unpackHkmpShards)u=await window.__VLM_EXTRAS__.unpackHkmpShards($uOpts);}catch(_){}}return {ok:true,claim:r,unpack:u};})()"
                 }
+                "releaseTownHold" -> "window.__VLM_TOWN_RUNNER__ && window.__VLM_TOWN_RUNNER__.releaseTownHold ? await window.__VLM_TOWN_RUNNER__.releaseTownHold() : {ok:true}"
                 "exchangeGoldSets" -> "window.__VLM_GAME_ACTIONS__ && window.__VLM_GAME_ACTIONS__.exchangeGoldSets ? await window.__VLM_GAME_ACTIONS__.exchangeGoldSets(${payloadObj.optJSONArray("setIds") ?: org.json.JSONArray()}) : {ok:false,error:'no_bridge'}"
                 else -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.getSnapshot() : {ok:false,error:'no_bridge'}"
             }

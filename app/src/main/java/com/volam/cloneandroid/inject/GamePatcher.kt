@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p59"
+    private const val PATCHER_CACHE_VER = "p60"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -1724,12 +1724,16 @@ window.__VLM_GAME_ACTIONS__ = {
     if (inVa || l.battlefield || l.__vlmVaState || (l.dg && l.dg.kind === "wb")) {
       return { ok: false, reason: "in_combat_instance" };
     }
-    if (l.tower) {
-      if (!allowExit || typeof Cs !== "function") return { ok: false, reason: "in_combat_instance" };
+    if (l.tower && !allowExit) return { ok: false, reason: "in_combat_instance" };
+    if (l.dg && l.dg.kind !== "wb" && !allowExit) return { ok: false, reason: "in_combat_instance" };
+    // Always switch mode to Luyện Công (farm) FIRST so game.js pilots / AutoPilot don't yank us back out of town
+    if (typeof rg === "function" && (o.mode || "farm") !== "farm") {
+      try { rg("farm"); } catch (_) {}
+    }
+    if (l.tower && typeof Cs === "function") {
       try { Cs(false); } catch (_) {}
     }
-    if (l.dg && l.dg.kind !== "wb") {
-      if (!allowExit || typeof Qt !== "function") return { ok: false, reason: "in_combat_instance" };
+    if (l.dg && l.dg.kind !== "wb" && typeof Qt === "function") {
       try { Qt(); } catch (_) {}
     }
     if ((l.tpCd || 0) > 0) {
@@ -3428,12 +3432,21 @@ window.__VLM_VUOT_AI__ = {
 
 window.__VLM_TOWN_RUNNER__ = {
   depth: 0,
+  savedPrev: null,
   snapshotPrev: function () {
     const inTown = Boolean(typeof l !== "undefined" && l && l.town);
-    const prevMode = (typeof l !== "undefined" && l && l.tower)
-      ? "tower"
-      : ((typeof o !== "undefined" && o && o.mode === "quest") ? "quest" : "farm");
+    const modeNow = (typeof o !== "undefined" && o && (o.mode === "quest" || o.mode === "dg")) ? o.mode : "farm";
+    const prevMode = (typeof l !== "undefined" && l && l.tower) ? "tower" : modeNow;
     return { wasInTown: inTown, prevMode: prevMode };
+  },
+  releaseTownHold: async function () {
+    window.__VLM_TOWN_HOLD_UNTIL__ = 0;
+    const restore = this.savedPrev;
+    this.savedPrev = null;
+    if (restore && !restore.wasInTown) {
+      try { return await this.confirmReturn(restore.prevMode, 5); } catch (_) {}
+    }
+    return { ok: true, returned: false };
   },
   confirmReturn: async function (prevMode, maxAttempts) {
     const attempts = Math.max(1, Number(maxAttempts) || 5);
@@ -3447,6 +3460,8 @@ window.__VLM_TOWN_RUNNER__ = {
       if (!l.town) {
         if (targetMode === "tower" && !capped && !l.tower && typeof rg === "function") {
           try { rg("tower"); } catch (_) {}
+        } else if ((targetMode === "quest" || targetMode === "dg") && typeof rg === "function" && (typeof o === "undefined" || !o || o.mode !== targetMode)) {
+          try { rg(targetMode); } catch (_) {}
         }
         return { ok: true, returned: true, mode: l.tower ? "tower" : ((typeof o !== "undefined" && o && o.mode) || targetMode) };
       }
@@ -3456,6 +3471,8 @@ window.__VLM_TOWN_RUNNER__ = {
       if (!busy && (l.tpCd || 0) <= 0) {
         if (targetMode === "tower" && !capped && typeof rg === "function") {
           try { rg("tower"); } catch (_) {}
+        } else if ((targetMode === "quest" || targetMode === "dg") && typeof rg === "function") {
+          try { rg(targetMode); } catch (_) {}
         } else {
           if (targetMode === "quest" && typeof o !== "undefined" && o) o.mode = "quest";
           if (ga && typeof ga.leaveTown === "function") try { ga.leaveTown(); } catch (_) {}
@@ -3471,7 +3488,10 @@ window.__VLM_TOWN_RUNNER__ = {
     const keepInTown = Boolean(opts && opts.keepInTown);
     const maxWaitMs = Number(opts && opts.maxWaitMs) || 12000;
     const isOuter = this.depth === 0;
-    const prev = isOuter ? this.snapshotPrev() : null;
+    if (isOuter) {
+      if (!this.savedPrev) this.savedPrev = this.snapshotPrev();
+      window.__VLM_TOWN_HOLD_UNTIL__ = Date.now() + 45000;
+    }
     this.depth++;
     try {
       const ga = window.__VLM_GAME_ACTIONS__;
@@ -3482,12 +3502,19 @@ window.__VLM_TOWN_RUNNER__ = {
       return await fn();
     } finally {
       this.depth = Math.max(0, this.depth - 1);
-      if (isOuter && !keepInTown && !(opts && opts.skipChores) && typeof l !== "undefined" && l && l.town &&
-          window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.runTownChores === "function") {
-        try { await window.__VLM_EXTRAS__.runTownChores(); } catch (_) {}
-      }
-      if (isOuter && !keepInTown && prev && !prev.wasInTown) {
-        try { await this.confirmReturn(prev.prevMode, 5); } catch (_) {}
+      if (isOuter && keepInTown) {
+        window.__VLM_TOWN_HOLD_UNTIL__ = Date.now() + 35000;
+      } else if (isOuter && !keepInTown) {
+        if (!(opts && opts.skipChores) && typeof l !== "undefined" && l && l.town &&
+            window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.runTownChores === "function") {
+          try { await window.__VLM_EXTRAS__.runTownChores(); } catch (_) {}
+        }
+        const restore = this.savedPrev;
+        this.savedPrev = null;
+        window.__VLM_TOWN_HOLD_UNTIL__ = 0;
+        if (restore && !restore.wasInTown) {
+          try { await this.confirmReturn(restore.prevMode, 5); } catch (_) {}
+        }
       }
     }
   }

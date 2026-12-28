@@ -1200,7 +1200,7 @@ class ShiftSchedulerAndStoreTest {
             File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt")
         ).first { it.exists() }.readText(Charsets.UTF_8)
         assertTrue(gpFile.contains("const recentlyHit = safe(") && gpFile.contains("recentlyHit: recentlyHit"))
-        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p59\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
+        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p60\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
         assertTrue(tpl.contains("live?.inWorldBossArena") && tpl.contains("live?.inBattlefield") && tpl.contains("inBossDom") && tpl.contains("if (live?.recentlyHit)"))
         assertTrue(tpl.contains("st && st.mainSkillName") && !tpl.contains("state.config.autopilot.mainSkillName"))
         assertTrue(uiJs.contains("function isBogusSectCharName(") && uiJs.contains("phai|giao|bang|mon"))
@@ -1596,7 +1596,7 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(gpKtSrc.contains("function __vlmVuotAiCombatStep"))
             assertTrue(gpKtSrc.contains("function __vlmPickSafeReflectSkill"))
             assertTrue(gpKtSrc.contains("window.__VLM_VUOT_AI__"))
-            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p59\""))
+            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p60\""))
             assertTrue(gpKtSrc.contains("__VLM_VA_JUST_RESTORED__") && gpKtSrc.contains("__VLM_TOWN_RUNNER__") && gpKtSrc.contains("claimAllMail: async function"))
             assertTrue(gpKtSrc.contains("canAutoDismount") && gpKtSrc.contains("Ka(false, true)"))
             assertFalse(gpKtSrc.contains("if (!meta.inLobby) window.__VLM_VA_HOLD_UNTIL__ = 0;"))
@@ -1959,7 +1959,7 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(protoKt.contains("CMD_COMMIT_INPUT") && protoKt.contains("KEY_INPUT_TEXT"))
         assertTrue(workerKt.contains("wv.layout(0, 0, 360, 640)") && workerKt.contains("fun commitInputText("))
         assertTrue(jsKt.contains("clientWidth === 0") && jsKt.contains("emitToHost('inputFocus'"))
-        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p59\"") && gpKt.contains("level: Number(o.lvl || o.lv || 0)"))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p60\"") && gpKt.contains("level: Number(o.lvl || o.lv || 0)"))
         assertTrue(mainKt.contains("WindowInsetsCompat.Type.ime()") && mainKt.contains("showNativeInputDialog"))
     }
 
@@ -2009,5 +2009,26 @@ class ShiftSchedulerAndStoreTest {
         val idxEnsure = uiJs.indexOf("id=\"aEnsureCombat\"")
         assertTrue(idxOn > 0 && idxEnsure > idxOn && (idxEnsure - idxOn) < 200)
         assertTrue(uiJs.contains("Gói sẵn trong rương:"))
+    }
+
+    @Test
+    fun v2014_townFarmFirst_townHold_andHkmpServerLimitAutoUnpack() {
+        assertTrue(com.volam.cloneandroid.core.CoordinatorService.isServerMailLimitError("Mỗi tài khoản chỉ nhận quà từ tối đa 5 tài khoản khác mỗi ngày"))
+        assertTrue(com.volam.cloneandroid.core.CoordinatorService.isServerMailLimitError("Gửi vật phẩm cần nhân vật cấp 90"))
+        assertTrue(com.volam.cloneandroid.core.CoordinatorService.isServerMailLimitError("recipient_limit"))
+        assertFalse(com.volam.cloneandroid.core.CoordinatorService.isServerMailLimitError("network timeout"))
+
+        val base = File("src/main")
+        val gpKt = File(base, "java/com/volam/cloneandroid/inject/GamePatcher.kt").readText(Charsets.UTF_8)
+        val tplJs = File(base, "assets/js/autopilot-template.js").readText(Charsets.UTF_8)
+        val workerKt = File(base, "java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
+        val coordKt = File(base, "java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
+
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p60\""))
+        assertTrue(gpKt.contains("rg(\"farm\")") && gpKt.contains("savedPrev: null") && gpKt.contains("releaseTownHold: async function"))
+        assertTrue(gpKt.contains("__VLM_TOWN_HOLD_UNTIL__"))
+        assertTrue(tplJs.contains("__VLM_TOWN_HOLD_UNTIL__") && tplJs.contains("__townRunnerBusy"))
+        assertTrue(workerKt.contains("\"releaseTownHold\""))
+        assertTrue(coordKt.contains("unpackToFreeBag") && coordKt.contains("cappedTargets"))
     }
 }

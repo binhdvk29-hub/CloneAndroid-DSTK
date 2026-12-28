@@ -1618,7 +1618,7 @@
   function startTownTrip(live, currentMode, reason) {
     const actions = window.__VLM_GAME_ACTIONS__;
     if (!actions || typeof actions.goTown !== 'function') return false;
-    const retMode = live?.inTower ? 'tower' : (currentMode === 'quest' ? 'quest' : 'farm');
+    const retMode = live?.inTower ? 'tower' : (currentMode === 'quest' ? 'quest' : (currentMode === 'dg' ? 'dg' : 'farm'));
     state.townTrip = {
       active: true,
       returnMode: retMode,
@@ -1630,12 +1630,10 @@
     };
     state.lastTownFullTripAt = Date.now();
     state.lastTownTripAt = Date.now();
-    if (live?.inTower && typeof actions.exitTowerForWb === 'function') {
-      try { actions.exitTowerForWb(); } catch (_) {}
-    } else if (!live?.town) {
+    if (!live?.town) {
       try { actions.goTown(); } catch (_) {}
     }
-    setAction(`🏙️ Về Biện Kinh (${state.townTrip.reason}) — sẽ quay lại ${retMode === 'tower' ? 'Leo Tháp' : (retMode === 'quest' ? 'Dã Tẩu' : 'Luyện Công')}`);
+    setAction(`🏙️ Về Biện Kinh (${state.townTrip.reason}) — sẽ quay lại ${retMode === 'tower' ? 'Leo Tháp' : (retMode === 'quest' ? 'Dã Tẩu' : (retMode === 'dg' ? 'Phó Bản' : 'Luyện Công'))}`);
     return true;
   }
 
@@ -1686,9 +1684,7 @@
       }
       if (now - trip.lastActionAt > 2500) {
         trip.lastActionAt = now;
-        if (live?.inTower && typeof actions.exitTowerForWb === 'function') {
-          try { actions.exitTowerForWb(); } catch (_) {}
-        } else if (typeof actions.goTown === 'function') {
+        if (typeof actions.goTown === 'function') {
           try { actions.goTown(); } catch (_) {}
         }
       }
@@ -2428,6 +2424,16 @@
             return;
           }
         }
+      }
+
+      // Yield completely while __VLM_TOWN_RUNNER__ is executing town tasks (HKMP / mail / horse share)
+      const __townRunnerBusy = Boolean(
+        (window.__VLM_TOWN_RUNNER__ && window.__VLM_TOWN_RUNNER__.depth > 0) ||
+        Date.now() < (Number(window.__VLM_TOWN_HOLD_UNTIL__) || 0)
+      );
+      if (__townRunnerBusy) {
+        setAction('🏙️ Đang ở Biện Kinh xử lý thư / mảnh HKMP...');
+        return;
       }
 
       // 0a. Chu trình về Biện Kinh bán đồ / đổi bộ HKC / nhận quà → tự quay lại hoạt động cũ (online/town-only-01.js)
