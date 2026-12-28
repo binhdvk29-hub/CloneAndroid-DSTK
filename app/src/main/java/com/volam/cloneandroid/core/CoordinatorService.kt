@@ -516,8 +516,9 @@ class CoordinatorService : Service() {
                     lastActiveNetKey = key
                     if (prev.isEmpty()) return
                     val genuinelyChanged = hadNetworkLost || prev != key
+                    val wasLost = hadNetworkLost
                     hadNetworkLost = false
-                    if (genuinelyChanged) scheduleNetworkRecovery()
+                    if (genuinelyChanged) scheduleNetworkRecovery(wasLost)
                 }
 
                 override fun onLost(network: Network) {
@@ -540,17 +541,40 @@ class CoordinatorService : Service() {
         } catch (_: Throwable) {}
     }
 
-    private fun scheduleNetworkRecovery() {
+    private fun isWorkerProtected(rt: WorkerRuntimeState): Boolean =
+        vuotAiRunning ||
+            rt.telemetry.optBoolean("inVuotAi", false) ||
+            rt.telemetry.optBoolean("vaPreparing", false) ||
+            rt.telemetry.optBoolean("inWorldBossArena", false)
+
+    private fun scheduleNetworkRecovery(wasLost: Boolean = false) {
         if (System.currentTimeMillis() - serviceCreatedAt < 4000L) return
         netRecoverRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
             scope.launch(Dispatchers.IO) {
                 try {
-                    socksBridge.resetActiveTunnels()
-                    proxyDeadRetryAt.clear()
-                    logMsg(null, "🌐 Phát hiện đổi mạng (WiFi/5G) — đã làm mới kết nối proxy & kiểm tra các tab...", "warn")
+                    val now = System.currentTimeMillis()
+                    val anyProtectedOrFresh = workers.values.any { rt ->
+                        rt.status == "RUNNING" && (isWorkerProtected(rt) || (rt.lastSeenAt != null && (now - rt.lastSeenAt!!) < 20_000L))
+                    }
+                    if (!wasLost && anyProtectedOrFresh) {
+                        delay(5_000L)
+                    }
+                    val needTunnelReset = wasLost || workers.values.any { rt ->
+                        rt.slotIndex in 1..MAX_WORKER_SLOTS &&
+                            rt.status in listOf("LOGGING_IN", "RUNNING", "ERROR") &&
+                            rt.phase in listOf("RETRYING", "LOADING", "OFFLINE")
+                    }
+                    if (needTunnelReset) {
+                        socksBridge.resetActiveTunnels()
+                        proxyDeadRetryAt.clear()
+                        logMsg(null, "🌐 Phát hiện đổi mạng (WiFi/5G) — đã làm mới kết nối proxy & kiểm tra các tab...", "warn")
+                    } else {
+                        logMsg(null, "🌐 Mạng dao động nhẹ nhưng các tab vẫn sống — giữ nguyên kết nối proxy đang hoạt động.", "info")
+                    }
                     for ((id, rt) in workers.entries) {
                         if (rt.slotIndex !in 1..MAX_WORKER_SLOTS) continue
+                        if (isWorkerProtected(rt)) continue
                         if (rt.status in listOf("LOGGING_IN", "RUNNING") && rt.phase in listOf("RETRYING", "LOADING")) {
                             val m = slotConns[rt.slotIndex]?.serviceMessenger ?: continue
                             if (!m.binder.isBinderAlive) continue
@@ -2930,9 +2954,13 @@ class CoordinatorService : Service() {
                         rt.lastTransferAt == null || (now - rt.lastTransferAt!!) >= intervalMs
                     }
                     if (due) {
-                        rt.nextTransferAt = now + (intervalMs * (if (humanize) (0.7 + Math.random() * 0.6) else 1.0)).toLong()
-                        scope.launch {
-                            try { runTransferForAccount(acc.id) } catch (_: Throwable) {}
+                        if (isWorkerProtected(rt)) {
+                            rt.nextTransferAt = now + 180_000L
+                        } else {
+                            rt.nextTransferAt = now + (intervalMs * (if (humanize) (0.7 + Math.random() * 0.6) else 1.0)).toLong()
+                            scope.launch {
+                                try { runTransferForAccount(acc.id) } catch (_: Throwable) {}
+                            }
                         }
                     }
                 }

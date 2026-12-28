@@ -129,6 +129,11 @@ open class BaseSlotWorkerService : Service() {
         var lastStallReloadAt: Long = 0L
         var stallAlert: String = ""
         var inVuotAi: Boolean = false
+        var vaPreparing: Boolean = false
+        var inWorldBossArena: Boolean = false
+        var loadingReloadStreak: Int = 0
+        var retryingReloadStreak: Int = 0
+        var transientErrStreak: Int = 0
         var inTowerMidBoss: Boolean = false
         var softReloadDeferredUntil: Long = 0L
         var proxyFailStreak: Int = 0
@@ -140,11 +145,23 @@ open class BaseSlotWorkerService : Service() {
         var pollBusy: Boolean = false
         var transferBusy: Boolean = false
 
+        fun isInBossHkWindow(nowMs: Long = System.currentTimeMillis()): Boolean {
+            val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Ho_Chi_Minh"))
+            cal.timeInMillis = nowMs
+            val mins = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+            return (mins in (11 * 60 + 57)..(12 * 60 + 25)) ||
+                (mins in (19 * 60 + 57)..(20 * 60 + 25)) ||
+                (mins in (21 * 60 + 57)..(22 * 60 + 25))
+        }
+
+        fun isProtectedBattle(nowMs: Long = System.currentTimeMillis()): Boolean =
+            inVuotAi || vaPreparing || inWorldBossArena || isInBossHkWindow(nowMs)
+
         val pollRunnable: Runnable = object : Runnable {
             override fun run() {
                 if (!isActive) return
                 runPollStep(this@AccountSession)
-                val nextDelay = if (!activeVisible && currentPhase == "IN_GAME" && !inVuotAi) 5000L else 2500L
+                val nextDelay = if (!activeVisible && currentPhase == "IN_GAME") (if (isProtectedBattle()) 4000L else 5000L) else 2500L
                 mainHandler.postDelayed(this, nextDelay)
             }
         }
@@ -175,7 +192,17 @@ open class BaseSlotWorkerService : Service() {
                     if (obj.optString("type") == "telemetry") {
                         val d = obj.optJSONObject("data")
                         if (d != null) {
+                            val wasProtected = session.isProtectedBattle()
                             session.inVuotAi = d.optBoolean("inVuotAi", false)
+                            session.vaPreparing = d.optBoolean("vaPreparing", false)
+                            session.inWorldBossArena = d.optBoolean("inWorldBossArena", false)
+                            if (session.isProtectedBattle() != wasProtected) {
+                                mainHandler.post {
+                                    if (session.isActive) {
+                                        session.webView?.let { wv -> applyRendererPriority(session, wv) }
+                                    }
+                                }
+                            }
                             val inTowerTel = d.optBoolean("inTower", false)
                             val tFloorTel = d.optInt("towerFloor", 0)
                             val tHpTel = d.optInt("towerEnemyHpPct", -1)
@@ -461,12 +488,23 @@ open class BaseSlotWorkerService : Service() {
     private fun applyRendererPriority(sess: AccountSession, wv: WebView) {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             try {
-                if (sess.activeVisible) {
+                if (sess.activeVisible || sess.isProtectedBattle()) {
                     wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                 } else {
                     wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false)
                 }
             } catch (_: Throwable) {}
+        }
+    }
+
+    private fun isNetworkConnected(): Boolean {
+        return try {
+            val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return true
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Throwable) {
+            true
         }
     }
 
@@ -654,15 +692,29 @@ open class BaseSlotWorkerService : Service() {
                     ).containsMatchIn(desc)
                     if (isTransient) {
                         val nowErr = System.currentTimeMillis()
-                        if (nowErr - sess.lastTransientErrAt >= 15_000L) {
+                        if (sess.isProtectedBattle(nowErr) && sess.currentPhase == "IN_GAME") {
+                            sendBridgeLog(sess, "🛡️ [${sess.username}] Mạng dao động ($desc) khi đang VA/Boss HK — giữ tab không reload mù")
+                            return
+                        }
+                        if (!isNetworkConnected()) {
+                            if (nowErr - sess.lastTransientErrAt >= 20_000L) {
+                                sess.lastTransientErrAt = nowErr
+                                sendBridgeLog(sess, "📶 [${sess.username}] Đang mất kết nối Internet ($desc) — chờ có mạng lại thay vì reload lặp...")
+                            }
+                            return
+                        }
+                        val backoffs = longArrayOf(6_000L, 15_000L, 30_000L, 60_000L)
+                        val delayMs = backoffs[sess.transientErrStreak.coerceAtMost(3)] + sess.tabIndex * 1500L
+                        if (nowErr - sess.lastTransientErrAt >= delayMs.coerceAtLeast(15_000L)) {
                             sess.lastTransientErrAt = nowErr
+                            sess.transientErrStreak++
                             sess.autoInstalled = false
-                            sendBridgeLog(sess, "🔌 [${sess.username}] Rớt mạng tạm thời ($desc) — tự tải lại sau 4s...")
+                            sendBridgeLog(sess, "🔌 [${sess.username}] Rớt mạng tạm thời ($desc) — tự tải lại sau ${delayMs / 1000}s (lần ${sess.transientErrStreak})...")
                             mainHandler.postDelayed({
-                                if (sess.isActive && sess.webView === view) {
+                                if (sess.isActive && sess.webView === view && isNetworkConnected() && !(sess.isProtectedBattle() && sess.currentPhase == "IN_GAME")) {
                                     try { view?.reload() } catch (_: Throwable) {}
                                 }
-                            }, 4000L)
+                            }, delayMs)
                         }
                     }
                 }
@@ -781,21 +833,28 @@ open class BaseSlotWorkerService : Service() {
         sess.pollBusy = true
 
         val probeScript = JsScripts.buildLoginAndProbeScript(sess.username, sess.password, sess.charName, sess.autoConfig.preferredServer, sess.autoConfig.characterSlot)
-        evalAsyncJs(sess, probeScript, 8000L) { wrap ->
+        val probeTimeoutMs = if (sess.activeVisible) 10_000L else 15_000L
+        evalAsyncJs(sess, probeScript, probeTimeoutMs) { wrap ->
             try {
                 if (!sess.isActive) return@evalAsyncJs
                 val nowErr = System.currentTimeMillis()
                 val probe = wrap?.optJSONObject("result")
                 if (probe == null) {
+                    val protectedBattle = sess.isProtectedBattle(nowErr)
+                    val telemetryFresh = sess.lastTelemetryAt > 0L && (nowErr - sess.lastTelemetryAt) < 90_000L
+                    if (protectedBattle || telemetryFresh) {
+                        if (telemetryFresh) sess.evalFailStreak = 0
+                        return@evalAsyncJs
+                    }
                     val elapsedSinceLoad = nowErr - sess.lastReloadAt
-                    if (elapsedSinceLoad >= 45_000L) {
+                    if (elapsedSinceLoad >= 60_000L) {
                         sess.evalFailStreak++
-                        if (sess.evalFailStreak >= 4 && nowErr - sess.lastStuckReloadAt >= 45_000L) {
+                        if (sess.evalFailStreak >= 6 && nowErr - sess.lastStuckReloadAt >= 120_000L) {
                             sess.lastStuckReloadAt = nowErr
                             sess.lastReloadAt = nowErr
                             sess.evalFailStreak = 0
                             sess.autoInstalled = false
-                            sendBridgeLog(sess, "🔄 [${sess.username}] WebView lag/treo JS -> tự tải lại cửa sổ acc để khôi phục!")
+                            sendBridgeLog(sess, "🔄 [${sess.username}] WebView treo JS & mất telemetry (${sess.tabIndex}) -> tự tải lại cửa sổ acc để khôi phục!")
                             wv.reload()
                         }
                     }
@@ -820,12 +879,15 @@ open class BaseSlotWorkerService : Service() {
                     sess.loadingSince = 0L
                     sess.lastLoadingAction = ""
                     sess.retryingSince = 0L
+                    sess.loadingReloadStreak = 0
+                    sess.retryingReloadStreak = 0
+                    sess.transientErrStreak = 0
                     sess.proxyFailStreak = 0
                     sess.proxyDead = false
                     if (sess.lastTelemetryAt == 0L) sess.lastTelemetryAt = now
 
                     // Progress Stall Watchdog: 10p không tăng EXP/Vạn/Tầng -> gỡ kẹt nhẹ; +3p nữa -> reload
-                    if (!sess.inVuotAi && sess.startedAt > 0L && now - sess.startedAt >= 10 * 60_000L && sess.progressChangedAt > 0L) {
+                    if (!sess.isProtectedBattle(now) && sess.startedAt > 0L && now - sess.startedAt >= 10 * 60_000L && sess.progressChangedAt > 0L) {
                         val stalledFor = now - sess.progressChangedAt
                         if (stalledFor >= 10 * 60_000L) {
                             if (sess.stallSoftFixedAt == 0L) {
@@ -849,7 +911,7 @@ open class BaseSlotWorkerService : Service() {
                     }
 
                     val wantsTower = sess.autoConfig.thapNeDon || (sess.autoConfig.afterDailyEnabled && sess.autoConfig.thap && !sess.autoConfig.afterDailyFarm)
-                    if (!sess.inVuotAi && !sess.transferBusy && wantsTower && sess.lastTelemetryAt > 0L &&
+                    if (!sess.isProtectedBattle(now) && !sess.transferBusy && wantsTower && sess.lastTelemetryAt > 0L &&
                         now - sess.lastTelemetryAt >= 90_000L &&
                         now - sess.lastStuckReloadAt >= 120_000L
                     ) {
@@ -900,22 +962,32 @@ open class BaseSlotWorkerService : Service() {
                             sess.loadingSince = now
                             if (action.isNotBlank()) sess.lastLoadingAction = action
                         }
-                        if (now - sess.loadingSince >= 75_000L && now - sess.lastStuckReloadAt >= 60_000L) {
+                        val loadBackoffs = longArrayOf(105_000L, 180_000L, 300_000L)
+                        val loadWaitMs = loadBackoffs[sess.loadingReloadStreak.coerceAtMost(2)] + sess.tabIndex * 5_000L
+                        if (!sess.isProtectedBattle(now) && now - sess.loadingSince >= loadWaitMs && now - sess.lastStuckReloadAt >= 90_000L) {
                             sess.lastStuckReloadAt = now
                             sess.loadingSince = now
+                            sess.loadingReloadStreak++
                             sess.autoInstalled = false
-                            sendBridgeLog(sess, "🔄 [${sess.username}] Tab kẹt LOADING > 75s -> tự tải lại cửa sổ acc")
+                            sendBridgeLog(sess, "🔄 [${sess.username}] Tab kẹt LOADING > ${loadWaitMs / 1000}s (lần ${sess.loadingReloadStreak}) -> tự tải lại cửa sổ acc")
                             wv.reload()
                         }
                     } else if (phase == "RETRYING") {
                         sess.loadingSince = 0L
                         sess.lastLoadingAction = ""
                         if (sess.retryingSince == 0L) sess.retryingSince = now
-                        if (now - sess.retryingSince >= 20_000L && now - sess.lastStuckReloadAt >= 30_000L) {
+                        val isRateOrRestart = Regex("429|quá nhanh|quá nhiều|serverRestartNotice|khởi động lại", RegexOption.IGNORE_CASE)
+                            .containsMatchIn("$action $loginErr")
+                        val retryBaseMs = if (isRateOrRestart) 90_000L else 45_000L
+                        val retryMult = longArrayOf(1L, 2L, 4L)[sess.retryingReloadStreak.coerceAtMost(2)]
+                        val retryWaitMs = (retryBaseMs * retryMult).coerceAtMost(300_000L) + sess.tabIndex * 4_000L
+                        val retryCooldownMs = if (isRateOrRestart) 90_000L else 45_000L
+                        if (!sess.isProtectedBattle(now) && now - sess.retryingSince >= retryWaitMs && now - sess.lastStuckReloadAt >= retryCooldownMs) {
                             sess.lastStuckReloadAt = now
                             sess.retryingSince = now
+                            sess.retryingReloadStreak++
                             sess.autoInstalled = false
-                            sendBridgeLog(sess, "🔌 [${sess.username}] Mất kết nối máy chủ (#h5lost / #sfRe > 20s) -> tự tải lại cửa sổ acc")
+                            sendBridgeLog(sess, "🔌 [${sess.username}] Mất kết nối máy chủ (#h5lost / #sfRe > ${retryWaitMs / 1000}s, lần ${sess.retryingReloadStreak}) -> tự tải lại cửa sổ acc")
                             wv.reload()
                         }
                     } else {
@@ -956,7 +1028,7 @@ open class BaseSlotWorkerService : Service() {
 
                 // Soft reload guard: prefer non-disruptive in-place DOM GC when JS heap < 180 MB
                 val reloadMs = sess.softReloadMin * 60_000L
-                if (!sess.inVuotAi && !sess.transferBusy && sess.lastReloadAt > 0L && (now - sess.lastReloadAt) >= (reloadMs + sess.softReloadOffsetMs)) {
+                if (!sess.isProtectedBattle(now) && !sess.transferBusy && sess.lastReloadAt > 0L && (now - sess.lastReloadAt) >= (reloadMs + sess.softReloadOffsetMs)) {
                     val elapsedReload = now - sess.lastReloadAt
                     wv.evaluateJavascript("(function(){try{var p=window.performance&&performance.memory;return p?(p.usedJSHeapSize/1048576):0;}catch(e){return 0;}})();") { hStr ->
                         val curHeap = hStr?.trim()?.toDoubleOrNull() ?: 0.0

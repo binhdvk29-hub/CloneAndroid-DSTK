@@ -1462,8 +1462,13 @@ class ShiftSchedulerAndStoreTest {
                 File("src/main/java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt")
             ).first { it.exists() }.readText(Charsets.UTF_8)
             assertTrue(workerSrc.contains("clearBrowserDataAsync(sess)"))
-            assertTrue(workerSrc.contains("elapsedSinceLoad >= 45_000L"))
-            assertTrue(workerSrc.contains("sess.evalFailStreak >= 4"))
+            assertTrue(workerSrc.contains("elapsedSinceLoad >= 60_000L"))
+            assertTrue(workerSrc.contains("sess.evalFailStreak >= 6"))
+            assertTrue(workerSrc.contains("fun isProtectedBattle("))
+            assertTrue(workerSrc.contains("if (protectedBattle || telemetryFresh)"))
+            assertTrue(workerSrc.contains("session.vaPreparing = d.optBoolean(\"vaPreparing\", false)"))
+            assertTrue(workerSrc.contains("session.inWorldBossArena = d.optBoolean(\"inWorldBossArena\", false)"))
+            assertTrue(workerSrc.contains("if (sess.activeVisible || sess.isProtectedBattle())"))
 
             // Auto mail claim, Proxy Captain 2-tier routing, and humanized notes
             assertTrue(apJsText.contains("async function checkAutoClaimMail()"))
