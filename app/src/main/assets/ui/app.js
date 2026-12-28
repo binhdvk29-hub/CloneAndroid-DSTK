@@ -1991,7 +1991,7 @@ function renderAndroidTab(body) {
   `;
 }
 
-function renderVuotAiTab(body) {
+function computeVuotAiViewData() {
   const s = state.settings || {};
   const vaCfg = s.vuotAi || {};
   const va = state.vuotAi || {};
@@ -2014,7 +2014,6 @@ function renderVuotAiTab(body) {
   const codeHtml = va.code
     ? `<div style="margin-top:4px;font-size:12px;">🔐 Mật khẩu phòng (6 số): <b style="color:#b45309;letter-spacing:1px;">${esc(va.code)}</b> <button type="button" id="vaBtnCopyCode" class="sm" style="padding:1px 6px;">📋 Chép</button></div>`
     : '';
-
   const issuesHtml = (pf.issues || []).length
     ? `<div class="note" style="color:#b91c1c;margin:6px 0 0;">⚠️ Chưa đủ điều kiện: ${(pf.issues || []).map((x) => esc(x)).join(' · ')}</div>`
     : `<div class="note" style="color:#15803d;margin:6px 0 0;">✓ Sẵn sàng Vượt Ải (đã qua kiểm tra Boss HK / Vạn / Proxy / Khóa GD).</div>`;
@@ -2024,20 +2023,28 @@ function renderVuotAiTab(body) {
   const errHtml = va.lastError
     ? `<div class="note" style="color:#b91c1c;margin:4px 0 0;">Lỗi gần nhất: ${esc(va.lastError)}</div>`
     : '';
+  const readyBannerHtml = va.readyToStart && va.phase === 'lobby'
+    ? `<div style="margin:6px 0 0;padding:6px 8px;border:1px solid #16a34a;border-radius:4px;background:#dcfce7;color:#14532d;font-weight:700;font-size:12px;">🔔 ĐỦ ${Number(va.readyCount) || 0}/${Number(va.expectedCount) || 0} ACC SẴN SÀNG TRONG PHÒNG #${esc(va.code || '')} — Bấm [⚔️ 2. Bắt đầu Vượt Ải] ngay!</div>`
+    : '';
+  const liveSummaryHtml = `<div style="font-size:12px;">Trạng thái: ${phaseLabel}</div>${readyBannerHtml}${stepHtml}${codeHtml}${issuesHtml}${warnHtml}${errHtml}`;
 
-  const memberRows = accs.map((a) => {
+  const histRows = hist.length
+    ? hist.map((h) => {
+      const t = h.at ? new Date(h.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '';
+      const badge = h.cleared29 ? '<b style="color:#15803d;">✓ 29/29</b>' : `Ải ${Number(h.stageReached) || 0}/29`;
+      return `<div class="note" style="margin:2px 0;border-bottom:1px dashed #eee;padding-bottom:2px;">[${esc(t)}] ${badge} · ${h.pay ? '100 Kim' : 'Miễn phí'} · ${esc((h.members || []).join(', '))}${h.note ? ` · ${esc(h.note)}` : ''}</div>`;
+    }).join('')
+    : '<div class="note">Chưa có lịch sử Vượt Ải.</div>';
+
+  const rowParts = accs.map((a) => {
     const rt = a.runtime || {};
     const tel = rt.telemetry || {};
     const sn = snaps[a.id] || {};
-    const checked = selectedMembers.has(a.id) ? 'checked' : '';
     const isInspect = rt.status === 'PAUSED_VISIBLE';
     const isOnline = rt.status === 'RUNNING' || isInspect;
     const statusBadge = isInspect
       ? '<b style="color:#2563eb;">👁 XEM</b>'
       : (isOnline ? '<b style="color:#15803d;">🟢 ON</b>' : '<b style="color:#999;">⚫ OFF</b>');
-    const label = a.charName || rt.charName || a.username;
-    const sect = a.sectShort || rt.sectShort || '';
-    const lvl = tel.level || sn.level || '';
     const goldV = Number(rt.gold || 0);
     const knb = Number(rt.knb || 0);
     const freeTxt = typeof sn.freeLeft === 'number' ? sn.freeLeft : '?';
@@ -2070,44 +2077,110 @@ function renderVuotAiTab(body) {
     else if (sn.mapName) locBadge = `<span>🗺 ${esc(sn.mapName)}</span>`;
     else if (rawAct) locBadge = `<span style="color:#475569;">${esc(rawAct.slice(0, 34))}</span>`;
     else locBadge = '<span style="color:#64748b;">⏳ Chờ làm mới</span>';
-    const joinErrHtml = (sn.joinError && !inRoom)
-      ? `<div class="note" style="margin:0 0 0 20px;color:#b91c1c;">⚠️ Lỗi vào phòng: ${esc(sn.joinError)}</div>`
-      : '';
+    const joinErrTxt = (sn.joinError && !inRoom) ? `⚠️ Lỗi vào phòng: ${sn.joinError}` : '';
+    return {
+      acc: a,
+      badgeHtml: `${statusBadge} · ${locBadge}`,
+      statsText: `❤️ ${hpTxt} · ${goldV.toLocaleString('vi-VN')}v · ${knb.toLocaleString('vi-VN')} KNB · MP:${freeTxt} Mua:${paidTxt} · Rương:${vac} Chìa:${vak} Hồn:${ttch}`,
+      joinErrTxt
+    };
+  });
+
+  const canBegin = Boolean(va.readyToStart && va.phase === 'lobby');
+  const missingCnt = va.phase === 'lobby' ? Math.max(0, (Number(va.expectedCount) || 0) - (Number(va.readyCount) || 0)) : 0;
+  const canRecall = Boolean(va.phase === 'lobby' && va.code && missingCnt > 0);
+  return { vaCfg, va, accs, selectedMembers, leaderId, liveSummaryHtml, histRows, rowParts, canBegin, missingCnt, canRecall };
+}
+
+function bindVaCopyCode() {
+  document.getElementById('vaBtnCopyCode')?.addEventListener('click', () => {
+    const c = String((state.vuotAi || {}).code || '');
+    if (c && navigator.clipboard) navigator.clipboard.writeText(c).then(() => toast(`Đã chép mã phòng: ${c}`)).catch(() => {});
+  });
+}
+
+function patchVuotAiLiveOnly(body) {
+  const data = computeVuotAiViewData();
+  const curSig = data.accs.map((a) => a.id).join(',');
+  if (body.dataset.vaAccSig !== curSig) {
+    renderVuotAiTab(body);
+    return;
+  }
+  const sumEl = document.getElementById('vaLiveStatusSummary');
+  if (sumEl) {
+    sumEl.innerHTML = data.liveSummaryHtml;
+    bindVaCopyCode();
+  }
+  if (data.va.readyToStart && data.va.phase === 'lobby' && data.va.code && window.__vaLastNotifiedCode !== data.va.code) {
+    window.__vaLastNotifiedCode = data.va.code;
+    setTimeout(() => toast(`🔔 ĐỦ ${data.va.readyCount}/${data.va.expectedCount} ACC SẴN SÀNG phòng #${data.va.code} — Bấm Bắt đầu!`), 50);
+  }
+  const recallBtn = document.getElementById('vaBtnRecall');
+  if (recallBtn) {
+    recallBtn.disabled = !data.canRecall;
+    recallBtn.textContent = `📢 Gọi lại acc chưa vào${data.canRecall ? ` (${data.missingCnt})` : ''}`;
+    recallBtn.style.cssText = data.canRecall ? 'background:#fef3c7;border-color:#d97706;color:#92400e;font-weight:700;' : '';
+  }
+  const beginBtn = document.getElementById('vaBtnBegin');
+  if (beginBtn) {
+    beginBtn.disabled = !data.canBegin;
+    beginBtn.className = `sm ${data.canBegin ? 'success' : ''}`;
+    beginBtn.textContent = `⚔️ 2. Bắt đầu Vượt Ải${data.va.phase === 'lobby' ? ` (${Number(data.va.readyCount) || 0}/${Number(data.va.expectedCount) || 0})` : ''}`;
+    beginBtn.style.cssText = data.canBegin ? 'font-weight:700;border-width:2px;' : '';
+  }
+  const codeInput = document.getElementById('vaRoomCodeInput');
+  if (codeInput && document.activeElement !== codeInput && data.va.code) {
+    codeInput.value = data.va.code;
+  }
+  for (const rp of data.rowParts) {
+    const id = rp.acc.id;
+    const badgeEl = body.querySelector(`[data-va-badge="${CSS.escape ? CSS.escape(id) : id}"]`);
+    if (badgeEl) badgeEl.innerHTML = rp.badgeHtml;
+    const statsEl = body.querySelector(`[data-va-stats="${CSS.escape ? CSS.escape(id) : id}"]`);
+    if (statsEl) statsEl.textContent = rp.statsText;
+    const errEl = body.querySelector(`[data-va-err="${CSS.escape ? CSS.escape(id) : id}"]`);
+    if (errEl) {
+      errEl.textContent = rp.joinErrTxt;
+      errEl.style.display = rp.joinErrTxt ? 'block' : 'none';
+    }
+  }
+  const histEl = document.getElementById('vaHistList');
+  if (histEl) histEl.innerHTML = data.histRows;
+}
+
+function renderVuotAiTab(body) {
+  const { vaCfg, va, accs, selectedMembers, leaderId, liveSummaryHtml, histRows, rowParts, canBegin, missingCnt, canRecall } = computeVuotAiViewData();
+  body.dataset.vaAccSig = accs.map((a) => a.id).join(',');
+
+  const memberRows = rowParts.map((rp) => {
+    const a = rp.acc;
+    const rt = a.runtime || {};
+    const tel = rt.telemetry || {};
+    const sn = (va.snapshots || {})[a.id] || {};
+    const checked = selectedMembers.has(a.id) ? 'checked' : '';
+    const label = a.charName || rt.charName || a.username;
+    const sect = a.sectShort || rt.sectShort || '';
+    const lvl = tel.level || sn.level || '';
     return `
-      <label style="display:flex;flex-direction:column;gap:2px;padding:5px 6px;border:1px solid #e5e7eb;border-radius:4px;margin-bottom:4px;background:#fff;font-weight:normal;">
+      <label style="display:flex;flex-direction:column;gap:2px;padding:5px 6px;border:1px solid #e5e7eb;border-radius:4px;margin-bottom:4px;background:#fff;font-weight:normal;cursor:pointer;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
           <span><input type="checkbox" class="va-member-chk" value="${esc(a.id)}" ${checked}> <b>${esc(label)}</b>${sect ? ` (${esc(sect)})` : ''}${lvl ? ` Lv.${esc(lvl)}` : ''}</span>
-          <span style="font-size:11px;white-space:nowrap;">${statusBadge} · ${locBadge}</span>
+          <span data-va-badge="${esc(a.id)}" style="font-size:11px;white-space:nowrap;">${rp.badgeHtml}</span>
         </div>
-        <div class="note" style="margin:0 0 0 20px;">❤️ ${hpTxt} · ${goldV.toLocaleString('vi-VN')}v · ${knb.toLocaleString('vi-VN')} KNB · MP:${freeTxt} Mua:${paidTxt} · Rương:${vac} Chìa:${vak} Hồn:${ttch}</div>
-        ${joinErrHtml}
+        <div data-va-stats="${esc(a.id)}" class="note" style="margin:0 0 0 20px;">${esc(rp.statsText)}</div>
+        <div data-va-err="${esc(a.id)}" class="note" style="margin:0 0 0 20px;color:#b91c1c;display:${rp.joinErrTxt ? 'block' : 'none'};">${esc(rp.joinErrTxt)}</div>
       </label>
     `;
   }).join('') || '<div class="note">Chưa có tài khoản nào.</div>';
 
-  const histRows = hist.length
-    ? hist.map((h) => {
-      const t = h.at ? new Date(h.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '';
-      const badge = h.cleared29 ? '<b style="color:#15803d;">✓ 29/29</b>' : `Ải ${Number(h.stageReached) || 0}/29`;
-      return `<div class="note" style="margin:2px 0;border-bottom:1px dashed #eee;padding-bottom:2px;">[${esc(t)}] ${badge} · ${h.pay ? '100 Kim' : 'Miễn phí'} · ${esc((h.members || []).join(', '))}${h.note ? ` · ${esc(h.note)}` : ''}</div>`;
-    }).join('')
-    : '<div class="note">Chưa có lịch sử Vượt Ải.</div>';
-
-  const readyBannerHtml = va.readyToStart && va.phase === 'lobby'
-    ? `<div style="margin:6px 0 0;padding:6px 8px;border:1px solid #16a34a;border-radius:4px;background:#dcfce7;color:#14532d;font-weight:700;font-size:12px;">🔔 ĐỦ ${Number(va.readyCount) || 0}/${Number(va.expectedCount) || 0} ACC SẴN SÀNG TRONG PHÒNG #${esc(va.code || '')} — Bấm [⚔️ 2. Bắt đầu Vượt Ải] ngay!</div>`
-    : '';
   if (va.readyToStart && va.phase === 'lobby' && va.code && window.__vaLastNotifiedCode !== va.code) {
     window.__vaLastNotifiedCode = va.code;
     setTimeout(() => toast(`🔔 ĐỦ ${va.readyCount}/${va.expectedCount} ACC SẴN SÀNG phòng #${va.code} — Bấm Bắt đầu!`), 50);
   }
-  const canBegin = Boolean(va.readyToStart && va.phase === 'lobby');
-  const missingCnt = va.phase === 'lobby' ? Math.max(0, (Number(va.expectedCount) || 0) - (Number(va.readyCount) || 0)) : 0;
-  const canRecall = Boolean(va.phase === 'lobby' && va.code && missingCnt > 0);
   body.innerHTML = `
     <div id="vaLiveBox" class="group" style="margin-bottom:8px;">
       <div class="group-title">⛩️ Trạng thái & Điều khiển nhanh</div>
-      <div style="font-size:12px;">Trạng thái: ${phaseLabel}</div>
-      ${readyBannerHtml}${stepHtml}${codeHtml}${issuesHtml}${warnHtml}${errHtml}
+      <div id="vaLiveStatusSummary">${liveSummaryHtml}</div>
       <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:8px;">
         <button type="button" id="vaBtnRefresh" class="sm">🔄 Làm mới</button>
         <button type="button" id="vaBtnPrepareFree" class="sm btn-primary">🚪 1. Tạo phòng & Gom đội (MP)</button>
@@ -2127,12 +2200,15 @@ function renderVuotAiTab(body) {
 
     <div class="group" style="margin-bottom:8px;">
       <div class="group-title">👥 Đội hình Vượt Ải (tối đa 6 acc)</div>
-      <div class="inline-fields" style="margin-bottom:6px;">
+      <div class="inline-fields" style="margin-bottom:6px;flex-wrap:wrap;gap:6px;">
         <label>Đội trưởng:
           <select id="vaLeaderSel">
             ${accs.map((a) => `<option value="${esc(a.id)}" ${a.id === leaderId ? 'selected' : ''}>${esc(a.charName || a.username)} (${esc(a.username)})</option>`).join('')}
           </select>
         </label>
+        <button type="button" id="vaBtnSelectAll" class="sm">✓ Chọn hết (≤6)</button>
+        <button type="button" id="vaBtnSelectOnline" class="sm">🟢 Chỉ acc ON</button>
+        <button type="button" id="vaBtnSelectNone" class="sm">✕ Bỏ chọn</button>
       </div>
       <div style="max-height:240px;overflow:auto;">${memberRows}</div>
     </div>
@@ -2168,7 +2244,7 @@ function renderVuotAiTab(body) {
 
     <div class="group">
       <div class="group-title">📜 Lịch sử 30 lượt gần nhất</div>
-      <div style="max-height:140px;overflow:auto;">${histRows}</div>
+      <div id="vaHistList" style="max-height:140px;overflow:auto;">${histRows}</div>
     </div>
   `;
 
@@ -2196,14 +2272,54 @@ function renderVuotAiTab(body) {
       autoUnlockAndFunnel: Boolean(document.getElementById('vaAutoUnlockFunnel')?.checked),
       chestMaxExpPctPerDay: Number(document.getElementById('vaChestMaxExpPct')?.value ?? 95)
     };
+    state.settings = { ...(state.settings || {}), vuotAi: { ...((state.settings || {}).vuotAi || {}), ...payload } };
     await api('/api/settings', 'POST', { vuotAi: payload });
     if (!silent) toast('Đã lưu cài đặt Vượt Ải');
     if (!skipReload) await reloadVa();
   };
 
-  document.getElementById('vaBtnCopyCode')?.addEventListener('click', () => {
-    const c = String(va.code || '');
-    if (c && navigator.clipboard) navigator.clipboard.writeText(c).then(() => toast(`Đã chép mã phòng: ${c}`)).catch(() => {});
+  bindVaCopyCode();
+  body.querySelectorAll('.va-member-chk').forEach((chk) => {
+    chk.addEventListener('change', () => {
+      const checked = [...body.querySelectorAll('.va-member-chk:checked')];
+      if (checked.length > 6) {
+        chk.checked = false;
+        toast('Tối đa 6 thành viên Vượt Ải', true);
+        return;
+      }
+      saveVa({ silent: true, skipReload: true }).catch((e) => toast(e.message, true));
+    });
+  });
+  document.getElementById('vaLeaderSel')?.addEventListener('change', (ev) => {
+    const lid = ev.target.value;
+    if (lid) {
+      const leaderChk = [...body.querySelectorAll('.va-member-chk')].find((el) => el.value === lid);
+      if (leaderChk && !leaderChk.checked) {
+        const checkedCnt = body.querySelectorAll('.va-member-chk:checked').length;
+        if (checkedCnt < 6) leaderChk.checked = true;
+      }
+    }
+    saveVa({ silent: true, skipReload: true }).catch((e) => toast(e.message, true));
+  });
+  document.getElementById('vaBtnSelectAll')?.addEventListener('click', () => {
+    const chks = [...body.querySelectorAll('.va-member-chk')];
+    chks.forEach((el, i) => { el.checked = i < 6; });
+    saveVa({ silent: true, skipReload: true }).then(() => toast(`Đã chọn ${Math.min(6, chks.length)} acc vào nhóm VA`)).catch((e) => toast(e.message, true));
+  });
+  document.getElementById('vaBtnSelectOnline')?.addEventListener('click', () => {
+    const onlineIds = new Set((state.accounts || [])
+      .filter((a) => a.enabled !== false && (a.runtime?.status === 'RUNNING' || a.runtime?.status === 'PAUSED_VISIBLE'))
+      .map((a) => a.id));
+    let cnt = 0;
+    body.querySelectorAll('.va-member-chk').forEach((el) => {
+      if (onlineIds.has(el.value) && cnt < 6) { el.checked = true; cnt++; }
+      else el.checked = false;
+    });
+    saveVa({ silent: true, skipReload: true }).then(() => toast(`Đã chọn ${cnt} acc đang ON`)).catch((e) => toast(e.message, true));
+  });
+  document.getElementById('vaBtnSelectNone')?.addEventListener('click', () => {
+    body.querySelectorAll('.va-member-chk').forEach((el) => { el.checked = false; });
+    saveVa({ silent: true, skipReload: true }).then(() => toast('Đã bỏ chọn tất cả')).catch((e) => toast(e.message, true));
   });
   document.getElementById('vaBtnJoinCode')?.addEventListener('click', async (ev) => {
     const btn = ev.currentTarget;
@@ -2289,9 +2405,8 @@ function renderActiveTab(forceFormRefresh = false) {
   } else {
     if (!forceFormRefresh && body.dataset.renderedTab === activeTab && body.dataset.renderedAcc === (acc?.id || '')) {
       if (activeTab === 'vuotai') {
-        const ae = document.activeElement;
-        const typingInVa = Boolean(ae && body.contains(ae) && ((ae.tagName === 'INPUT' && (ae.type === 'text' || ae.type === 'number')) || ae.tagName === 'SELECT'));
-        if (typingInVa) return;
+        patchVuotAiLiveOnly(body);
+        return;
       } else {
         if (activeTab === 'acc') {
           const listEl = document.getElementById('accIpShiftList');

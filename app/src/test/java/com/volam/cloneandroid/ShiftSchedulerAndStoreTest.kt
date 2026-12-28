@@ -2034,6 +2034,8 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(tplJs.contains("isStaleStopped") && tplJs.contains("if (inActiveBoss) {"))
         val mainKtSrc = File(base, "java/com/volam/cloneandroid/ui/MainActivity.kt").readText(Charsets.UTF_8)
         assertTrue(mainKtSrc.contains("minHeight = dp(42)") && mainKtSrc.contains("WindowInsetsCompat.Type.systemGestures()"))
+        val uiAppJs = File(base, "assets/ui/app.js").readText(Charsets.UTF_8)
+        assertTrue(uiAppJs.contains("function patchVuotAiLiveOnly(body)") && uiAppJs.contains("vaBtnSelectAll") && uiAppJs.contains("vaBtnSelectOnline") && uiAppJs.contains("body.querySelectorAll('.va-member-chk').forEach((chk) =>"))
     }
 
     @Test
