@@ -5732,12 +5732,13 @@ class CoordinatorService : Service() {
             emitState()
             return JSONObject().put("ok", false).put("error", vuotAiLastError)
         }
+        var anyUsedPay = openRes.optBoolean("usedPay", false)
         vuotAiRunning = true
         vuotAiPhase = "lobby"
         vuotAiCode = code
         vuotAiStage = 0
         vuotAiMode = ""
-        vuotAiPay = pay
+        vuotAiPay = anyUsedPay
         vuotAiLeaderId = leaderId
         vuotAiMemberIds = memberIds
         vuotAiStartedAt = System.currentTimeMillis()
@@ -5748,7 +5749,7 @@ class CoordinatorService : Service() {
         vuotAiReadyNotifiedCode = ""
         val others = memberIds.filter { it != leaderId }
         vuotAiStepText = "3/3 Mã phòng $code — đang cho ${others.size} acc phụ tự điền mã vào phòng..."
-        logMsg(leaderId, "⛩️ Đã mở phòng chờ Vượt Ải mã $code (${memberIds.size} thành viên, ${if (pay) "100 Kim" else "miễn phí"})")
+        logMsg(leaderId, "⛩️ Đã mở phòng chờ Vượt Ải mã $code (${memberIds.size} thành viên, ${if (anyUsedPay) "100 Kim" else "miễn phí"})")
         emitState()
 
         val failed = JSONArray()
@@ -5760,6 +5761,7 @@ class CoordinatorService : Service() {
                 val jr = sendVuotAiOp(id, "joinRoom", JSONObject().put("code", code).put("pay", pay), 35_000L)
                 val errStr = jr.optString("error", jr.optJSONObject("data")?.optString("error", "") ?: "")
                 if (jr.optBoolean("ok", false) || Regex("already|đã ở trong phòng|already_in_room", RegexOption.IGNORE_CASE).containsMatchIn(errStr)) {
+                    if (jr.optBoolean("usedPay", false)) anyUsedPay = true
                     joined = true
                     break
                 }
@@ -5776,9 +5778,10 @@ class CoordinatorService : Service() {
                 logMsg(id, "⚠️ Vào phòng $code thất bại: $lastErr", "warn")
             }
         }
+        vuotAiPay = anyUsedPay
         val st = refreshVuotAiState()
         startVuotAiMonitor()
-        return JSONObject().put("ok", true).put("code", code).put("pay", pay)
+        return JSONObject().put("ok", true).put("code", code).put("pay", anyUsedPay)
             .put("failed", failed)
             .put("readyCount", st.optInt("readyCount", 0))
             .put("expectedCount", st.optInt("expectedCount", memberIds.size))
@@ -6008,6 +6011,7 @@ class CoordinatorService : Service() {
             delay(800L)
         }
         var newlyJoined = 0
+        var anyUsedPay = false
         val failed = JSONArray()
         for (id in toJoin) {
             val acc = store.getAccount(id)
@@ -6030,6 +6034,7 @@ class CoordinatorService : Service() {
                 val jr = sendVuotAiOp(id, "joinRoom", JSONObject().put("code", code).put("pay", pay), 35_000L)
                 val errStr = jr.optString("error", jr.optJSONObject("data")?.optString("error", "") ?: "")
                 if (jr.optBoolean("ok", false) || Regex("already|đã ở trong phòng|already_in_room", RegexOption.IGNORE_CASE).containsMatchIn(errStr)) {
+                    if (jr.optBoolean("usedPay", false)) anyUsedPay = true
                     ok = true
                     break
                 }
@@ -6049,7 +6054,7 @@ class CoordinatorService : Service() {
         vuotAiCode = code
         if (joined > 0) {
             vuotAiPhase = "lobby"
-            vuotAiPay = pay
+            if (anyUsedPay) vuotAiPay = true
         }
         vuotAiStepText = "Đã vào phòng $code: $joined/${onlineIds.size} acc"
         vuotAiRunning = joined > 0
@@ -6057,7 +6062,7 @@ class CoordinatorService : Service() {
         refreshVuotAiState()
         if (joined > 0) startVuotAiMonitor()
         emitState()
-        return JSONObject().put("ok", joined > 0).put("code", code).put("pay", pay).put("joined", joined).put("skipped", alreadyIn.size).put("total", onlineIds.size).put("failed", failed)
+        return JSONObject().put("ok", joined > 0).put("code", code).put("pay", anyUsedPay).put("joined", joined).put("skipped", alreadyIn.size).put("total", onlineIds.size).put("failed", failed)
     }
 
     suspend fun leaveVuotAiRun(): JSONObject {
