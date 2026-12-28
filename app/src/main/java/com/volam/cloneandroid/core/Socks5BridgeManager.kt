@@ -319,11 +319,11 @@ class Socks5BridgeManager {
                 return
             }
 
-            // Tunnel established: keep-alive + 3m idle timeout clears half-open sockets silently dropped by NAT/5G
+            // Tunnel established: keep-alive enabled, no read timeout so quiet SSE/HTTP2 streams never drop
             entry.connectCount++
             entry.lastError = ""
-            clientSock.soTimeout = 180_000
-            upstream.soTimeout = 180_000
+            clientSock.soTimeout = 0
+            upstream.soTimeout = 0
 
             val upRef = upstream
             val f1 = ioPool.submit { pipeStream(cIn, uOut) { closeQuiet(clientSock); closeQuiet(upRef) } }

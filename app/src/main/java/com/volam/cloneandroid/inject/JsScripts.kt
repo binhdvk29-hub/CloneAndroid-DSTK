@@ -450,7 +450,7 @@ object JsScripts {
         if (Number.isFinite(nextMs) && nextMs >= 16 && nextMs <= 500) {
           targetInterval = Math.floor(nextMs);
         } else {
-          targetInterval = vis ? 33 : 320;
+          targetInterval = vis ? 33 : 220;
         }
         var skip = (typeof lightCanvas === 'boolean') ? lightCanvas : !vis;
         window.__PC_FORCE_SKIP_DRAW__ = skip;
@@ -631,7 +631,7 @@ object JsScripts {
     if (!lowStyle) {
       lowStyle = document.createElement('style');
       lowStyle.id = '__vlmLowRamStyle';
-      lowStyle.textContent = '*,*::before,*::after{animation:none!important;transition:none!important;box-shadow:none!important;text-shadow:none!important;filter:none!important;backdrop-filter:none!important;}canvas{visibility:hidden!important;}';
+      lowStyle.textContent = '*,*::before,*::after{animation:none!important;transition:none!important;box-shadow:none!important;text-shadow:none!important;filter:none!important;backdrop-filter:none!important;}';
       (document.head || document.documentElement).appendChild(lowStyle);
     }
     lowStyle.disabled = !window.__VLM_SKIP_DRAW__;

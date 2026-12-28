@@ -114,6 +114,7 @@ open class BaseSlotWorkerService : Service() {
         var autoInstalled: Boolean = false
         var lastAutoPushAt: Long = 0L
         var lastReloadAt: Long = 0L
+        var softReloadOffsetMs: Long = 0L
         var lastSnapshotAt: Long = 0L
         var loadingSince: Long = 0L
         var lastLoadingAction: String = ""
@@ -573,14 +574,6 @@ open class BaseSlotWorkerService : Service() {
                 if (MEDIA_FONT_EXT_REGEX.matches(urlStr)) {
                     return WebResourceResponse("application/octet-stream", "binary", ByteArrayInputStream(EMPTY_BYTES))
                 }
-                if (IMAGE_EXT_REGEX.matches(urlStr)) {
-                    // no-store ensures Chromium never caches the 1x1 stub when the tab becomes visible again
-                    val noCacheHeaders = mapOf(
-                        "Cache-Control" to "no-store, no-cache, must-revalidate, max-age=0",
-                        "Pragma" to "no-cache"
-                    )
-                    return WebResourceResponse("image/png", "binary", 200, "OK", noCacheHeaders, ByteArrayInputStream(TRANSPARENT_PNG))
-                }
                 return super.shouldInterceptRequest(view, request)
             }
 
@@ -721,9 +714,8 @@ open class BaseSlotWorkerService : Service() {
         val loadNow = Runnable {
             if (!sess.isActive || sess.webView !== wv) return@Runnable
             val nowStart = System.currentTimeMillis()
-            val maxStagger = ((sess.softReloadMin * 60_000L) / 2L).coerceAtLeast(0L)
-            val staggerOffset = ((sess.tabIndex % 6) * 7 * 60_000L).coerceAtMost(maxStagger)
-            sess.lastReloadAt = nowStart - staggerOffset
+            sess.lastReloadAt = nowStart
+            sess.softReloadOffsetMs = (sess.tabIndex % 6) * 7 * 60_000L
             sess.loadingSince = nowStart
             wv.loadUrl(sess.gameUrl)
         }
@@ -957,7 +949,7 @@ open class BaseSlotWorkerService : Service() {
 
                 // Soft reload guard to reset accumulated Chromium caches safely via __pcQueryGame('f5'/'luu')
                 val reloadMs = sess.softReloadMin * 60_000L
-                if (!sess.inVuotAi && sess.lastReloadAt > 0L && (now - sess.lastReloadAt) >= reloadMs) {
+                if (!sess.inVuotAi && sess.lastReloadAt > 0L && (now - sess.lastReloadAt) >= (reloadMs + sess.softReloadOffsetMs)) {
                     val deferCap = if (sess.softReloadDeferredUntil > 0L) sess.softReloadDeferredUntil else (now + 15 * 60_000L)
                     if (sess.inTowerMidBoss && now < deferCap) {
                         if (sess.softReloadDeferredUntil == 0L) sess.softReloadDeferredUntil = now + 15 * 60_000L
@@ -1329,7 +1321,9 @@ open class BaseSlotWorkerService : Service() {
         }
         for (sess in targets) {
             sess.webView?.let { wv ->
-                wv.clearCache(false)
+                if (sess.currentPhase == "IN_GAME") {
+                    wv.clearCache(false)
+                }
                 wv.evaluateJavascript(
                     "(function(){try{if(window.__pcTrimDom)window.__pcTrimDom();if(window.gc)window.gc();}catch(e){}})();",
                     null
@@ -1517,16 +1511,10 @@ open class BaseSlotWorkerService : Service() {
 
     private fun detachSurface(sess: AccountSession?) {
         if (sess == null) return
+        if (sess.surfaceHost == null && !sess.activeVisible) return
         try {
             sess.webView?.let { wv ->
                 (wv.parent as? android.view.ViewGroup)?.removeView(wv)
-                // Collapse hidden WebView backing store to 1x1 and drop cached GPU buffers
-                wv.measure(
-                    View.MeasureSpec.makeMeasureSpec(1, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(1, View.MeasureSpec.EXACTLY)
-                )
-                wv.layout(0, 0, 1, 1)
-                wv.clearCache(false)
             }
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                 (sess.surfaceHost as? android.view.SurfaceControlViewHost)?.release()
@@ -1538,7 +1526,7 @@ open class BaseSlotWorkerService : Service() {
         sess.lastSurfaceH = 0
         sess.lastSurfaceGen = 0
         sess.pendingSurface = null
-        applyRenderMode(sess, false, 320, true, 0)
+        applyRenderMode(sess, false, 220, true, 0)
     }
 
     private fun destroyWebView(sess: AccountSession) {

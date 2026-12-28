@@ -146,6 +146,8 @@ class CoordinatorService : Service() {
     @Volatile private var serviceCreatedAt: Long = 0L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var netRecoverRunnable: Runnable? = null
+    @Volatile private var lastActiveNetKey: String = ""
+    @Volatile private var hadNetworkLost: Boolean = false
     private val proxyDeadRetryAt = ConcurrentHashMap<String, Long>()
     private val proxyDeadRetryCount = ConcurrentHashMap<String, Int>()
 
@@ -344,11 +346,17 @@ class CoordinatorService : Service() {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    scheduleNetworkRecovery()
+                    val key = network.toString()
+                    val prev = lastActiveNetKey
+                    lastActiveNetKey = key
+                    if (prev.isEmpty()) return
+                    val genuinelyChanged = hadNetworkLost || prev != key
+                    hadNetworkLost = false
+                    if (genuinelyChanged) scheduleNetworkRecovery()
                 }
 
                 override fun onLost(network: Network) {
-                    scheduleNetworkRecovery()
+                    hadNetworkLost = true
                 }
             }
             cm.registerDefaultNetworkCallback(cb)
