@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_OPEN_FILE = 201
         private const val REQ_SAVE_FILE = 202
+        private const val AUTO_OLED_IDLE_MS = 3 * 60_000L
         @Volatile
         var activeInstance: java.lang.ref.WeakReference<MainActivity>? = null
     }
@@ -108,6 +109,10 @@ class MainActivity : Activity() {
     private var oledOverlay: FrameLayout? = null
     private var oledClockTxt: TextView? = null
     private var oledStatusTxt: TextView? = null
+    private var oledAutoBtn: Button? = null
+    private var autoOledEnabled: Boolean = true
+    private var lastUserTouchAt: Long = System.currentTimeMillis()
+    private var hasAnyRunningAccount: Boolean = false
 
     private val panes = LinkedHashMap<String, PaneHolder>()
     private var surfaceGenCounter: Int = 1
@@ -216,16 +221,25 @@ class MainActivity : Activity() {
     private fun applyScreenDim(enabled: Boolean) {
         try {
             val lp = window.attributes
-            if (enabled) {
-                lp.screenBrightness = 0.01f
-                window.attributes = lp
+            lp.screenBrightness = if (enabled) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = lp
+            syncKeepScreenOn()
+        } catch (_: Throwable) {}
+    }
+
+    private fun syncKeepScreenOn() {
+        try {
+            if (oledOpen || hasAnyRunningAccount) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {
-                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                window.attributes = lp
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         } catch (_: Throwable) {}
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        lastUserTouchAt = System.currentTimeMillis()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -604,12 +618,38 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(22), 0, 0)
         }
+        val oAutoBtn = Button(this).apply {
+            text = "🌙 Tự đen màn hình sau 3p: BẬT"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#8b949e"))
+            background = roundedBg("#161b22", "#30363d", 1, 6)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            minHeight = dp(30)
+            minimumHeight = dp(30)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+            setOnClickListener {
+                autoOledEnabled = !autoOledEnabled
+                lastUserTouchAt = System.currentTimeMillis()
+                text = if (autoOledEnabled) "🌙 Tự đen màn hình sau 3p: BẬT" else "🌙 Tự đen màn hình sau 3p: TẮT"
+                Toast.makeText(
+                    this@MainActivity,
+                    if (autoOledEnabled) "Đã BẬT tự đen OLED sau 3 phút không chạm" else "Đã TẮT tự đen OLED (vẫn giữ sáng màn hình)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
         oledClockTxt = oClock
         oledStatusTxt = oStatus
+        oledAutoBtn = oAutoBtn
         oledInner.addView(oClock)
         oledInner.addView(oSub)
         oledInner.addView(oStatus)
         oledInner.addView(oWake)
+        oledInner.addView(oAutoBtn)
         oled.addView(oledInner)
         oledOverlay = oled
         root.addView(oled)
@@ -846,6 +886,7 @@ class MainActivity : Activity() {
     private fun setOledOverlayVisible(show: Boolean) {
         oledOpen = show
         oledOverlay?.visibility = if (show) View.VISIBLE else View.GONE
+        oledAutoBtn?.text = if (autoOledEnabled) "🌙 Tự đen màn hình sau 3p: BẬT" else "🌙 Tự đen màn hình sau 3p: TẮT"
         applyScreenDim(show)
         if (show) {
             updateOledOverlayText()
@@ -853,6 +894,7 @@ class MainActivity : Activity() {
             CoordinatorService.instance?.detachAllLiveTabSurfaces()
             panes.values.forEach { it.hasLivePackage = false }
         } else {
+            lastUserTouchAt = System.currentTimeMillis()
             scheduleSurfaceSync(immediate = true)
         }
     }
@@ -1292,6 +1334,18 @@ class MainActivity : Activity() {
         val online = snap.optInt("onlinePlayingCount", 0)
         val total = accs.length()
         val netKnb = snap.optInt("netKnbEst", 0)
+        val anyActive = online > 0 || (0 until total).any { idx ->
+            val st = accs.optJSONObject(idx)?.optJSONObject("runtime")?.optString("status")
+            st in listOf("STARTING", "LOGGING_IN", "RUNNING", "TRANSFERRING")
+        }
+        hasAnyRunningAccount = anyActive
+        syncKeepScreenOn()
+        if (autoOledEnabled && hasAnyRunningAccount && activityResumed && !oledOpen && !drawerOpen &&
+            (System.currentTimeMillis() - lastUserTouchAt) >= AUTO_OLED_IDLE_MS
+        ) {
+            setOledOverlayVisible(true)
+            return
+        }
 
         if (selectedAccountId.isEmpty() && total > 0) {
             selectedAccountId = accs.optJSONObject(0)?.optString("id").orEmpty()
@@ -1476,15 +1530,23 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        lastUserTouchAt = System.currentTimeMillis()
         activeInstance = java.lang.ref.WeakReference(this)
         bindCoordinatorCallbacks()
+        syncKeepScreenOn()
         if (!oledOpen) scheduleSurfaceSync(immediate = true)
     }
 
     override fun onPause() {
         activityResumed = false
         if (activeInstance?.get() === this) activeInstance = null
-        if (oledOpen) applyScreenDim(false)
+        if (oledOpen) {
+            try {
+                val lp = window.attributes
+                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                window.attributes = lp
+            } catch (_: Throwable) {}
+        }
         super.onPause()
     }
 

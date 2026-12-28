@@ -1817,7 +1817,7 @@ class ShiftSchedulerAndStoreTest {
         assertFalse(jsKt.contains("Object.defineProperty(window, 'devicePixelRatio'"))
         assertTrue(workerKt.contains("ContextThemeWrapper") && workerKt.contains("relayout(w, h)"))
         assertTrue(workerKt.contains("lastAttachedSurface") && workerKt.contains("KEY_PROFILE_FALLBACK"))
-        assertFalse(workerKt.contains("if (IMAGE_EXT_REGEX.matches(urlStr))"))
+        assertTrue(workerKt.contains("if (IMAGE_EXT_REGEX.matches(urlStr))") && workerKt.contains("\"Cache-Control\"") && workerKt.contains("no-store"))
         assertTrue(coordKt.contains("fun syncLiveTabSurfaces") && coordKt.contains("fun detachAllLiveTabSurfaces"))
         assertTrue(coordKt.contains("SurfacePackage)?.release()") && coordKt.contains("lastWakeRenewAt"))
         assertTrue(mainKt.contains("listOf(1, 2, 6)") && mainKt.contains("activeIpGroupId"))
@@ -1899,5 +1899,30 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(workerKt.contains("fun dispatchTouch(") && workerKt.contains("createDisplayContext(display)") && workerKt.contains("ERR_INTERNET_DISCONNECTED"))
         assertTrue(mainKt.contains("dispatchLiveTabTouch(accId") && mainKt.contains("isFocusableInTouchMode = false"))
         assertTrue(bridgeKt.contains("keepAlive = true") && bridgeKt.contains("soTimeout = 180_000") && bridgeKt.contains("resetActiveTunnels()"))
+    }
+
+    @Test
+    fun ultraLightHiddenTabs_autoOled_andOvernightStability() {
+        val preloadVisible = JsScripts.buildPreloadScript(
+            tabIndex = 0,
+            accountId = "acc_test",
+            fpsHeadlessMs = 33,
+            disableCanvasRender = false
+        )
+        assertTrue(preloadVisible.contains("__pcSkiaPatched"))
+        assertTrue(preloadVisible.contains("__vlmLowRamStyle"))
+        assertTrue(preloadVisible.contains("canvas{visibility:hidden!important;}"))
+
+        val base = File("src/main")
+        val workerKt = File(base, "java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
+        val mainKt = File(base, "java/com/volam/cloneandroid/ui/MainActivity.kt").readText(Charsets.UTF_8)
+        val coordKt = File(base, "java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
+
+        assertTrue(workerKt.contains("Cache-Control") && workerKt.contains("no-store"))
+        assertTrue(workerKt.contains("wv.layout(0, 0, 1, 1)") && workerKt.contains("5000L"))
+        assertTrue(workerKt.contains("staggerOffset"))
+        assertTrue(mainKt.contains("AUTO_OLED_IDLE_MS") && mainKt.contains("syncKeepScreenOn") && mainKt.contains("onUserInteraction"))
+        assertTrue(coordKt.contains("lastAutoRamCleanAt") && coordKt.contains("2 * 3600_000L") && coordKt.contains("lostRestartSeq"))
+        assertTrue(coordKt.contains("persistRuntimeState(runningScheduler = schedulerRunning)"))
     }
 }

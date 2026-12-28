@@ -450,7 +450,7 @@ object JsScripts {
         if (Number.isFinite(nextMs) && nextMs >= 16 && nextMs <= 500) {
           targetInterval = Math.floor(nextMs);
         } else {
-          targetInterval = vis ? 33 : 220;
+          targetInterval = vis ? 33 : 320;
         }
         var skip = (typeof lightCanvas === 'boolean') ? lightCanvas : !vis;
         window.__PC_FORCE_SKIP_DRAW__ = skip;
@@ -459,6 +459,9 @@ object JsScripts {
           var ls = document.getElementById('__vlmLowRamStyle');
           if (ls) ls.disabled = !skip;
         } catch (eLs) {}
+        if (!vis && window.__pcTrimDom) {
+          try { window.__pcTrimDom(); } catch (eTd) {}
+        }
         if (vis) {
           try {
             var head = document.head || document.documentElement;
@@ -571,72 +574,76 @@ object JsScripts {
     window.__pcOrigRaf = origRaf;
   } catch (eRaf) {}
 
-  if (${if (disableCanvasRender) "true" else "false"}) {
-    try {
-      if (typeof CanvasRenderingContext2D !== 'undefined' && CanvasRenderingContext2D.prototype && !CanvasRenderingContext2D.prototype.__pcSkiaPatched) {
-        CanvasRenderingContext2D.prototype.__pcSkiaPatched = true;
-        var cp = CanvasRenderingContext2D.prototype;
-        var wrapSkiaSkip = function (origFn) {
-          if (typeof origFn !== 'function') return function () {};
-          return function () {
-            if (window.__VLM_SKIP_DRAW__ === true && !window.__vlmOrbitSpyActive && this && this.canvas && (this.canvas.width > 240 || this.canvas.height > 240)) return;
-            return origFn.apply(this, arguments);
-          };
+  // Always install Skia/WebGL/Audio/LowRamStyle patches so visible->hidden transitions
+  // drop GPU/RAM dynamically via window.__VLM_SKIP_DRAW__ without requiring a reload.
+  try {
+    if (typeof CanvasRenderingContext2D !== 'undefined' && CanvasRenderingContext2D.prototype && !CanvasRenderingContext2D.prototype.__pcSkiaPatched) {
+      CanvasRenderingContext2D.prototype.__pcSkiaPatched = true;
+      var cp = CanvasRenderingContext2D.prototype;
+      var wrapSkiaSkip = function (origFn) {
+        if (typeof origFn !== 'function') return function () {};
+        return function () {
+          if (window.__VLM_SKIP_DRAW__ === true && !window.__vlmOrbitSpyActive && this && this.canvas && (this.canvas.width > 240 || this.canvas.height > 240)) return;
+          return origFn.apply(this, arguments);
         };
-        ['fill', 'stroke', 'fillRect', 'strokeRect', 'clearRect', 'fillText', 'strokeText', 'arc', 'ellipse', 'drawImage', 'putImageData'].forEach(function (fnName) {
-          if (typeof cp[fnName] === 'function') cp[fnName] = wrapSkiaSkip(cp[fnName]);
-        });
+      };
+      ['fill', 'stroke', 'fillRect', 'strokeRect', 'clearRect', 'fillText', 'strokeText', 'arc', 'ellipse', 'drawImage', 'putImageData'].forEach(function (fnName) {
+        if (typeof cp[fnName] === 'function') cp[fnName] = wrapSkiaSkip(cp[fnName]);
+      });
+    }
+    var origGetCtx = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind) {
+      if (window.__VLM_SKIP_DRAW__ === true && kind && String(kind).toLowerCase().indexOf('webgl') >= 0) {
+        return null;
       }
-      var origGetCtx = HTMLCanvasElement.prototype.getContext;
-      HTMLCanvasElement.prototype.getContext = function (kind) {
-        if (kind && String(kind).toLowerCase().indexOf('webgl') >= 0) {
-          return null;
-        }
-        return origGetCtx.apply(this, arguments);
-      };
-    } catch (eCv) {}
+      return origGetCtx.apply(this, arguments);
+    };
+  } catch (eCv) {}
 
-    try {
-      window.Audio = function () {
-        return {
-          play: function () { return Promise.resolve(); },
-          pause: function () {},
-          load: function () {},
-          addEventListener: function () {},
-          removeEventListener: function () {},
-          volume: 0,
-          muted: true
-        };
+  try {
+    window.Audio = function () {
+      return {
+        play: function () { return Promise.resolve(); },
+        pause: function () {},
+        load: function () {},
+        addEventListener: function () {},
+        removeEventListener: function () {},
+        volume: 0,
+        muted: true
       };
-      var fakeGain = { gain: { value: 0, setValueAtTime: function () {} }, connect: function () {} };
-      var fakeOsc = { connect: function () {}, start: function () {}, stop: function () {}, frequency: { value: 0 } };
-      var FakeAudioCtx = function () {
-        this.state = 'suspended';
-        this.destination = {};
-        this.createGain = function () { return fakeGain; };
-        this.createOscillator = function () { return fakeOsc; };
-        this.decodeAudioData = function () { return Promise.resolve(null); };
-        this.close = function () { return Promise.resolve(); };
-      };
-      window.AudioContext = FakeAudioCtx;
-      window.webkitAudioContext = FakeAudioCtx;
-    } catch (eAudio) {}
+    };
+    var fakeGain = { gain: { value: 0, setValueAtTime: function () {} }, connect: function () {} };
+    var fakeOsc = { connect: function () {}, start: function () {}, stop: function () {}, frequency: { value: 0 } };
+    var FakeAudioCtx = function () {
+      this.state = 'suspended';
+      this.destination = {};
+      this.createGain = function () { return fakeGain; };
+      this.createOscillator = function () { return fakeOsc; };
+      this.decodeAudioData = function () { return Promise.resolve(null); };
+      this.close = function () { return Promise.resolve(); };
+    };
+    window.AudioContext = FakeAudioCtx;
+    window.webkitAudioContext = FakeAudioCtx;
+  } catch (eAudio) {}
 
-    try {
-      var lowStyle = document.createElement('style');
+  try {
+    var lowStyle = document.getElementById('__vlmLowRamStyle');
+    if (!lowStyle) {
+      lowStyle = document.createElement('style');
       lowStyle.id = '__vlmLowRamStyle';
-      lowStyle.textContent = '*,*::before,*::after{animation:none!important;transition:none!important;box-shadow:none!important;text-shadow:none!important;filter:none!important;backdrop-filter:none!important;}';
-      lowStyle.disabled = !window.__VLM_SKIP_DRAW__;
+      lowStyle.textContent = '*,*::before,*::after{animation:none!important;transition:none!important;box-shadow:none!important;text-shadow:none!important;filter:none!important;backdrop-filter:none!important;}canvas{visibility:hidden!important;}';
       (document.head || document.documentElement).appendChild(lowStyle);
-    } catch (eCss) {}
-  }
+    }
+    lowStyle.disabled = !window.__VLM_SKIP_DRAW__;
+  } catch (eCss) {}
 
   window.__pcTrimDom = function () {
     try {
+      var cap = window.__VLM_SKIP_DRAW__ === true ? 30 : 55;
       var boxes = document.querySelectorAll('#log, .log, #chat, .chat, #logs, #u20lines, #chatLines, #logBox, #u20log');
       for (var b = 0; b < boxes.length; b++) {
         var box = boxes[b];
-        while (box.children && box.children.length > 55) {
+        while (box.children && box.children.length > cap) {
           box.removeChild(box.firstElementChild);
         }
       }

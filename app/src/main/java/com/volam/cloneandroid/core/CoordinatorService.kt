@@ -141,6 +141,8 @@ class CoordinatorService : Service() {
     private val visibleSurfaceRequests = ConcurrentHashMap<String, PendingSurfaceRequest>()
     private val forceIsolatedAccountIds = Collections.synchronizedSet(HashSet<String>())
     @Volatile private var lastWakeRenewAt: Long = 0L
+    @Volatile private var lastAutoRamCleanAt: Long = 0L
+    private val lostRestartSeq = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile private var serviceCreatedAt: Long = 0L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var netRecoverRunnable: Runnable? = null
@@ -459,7 +461,8 @@ class CoordinatorService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         try {
-            logMsg(null, "⚠️ Android yêu cầu tạm dừng dịch vụ nền (timeout FGS)", "warn")
+            persistRuntimeState(runningScheduler = schedulerRunning)
+            logMsg(null, "⚠️ Android yêu cầu tạm dừng dịch vụ nền (timeout FGS) — đã lưu phiên để tự khôi phục", "warn")
             stopSelf(startId)
         } catch (_: Throwable) {}
     }
@@ -729,13 +732,15 @@ class CoordinatorService : Service() {
                     rt.slotIndex = 0
                     emitState()
                     if (wasActiveRun && !rt.manualPaused && !rt.finishingOut && !manualPausedIds.contains(lostAccId)) {
-                        logMsg(lostAccId, "⚠️ $reason -> tự khởi động lại acc sau ${(1500L + slotIndex * 400L) / 1000.0}s", "warn")
+                        val seq = lostRestartSeq.getAndIncrement() % 6
+                        val delayMs = 6000L + seq * 5000L
+                        logMsg(lostAccId, "⚠️ $reason -> tự khởi động lại acc sau ${delayMs / 1000.0}s (chống OOM storm)", "warn")
                         mainHandler.postDelayed({
                             val cur = workers[lostAccId]
                             if (cur != null && !cur.manualPaused && !manualPausedIds.contains(lostAccId) && cur.status !in listOf("STOPPED", "PAUSED_VISIBLE")) {
                                 try { startAccount(lostAccId, bypassStagger = true) } catch (_: Exception) {}
                             }
-                        }, 1500L + slotIndex * 400L)
+                        }, delayMs)
                     }
                 }
             }
@@ -2665,11 +2670,20 @@ class CoordinatorService : Service() {
         try {
             // Non-blocking periodic mail transfer so a single mail scan never stalls scheduler/login polling
             val now = System.currentTimeMillis()
-            if (now - lastWakeRenewAt >= 6 * 3600_000L &&
+            if (now - lastWakeRenewAt >= 2 * 3600_000L &&
                 workers.values.any { it.status in listOf("RUNNING", "LOGGING_IN", "TRANSFERRING") }
             ) {
                 lastWakeRenewAt = now
                 acquireWakeLocks()
+            }
+            if (lastAutoRamCleanAt == 0L) lastAutoRamCleanAt = now
+            if (now - lastAutoRamCleanAt >= 15 * 60_000L && !vuotAiRunning &&
+                workers.values.any { it.status == "RUNNING" }
+            ) {
+                lastAutoRamCleanAt = now
+                mainHandler.post {
+                    try { freeRamAll() } catch (_: Throwable) {}
+                }
             }
             // Recover accounts stuck in PAUSED_VISIBLE if OS killed :inspect process while backgrounded
             val pausedVis = workers.values.filter {
