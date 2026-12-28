@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p63"
+    private const val PATCHER_CACHE_VER = "p64"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -816,7 +816,8 @@ window.__VLM_GAME_BUFFS__ = {
     if (typeof o === "undefined" || !o || !o.fac || !Array.isArray(o.inv)) {
       return { ok: false, reason: "no_char" };
     }
-    if (typeof localTownOnlyEnabled === "function" && localTownOnlyEnabled() && typeof localTownReady === "function" && !localTownReady()) {
+    if (typeof localTownOnlyEnabled === "function" && localTownOnlyEnabled() && typeof localTownReady === "function" && !localTownReady() &&
+        !(typeof localTownCombatTokens !== "undefined" && localTownCombatTokens && typeof localTownCombatTokens.has === "function" && localTownCombatTokens.has(itemKey))) {
       return { ok: false, reason: "need_town" };
     }
     if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
@@ -3408,7 +3409,7 @@ window.__VLM_VUOT_AI__ = {
         : (srv && typeof srv.paidLeft === "number" ? srv.paidLeft : null);
       const hpMax = Math.max(1, Number((typeof l !== "undefined" && l && ((l.P && (l.P.life || l.P.lifeMax)) || l.maxLife || l.hpMax)) || 1));
       const hpNow = Number((typeof l !== "undefined" && l && (l.life != null ? l.life : l.hp)) || hpMax);
-      const curSkillId = (typeof o !== "undefined" && o) ? o.main : 0;
+      const curSkillId = ((typeof o !== "undefined" && o && o.main) || (typeof l !== "undefined" && l && l.P && l.P.main && l.P.main.id) || 0);
       const ms = (typeof T !== "undefined" && T && curSkillId && curSkillId !== "basic") ? T[curSkillId] : null;
       const pAct = (typeof l !== "undefined" && l && l.P && Array.isArray(l.P.actives))
         ? l.P.actives.find((x) => x && String(x.id) === String(curSkillId))
@@ -3726,7 +3727,8 @@ window.__VLM_TOWN_RUNNER__ = {
       while (Date.now() < waitEnd && l.town) {
         const bWait = Boolean((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
           (typeof localRewardPending === "function" && localRewardPending()) ||
-          (window.localGameStorage && window.localGameStorage.frozen));
+          (window.localGameStorage && window.localGameStorage.frozen) ||
+          (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0));
         if (!bWait && (l.tpCd || 0) <= 0) break;
         await new Promise(function (r) { setTimeout(r, 250); });
       }
@@ -3746,6 +3748,9 @@ window.__VLM_TOWN_RUNNER__ = {
       if (!l.town) {
         restoreAfterLeave();
         return { ok: true, returned: true, mode: l.tower ? "tower" : ((typeof o !== "undefined" && o && o.mode) || targetMode) };
+      }
+      if (i >= 1) {
+        try { var bk = document.getElementById("bBack"); if (bk && !bk.disabled) bk.click(); } catch (_) {}
       }
       await new Promise(function (r) { setTimeout(r, 600); });
     }
