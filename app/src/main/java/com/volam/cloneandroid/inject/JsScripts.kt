@@ -484,7 +484,13 @@ object JsScripts {
               if (!document.getElementById('__vlm_live_fit_css')) {
                 var st = document.createElement('style');
                 st.id = '__vlm_live_fit_css';
-                st.textContent = 'html,body{width:100%!important;height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#0d1117!important;}';
+                st.textContent = 'html,body{width:100%!important;height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#0d1117!important;}' +
+                  '@media (max-width:440px){' +
+                  '.hkf,.mktf{flex-wrap:wrap!important;gap:4px!important;}' +
+                  '.hkf select,.mktf select{flex:1 1 calc(50% - 4px)!important;min-width:calc(50% - 4px)!important;max-width:100%!important;font-size:12px!important;}' +
+                  '#hkCards,.hkcards{grid-template-columns:minmax(0,1fr)!important;max-width:100%!important;box-sizing:border-box!important;}' +
+                  '.u2card,.mbox,#mBody{max-width:100%!important;box-sizing:border-box!important;}' +
+                  '}';
                 head.appendChild(st);
               }
             }
@@ -702,6 +708,137 @@ object JsScripts {
     document.addEventListener('focusin', notifyInput, true);
     document.addEventListener('click', notifyInput, true);
   } catch (eIme) {}
+
+  try {
+    var closeSelectSheet = function () {
+      var old = document.getElementById('__vlm_select_sheet');
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+    };
+    var openSelectSheet = function (el) {
+      try {
+        closeSelectSheet();
+        var openedAt = Date.now();
+        var overlay = document.createElement('div');
+        overlay.id = '__vlm_select_sheet';
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.68);display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box;touch-action:manipulation;';
+        var card = document.createElement('div');
+        card.style.cssText = 'background:#131b18;border:1px solid #bda365;border-radius:10px;width:min(92vw,340px);max-height:72vh;display:flex;flex-direction:column;color:#eadbb4;font-family:system-ui,sans-serif;box-shadow:0 12px 32px rgba(0,0,0,0.65);overflow:hidden;';
+        var hdr = document.createElement('div');
+        hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid #2e3b33;font-size:13px;font-weight:700;color:#fcd34d;flex-shrink:0;';
+        var lblText = 'Chọn mục';
+        try {
+          if (el.id) {
+            var lbl = document.querySelector('label[for="' + el.id + '"]');
+            if (lbl && lbl.textContent) lblText = String(lbl.textContent).trim().replace(/[:\s]+$/, '');
+          }
+          if (lblText === 'Chọn mục' && el.options && el.options[0] && el.options[0].textContent) {
+            lblText = String(el.options[0].textContent).trim();
+          }
+        } catch (eLbl) {}
+        var ttl = document.createElement('span');
+        ttl.textContent = lblText || 'Chọn mục';
+        ttl.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:8px;';
+        var xBtn = document.createElement('button');
+        xBtn.type = 'button';
+        xBtn.textContent = '✕';
+        xBtn.style.cssText = 'background:#243029;color:#eadbb4;border:1px solid #7d6335;border-radius:6px;width:28px;height:28px;font-size:14px;line-height:1;padding:0;flex-shrink:0;';
+        xBtn.addEventListener('click', function (evX) {
+          evX.preventDefault();
+          evX.stopPropagation();
+          closeSelectSheet();
+        });
+        hdr.appendChild(ttl);
+        hdr.appendChild(xBtn);
+        card.appendChild(hdr);
+
+        var list = document.createElement('div');
+        list.style.cssText = 'overflow-y:auto;-webkit-overflow-scrolling:touch;padding:4px 0;flex:1;';
+        var activeBtn = null;
+        var addOpt = function (opt) {
+          if (!opt || opt.hidden) return;
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          var isSel = opt.index === el.selectedIndex;
+          var txt = String(opt.textContent || opt.label || opt.value || '').trim();
+          btn.textContent = (isSel ? '✓ ' : '') + txt;
+          btn.disabled = !!opt.disabled;
+          btn.style.cssText = 'display:block;width:100%;text-align:left;padding:11px 14px;border:0;border-bottom:1px solid #1e2822;font-size:13px;line-height:1.3;box-sizing:border-box;' +
+            (isSel ? 'background:#2a3a2f;color:#fcd34d;font-weight:700;' : 'background:transparent;color:' + (opt.disabled ? '#6b7280' : '#eadbb4') + ';');
+          btn.addEventListener('click', function (evO) {
+            evO.preventDefault();
+            evO.stopPropagation();
+            if (Date.now() - openedAt < 180 || opt.disabled) return;
+            try {
+              var idx = opt.index;
+              var val = opt.value;
+              el.selectedIndex = idx;
+              var proto = window.HTMLSelectElement && window.HTMLSelectElement.prototype;
+              var desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
+              if (desc && desc.set) desc.set.call(el, val);
+              else el.value = val;
+            } catch (eSet) {}
+            closeSelectSheet();
+            try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch (eEv1) {}
+            try { el.dispatchEvent(new Event('change', { bubbles: true })); } catch (eEv2) {}
+          });
+          list.appendChild(btn);
+          if (isSel) activeBtn = btn;
+        };
+        var kids = el.children || [];
+        for (var ki = 0; ki < kids.length; ki++) {
+          var ch = kids[ki];
+          var cTag = ch && ch.tagName ? String(ch.tagName).toUpperCase() : '';
+          if (cTag === 'OPTGROUP') {
+            var grp = document.createElement('div');
+            grp.textContent = String(ch.label || '');
+            grp.style.cssText = 'padding:6px 14px 3px;font-size:11px;font-weight:700;color:#9ca3af;background:#0e1512;';
+            list.appendChild(grp);
+            var sub = ch.children || [];
+            for (var si = 0; si < sub.length; si++) addOpt(sub[si]);
+          } else if (cTag === 'OPTION') {
+            addOpt(ch);
+          }
+        }
+        card.appendChild(list);
+        overlay.appendChild(card);
+        overlay.addEventListener('click', function (evBg) {
+          if (Date.now() - openedAt < 180) return;
+          if (evBg.target === overlay) {
+            evBg.preventDefault();
+            evBg.stopPropagation();
+            closeSelectSheet();
+          }
+        });
+        (document.body || document.documentElement).appendChild(overlay);
+        if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+          setTimeout(function () { try { activeBtn.scrollIntoView({ block: 'center' }); } catch (eSc) {} }, 20);
+        }
+      } catch (eSh) {}
+    };
+    var isNativeSelectTarget = function (ev) {
+      if (window.__VLM_SKIP_DRAW__ === true) return null;
+      var t = ev && ev.target;
+      if (!t || !t.tagName) return null;
+      if (String(t.tagName).toUpperCase() !== 'SELECT') return null;
+      if (t.disabled || t.multiple) return null;
+      return t;
+    };
+    var suppressNativeSelect = function (ev) {
+      var sel = isNativeSelectTarget(ev);
+      if (!sel) return;
+      ev.preventDefault();
+      try { sel.focus(); } catch (eF) {}
+    };
+    document.addEventListener('pointerdown', suppressNativeSelect, true);
+    document.addEventListener('mousedown', suppressNativeSelect, true);
+    document.addEventListener('click', function (ev) {
+      var sel = isNativeSelectTarget(ev);
+      if (!sel) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      openSelectSheet(sel);
+    }, true);
+  } catch (eSel) {}
 })();
         """.trimIndent()
     }

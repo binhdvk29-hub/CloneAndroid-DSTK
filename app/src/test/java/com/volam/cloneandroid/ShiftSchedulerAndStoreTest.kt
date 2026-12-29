@@ -2213,4 +2213,19 @@ class ShiftSchedulerAndStoreTest {
         val boxIdx = uiJs.indexOf("id=\"dailyReportBox\"")
         assertTrue(reportIdx in 0 until selBtnIdx && selBtnIdx < boxIdx)
     }
+
+    @Test
+    fun v2027_customSelectPickerAndPortraitForgeLayoutFix() {
+        val jsKt = File("src/main/java/com/volam/cloneandroid/inject/JsScripts.kt").readText(Charsets.UTF_8)
+        assertTrue(jsKt.contains("__vlm_select_sheet"))
+        assertTrue(jsKt.contains("HTMLSelectElement"))
+        assertTrue(jsKt.contains("new Event('change', { bubbles: true })"))
+        assertTrue(jsKt.contains("Date.now() - openedAt < 180"))
+        assertTrue(jsKt.contains(".hkf,.mktf{flex-wrap:wrap!important"))
+        assertTrue(jsKt.contains("#hkCards,.hkcards{grid-template-columns:minmax(0,1fr)!important"))
+
+        val workerKt = File("src/main/java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
+        assertTrue(workerKt.contains("override fun onJsPrompt("))
+        assertTrue(workerKt.contains("override fun onJsBeforeUnload("))
+    }
 }

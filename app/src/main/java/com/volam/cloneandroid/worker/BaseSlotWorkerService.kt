@@ -601,6 +601,27 @@ open class BaseSlotWorkerService : Service() {
                 result?.confirm()
                 return true
             }
+
+            override fun onJsPrompt(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                defaultValue: String?,
+                result: android.webkit.JsPromptResult?
+            ): Boolean {
+                result?.cancel()
+                return true
+            }
+
+            override fun onJsBeforeUnload(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?
+            ): Boolean {
+                result?.confirm()
+                return true
+            }
         }
 
         wv.webViewClient = object : WebViewClient() {
