@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p65"
+    private const val PATCHER_CACHE_VER = "p66"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -1282,14 +1282,14 @@ window.__VLM_GAME_STATE__ = {
       towerDailyCapCount: Number((() => {
         const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
         if (window.__VLM_TOWER_DAILY_CAPPED__ && window.__VLM_TOWER_DAILY_CAPPED__.day === __day) {
-          return Number(window.__VLM_TOWER_DAILY_CAPPED__.count) || 2000;
+          return Number(window.__VLM_TOWER_DAILY_CAPPED__.count) || 500;
         }
         try {
           const __cid = String((typeof o !== "undefined" && o && (o.characterId || o.name)) || "default");
           const __raw = localStorage.getItem("vlm_tower_srv_cap_v1_" + __cid);
           if (__raw) {
             const __p = JSON.parse(__raw);
-            if (__p && __p.day === __day) return Number(__p.count) || 2000;
+            if (__p && __p.day === __day) return Number(__p.count) || 500;
           }
         } catch {}
         return 0;
@@ -2542,12 +2542,16 @@ function __vlmPickReflectPlan() {
     const actives = (P && Array.isArray(P.actives)) ? P.actives : [];
     const SK_1X_IDS = new Set([10, 29, 34, 45, 63, 65, 80, 85, 99, 102, 119, 122, 135, 145, 153, 155, 169]);
     const SK_3X_IDS = new Set([31, 35, 37, 47, 50, 54, 64, 68, 82, 105, 113, 138, 139, 140, 158, 164, 172, 272, 317, 385]);
+    const SK_150_IDS = new Set([1055, 1056, 1057, 1058, 1059, 1060, 1061, 1062, 1063, 1065, 1066, 1067, 1069, 1070, 1071, 1073, 1074, 1075, 1076, 1078, 1079, 1080, 1081]);
     const tier1xClean = [];
     const tier1xAny = [];
     const tier3xSafe = [];
     const tierSingleOther = [];
     const burstLeechCands = [];
     const burstSpotCands = [];
+    const c1xAll = [];
+    const c3xAll = [];
+    const c150All = [];
 
     for (const sk of actives) {
       if (!sk || sk.id == null || sk.id === "basic") continue;
@@ -2561,6 +2565,8 @@ function __vlmPickReflectPlan() {
       const form = (meta && meta.form != null) ? Number(meta.form) : -1;
       const is1x = SK_1X_IDS.has(sid) || (req > 0 && req <= 15);
       const is3x = !is1x && (SK_3X_IDS.has(sid) || (req >= 20 && req <= 35));
+      const skLv = (typeof o !== "undefined" && o && o.sk) ? (o.sk[sid] | 0) : 1;
+      const is150 = (SK_150_IDS.has(sid) || Number(meta && meta.tier) === 150 || req >= 150) && skLv >= 1;
       const geo = sk.geo || (meta && meta.geo) || null;
       const isSelfOrWall = Boolean(sk.around || form === 7 || (geo && (geo.k === "self" || geo.k === "wall")));
       const nMis = Math.max(1, Number(sk.nMis) || Number(meta && meta.childN) || 1);
@@ -2587,7 +2593,7 @@ function __vlmPickReflectPlan() {
       const cand = {
         id: normId,
         name: name,
-        tier: is1x ? "1x" : (is3x ? "3x" : "other"),
+        tier: is150 ? "150x" : (is1x ? "1x" : (is3x ? "3x" : "other")),
         estTargets: estTargets,
         isPoison: isPoison,
         hasLeech: hasLeech,
@@ -2596,8 +2602,12 @@ function __vlmPickReflectPlan() {
         dps: dps,
         isSafe1x: Boolean((is1x && !isSelfOrWall && nMis <= 1) || (is3x && !isSelfOrWall && !isSpot && nMis <= 1) || (isCleanPureSingle && req <= 60 && hasLeech)),
         is1x: is1x,
-        is3x: is3x
+        is3x: is3x,
+        is150: is150
       };
+      if (is1x && !isSelfOrWall && !isPoison) c1xAll.push(cand);
+      if (is3x && !isSelfOrWall && !isPoison) c3xAll.push(cand);
+      if (is150) c150All.push(cand);
 
       // Priority 1: pure single-target clean high-DPS weapon skill (e.g. NMK 88 / 385 / 85) OR 1x clean
       if ((isCleanPureSingle && req <= 60 && hasLeech && !isPoison) || (is1x && !isSelfOrWall && nMis <= 1)) {
@@ -2662,9 +2672,15 @@ function __vlmPickReflectPlan() {
       }
     }
 
-    return { safe, burstLeech, burstCappedAoe };
+    c1xAll.sort((a, b) => (a.estTargets - b.estTargets) || (b.dps - a.dps));
+    c3xAll.sort((a, b) => (b.leechRatio - a.leechRatio) || (b.dps - a.dps));
+    c150All.sort((a, b) => (Number(a.isPoison) - Number(b.isPoison)) || (b.dps - a.dps));
+    const best1x = c1xAll[0] || safe;
+    const best3x = c3xAll[0] || best1x || safe;
+    const best150 = c150All[0] || null;
+    return { safe, burstLeech, burstCappedAoe, best1x, best3x, best150 };
   } catch {
-    return { safe: basicFallback, burstLeech: null, burstCappedAoe: null };
+    return { safe: basicFallback, burstLeech: null, burstCappedAoe: null, best1x: basicFallback, best3x: basicFallback, best150: null };
   }
 }
 
@@ -3139,12 +3155,19 @@ function __vlmVuotAiCombatStep(dt) {
         st.pickedReflect = st.reflectPlan.safe;
       }
 
-      const plan = st.reflectPlan || { safe: st.bestSingleReflect, burstLeech: null, burstCappedAoe: null };
+      const plan = st.reflectPlan || { safe: st.bestSingleReflect, burstLeech: null, burstCappedAoe: null, best1x: null, best3x: null, best150: null };
       const bestCand = plan.safe || { id: "basic", name: "Đánh thường", tier: "basic", estTargets: 1, hasLeech: Boolean(l.P && Number(l.P.leech) >= 3), leechRatio: 0, isSafe1x: true };
       const bestClean1x = Boolean(bestCand.isSafe1x && (Number(bestCand.estTargets) || 1) === 1);
+      const vaSkillMode = String((window.__VLM_VUOT_AI_CFG__ && window.__VLM_VUOT_AI_CFG__.reflectSkillMode) || "auto");
 
       let chosen = bestCand;
-      if (plan.burstLeech && (!isReflect || hpRatio >= 0.50 || (st.pickedReflect && st.pickedReflect.id === plan.burstLeech.id && hpRatio >= 0.45))) {
+      if (vaSkillMode === "1x") {
+        chosen = plan.best1x || bestCand;
+      } else if (vaSkillMode === "3x") {
+        chosen = plan.best3x || plan.best1x || bestCand;
+      } else if (vaSkillMode === "150x") {
+        chosen = plan.best150 || plan.best3x || plan.best1x || bestCand;
+      } else if (plan.burstLeech && (!isReflect || hpRatio >= 0.50 || (st.pickedReflect && st.pickedReflect.id === plan.burstLeech.id && hpRatio >= 0.45))) {
         chosen = plan.burstLeech;
       } else if (isReflect && plan.burstCappedAoe) {
         const wasBurst = Boolean(st.pickedReflect && st.pickedReflect.id === plan.burstCappedAoe.id);
@@ -3264,6 +3287,119 @@ function __vlmVuotAiCombatStep(dt) {
     }
   } catch {}
 }
+
+window.__VLM_TOWER_EASE__ = {
+  ready: function () {
+    return Boolean(
+      window.localGameAuth && window.localGameStorage &&
+      typeof o !== "undefined" && o && o.characterId &&
+      typeof towerEase !== "undefined" && towerEase && typeof towerEase.load === "function"
+    );
+  },
+  _busy: function () {
+    return Boolean(
+      (typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+      (typeof localRewardPending === "function" && localRewardPending()) ||
+      (window.localGameStorage && window.localGameStorage.frozen)
+    );
+  },
+  getStatus: async function (force) {
+    if (!this.ready()) return { ok: false, reason: "not_ready" };
+    try {
+      const s = await towerEase.load(Boolean(force));
+      if (!s) return { ok: false, reason: "no_status" };
+      const best = Math.max(0, Number((typeof o !== "undefined" && o && o.stat && o.stat.towerBest) || (typeof Q === "function" && Q()?.stat?.towerBest) || 0) || 0);
+      const paidToday = Number.isSafeInteger(s.paidToday) ? s.paidToday : null;
+      const paidLimit = Number.isSafeInteger(s.paidLimit) ? s.paidLimit : null;
+      const paidSpent = Boolean(paidLimit !== null && paidLimit > 0 && paidToday !== null && paidToday >= paidLimit);
+      if (paidSpent) {
+        try {
+          const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+          const __cid = String((typeof o !== "undefined" && o && (o.characterId || o.name)) || "default");
+          const __rec = { cid: __cid, count: paidLimit, day: __day, at: Date.now() };
+          window.__VLM_TOWER_DAILY_CAPPED__ = __rec;
+          localStorage.setItem("vlm_tower_srv_cap_v1_" + __cid, JSON.stringify(__rec));
+        } catch {}
+      }
+      return {
+        ok: true,
+        tokens: Math.max(0, Number(s.tokens) || 0),
+        boughtToday: Boolean(s.boughtToday),
+        usedToday: Boolean(s.usedToday),
+        kim: Number(s.kim) || 50,
+        floors: Number(s.floors) || 500,
+        paidToday: paidToday,
+        paidLimit: paidLimit,
+        paidSpent: paidSpent,
+        ease: s.ease || null,
+        next: s.next || null,
+        inTower: Boolean(typeof l !== "undefined" && l && l.tower),
+        knb: Math.max(0, Number(o && o.knb) || 0),
+        towerBest: best
+      };
+    } catch (e) {
+      return { ok: false, reason: String((e && e.message) || e) };
+    }
+  },
+  buy: async function () {
+    if (!this.ready()) return { ok: false, reason: "not_ready" };
+    if (this._busy()) return { ok: false, reason: "busy" };
+    const st = await this.getStatus(true);
+    if (!st.ok) return st;
+    if (st.paidSpent) return { ok: false, reason: "paid_cap_reached", status: st };
+    if (st.boughtToday) return { ok: false, reason: "already_bought", status: st };
+    if (st.knb < st.kim) return { ok: false, reason: "insufficient_knb", status: st };
+    const rwFn = typeof localRewardAction === "function" ? localRewardAction : null;
+    if (!rwFn) return { ok: false, reason: "no_fn" };
+    const slot = typeof m0 === "number" ? m0 : (window.localGameSlot | 0);
+    try {
+      await rwFn("/api/tower-ease/buy", { slot: slot });
+      const after = await this.getStatus(true);
+      const bought = Boolean(after.ok && (after.boughtToday || after.tokens > st.tokens));
+      return { ok: bought, reason: bought ? "" : "buy_failed", status: after };
+    } catch (e) {
+      return { ok: false, reason: String((e && e.message) || e) };
+    }
+  },
+  use: async function () {
+    if (!this.ready()) return { ok: false, reason: "not_ready" };
+    if (this._busy()) return { ok: false, reason: "busy" };
+    if (typeof l !== "undefined" && l && l.tower) return { ok: false, reason: "in_tower" };
+    const st = await this.getStatus(true);
+    if (!st.ok) return st;
+    if (st.paidSpent) return { ok: false, reason: "paid_cap_reached", status: st };
+    if (st.usedToday) return { ok: false, reason: "already_used", status: st };
+    if (st.tokens <= 0) return { ok: false, reason: "no_tokens", status: st };
+    if (st.ease && Number(st.ease.to) > 0 && st.towerBest < Number(st.ease.to)) {
+      return { ok: false, reason: "ease_active", status: st };
+    }
+    const trFn = typeof localTradeApi === "function" ? localTradeApi : null;
+    if (!trFn) return { ok: false, reason: "no_fn" };
+    const slot = typeof m0 === "number" ? m0 : (window.localGameSlot | 0);
+    const reqId = (window.crypto && typeof window.crypto.randomUUID === "function")
+      ? window.crypto.randomUUID()
+      : ("te-" + Date.now() + "-" + Math.random().toString(16).slice(2));
+    try {
+      const res = await trFn("/api/tower-ease/use", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          accountId: window.localGameAuth.user.id,
+          generation: window.localGameStorage.generation,
+          slot: slot,
+          requestId: reqId
+        })
+      });
+      if (!res || res.ok !== true || !Number.isSafeInteger(res.from) || !Number.isSafeInteger(res.to)) {
+        return { ok: false, reason: String((res && (res.error || res.message)) || "use_failed") };
+      }
+      const after = await this.getStatus(true);
+      return { ok: true, from: res.from, to: res.to, floors: Number(res.floors) || 500, status: after };
+    } catch (e) {
+      return { ok: false, reason: String((e && e.message) || e) };
+    }
+  }
+};
 
 window.__VLM_VUOT_AI__ = {
   setCfg: function (cfg) {
@@ -5059,31 +5195,26 @@ var __vlmRestoreScrolls = function (saved) {
             patched = patched.replace(sharedGoldSellAnchor, sharedGoldSellRepl)
         }
 
-        val towerCapAnchor = "if (Number.isSafeInteger(outcome.towerDailyCapped)) {"
+        val towerCapAnchor = "var towerDailyCapNotice = function (outcome) {"
         val towerCapRepl =
-            "const __capMsg = Array.isArray(outcome.messages) ? outcome.messages.find(function(msg){ return String(msg || \"\").indexOf(\"đã nhận thưởng lần đầu đủ\") >= 0; }) : \"\";\n" +
-            "  if (__capMsg) {\n" +
-            "    try {\n" +
-            "      const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);\n" +
+            "var towerDailyCapNotice = function (outcome) {\n" +
+            "  try {\n" +
+            "    const __msgs = outcome && Array.isArray(outcome.messages) ? outcome.messages : [];\n" +
+            "    const __capMsg = __msgs.find(function (msg) { return String(msg || \"\").indexOf(\"đã nhận thưởng lần đầu đủ\") >= 0; });\n" +
+            "    const __easeDoneMsg = __msgs.find(function (msg) { return String(msg || \"\").indexOf(\"🎫 Đã leo hết\") >= 0; });\n" +
+            "    const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);\n" +
+            "    const __cid = String((typeof o !== \"undefined\" && o && (o.characterId || o.name)) || \"default\");\n" +
+            "    if (__capMsg) {\n" +
             "      const __m = String(__capMsg).match(/đã nhận thưởng lần đầu đủ\\s*([\\d.,]+)/i);\n" +
             "      const __parsedCap = __m ? Number(__m[1].replace(/[.,]/g, \"\")) : 0;\n" +
-            "      const __rec = { count: (__parsedCap > 0 ? __parsedCap : 2000), day: __day, at: Date.now() };\n" +
+            "      const __rec = { cid: __cid, count: (__parsedCap > 0 ? __parsedCap : 500), day: __day, at: Date.now() };\n" +
             "      window.__VLM_TOWER_DAILY_CAPPED__ = __rec;\n" +
-            "      const __cid = String((typeof o !== \"undefined\" && o && (o.characterId || o.name)) || \"default\");\n" +
             "      localStorage.setItem(\"vlm_tower_srv_cap_v1_\" + __cid, JSON.stringify(__rec));\n" +
-            "    } catch {}\n" +
-            "  }\n" +
-            "  if (Number.isSafeInteger(outcome.towerDailyCapped)) {\n" +
-            "    try {\n" +
-            "      const __cap = Number(outcome.towerDailyCapped);\n" +
-            "      if (__cap > 0) {\n" +
-            "        const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);\n" +
-            "        const __rec = { count: __cap, day: __day, at: Date.now() };\n" +
-            "        window.__VLM_TOWER_DAILY_CAPPED__ = __rec;\n" +
-            "        const __cid = String((typeof o !== \"undefined\" && o && (o.characterId || o.name)) || \"default\");\n" +
-            "        localStorage.setItem(\"vlm_tower_srv_cap_v1_\" + __cid, JSON.stringify(__rec));\n" +
-            "      }\n" +
-            "    } catch {}"
+            "    }\n" +
+            "    if (__easeDoneMsg) {\n" +
+            "      window.__VLM_TOWER_EASE_DONE__ = { cid: __cid, day: __day, at: Date.now() };\n" +
+            "    }\n" +
+            "  } catch {}"
         if (patched.contains(towerCapAnchor)) {
             patched = patched.replace(towerCapAnchor, towerCapRepl)
         }

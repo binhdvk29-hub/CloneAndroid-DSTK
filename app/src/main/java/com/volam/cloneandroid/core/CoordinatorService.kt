@@ -1585,7 +1585,7 @@ class CoordinatorService : Service() {
 
         if (tel.optBoolean("towerDailyCapped", false)) {
             val rawCap = tel.optInt("towerDailyCapCount", 0)
-            val capCnt = if (rawCap > 0) rawCap else 2000
+            val capCnt = if (rawCap > 0) rawCap else 500
             if (acc == null || acc.dailyProgress.towerServerCappedDate != vnDate || acc.dailyProgress.towerServerCapCount < capCnt) {
                 store.updateAccountTowerMetrics(
                     accId = accountId,
@@ -2754,7 +2754,7 @@ class CoordinatorService : Service() {
         if (acc.dailyProgress.towerServerCappedDate == vnDate) {
             obj.put("_towerServerCappedDate", vnDate)
             val rawSrvCap = acc.dailyProgress.towerServerCapCount
-            obj.put("_towerServerCapCount", if (rawSrvCap > 0) rawSrvCap else 2000)
+            obj.put("_towerServerCapCount", if (rawSrvCap > 0) rawSrvCap else 500)
         }
         return obj
     }
@@ -5413,7 +5413,7 @@ class CoordinatorService : Service() {
         val enabledIds = store.listAccounts().filter { it.enabled }.map { it.id }
         val scanIds = (memberIds + enabledIds).distinct()
         val memberSet = memberIds.toSet()
-        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
+        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("reflectSkillMode", cfg.reflectSkillMode).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
 
         coroutineScope {
             scanIds.map { id ->
@@ -5655,7 +5655,7 @@ class CoordinatorService : Service() {
         if (leaderId.isEmpty() || memberIds.isEmpty()) {
             return JSONObject().put("ok", false).put("error", "Chưa cấu hình Đội trưởng/Thành viên Vượt Ải.")
         }
-        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
+        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("reflectSkillMode", cfg.reflectSkillMode).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
         vuotAiStepText = "1/3 Đang khóa AutoPilot & đưa ${memberIds.size} acc về Biện Kinh..."
         vuotAiReadyToStart = false
         vuotAiReadyCount = 0
@@ -5884,7 +5884,7 @@ class CoordinatorService : Service() {
                 .put("readyToStart", cur.optBoolean("readyToStart", false))
                 .put("message", "Tất cả thành viên đã ở trong phòng.")
         }
-        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
+        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("reflectSkillMode", cfg.reflectSkillMode).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
         vuotAiStepText = "📢 Đang gọi lại ${missingIds.size + needSyncOnly.size} acc chưa sẵn sàng vào phòng #$code (bỏ qua ${skippedInRoom.size} acc đã trong phòng)..."
         emitState()
 
@@ -6002,7 +6002,7 @@ class CoordinatorService : Service() {
             if (isMemberReady(vuotAiSnapshots[id], code)) alreadyIn.add(id)
             else toJoin.add(id)
         }
-        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
+        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("reflectSkillMode", cfg.reflectSkillMode).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
         if (toJoin.isNotEmpty()) {
             vuotAiStepText = "Đang đưa ${toJoin.size} acc về Biện Kinh & nhập mã $code (bỏ qua ${alreadyIn.size} acc đã trong phòng)..."
             emitState()

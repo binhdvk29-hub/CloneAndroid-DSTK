@@ -46,6 +46,11 @@ class ConfigStore(private val dataDir: File) {
                 loadedSettings = loadedSettings.copy(towerDailyLimit2000Migrated = true)
                 migrated = true
             }
+            val needTower500Rev2Migrate = !loadedSettings.towerDailyLimit500Rev2Migrated
+            if (needTower500Rev2Migrate) {
+                loadedSettings = loadedSettings.copy(towerDailyLimit500Rev2Migrated = true)
+                migrated = true
+            }
             settings = loadedSettings
 
             val pgArr = parsed.optJSONArray("proxyGroups")
@@ -77,6 +82,10 @@ class ConfigStore(private val dataDir: File) {
                         var acc = AccountRecord.fromJson(rawObj)
                         if (needTower2000Migrate && acc.autoConfig.towerDailyLimit == 500) {
                             acc = acc.copy(autoConfig = acc.autoConfig.copy(towerDailyLimit = 2000))
+                            migrated = true
+                        }
+                        if (needTower500Rev2Migrate && acc.autoConfig.towerDailyLimit == 2000) {
+                            acc = acc.copy(autoConfig = acc.autoConfig.copy(towerDailyLimit = 500))
                             migrated = true
                         }
                         if (TransferConfig.isLegacyDefaultCategories(acc.transferConfig.categories)) {

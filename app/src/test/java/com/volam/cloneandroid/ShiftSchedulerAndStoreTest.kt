@@ -1200,7 +1200,7 @@ class ShiftSchedulerAndStoreTest {
             File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt")
         ).first { it.exists() }.readText(Charsets.UTF_8)
         assertTrue(gpFile.contains("const recentlyHit = safe(") && gpFile.contains("recentlyHit: recentlyHit"))
-        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p65\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
+        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p66\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
         assertTrue(tpl.contains("live?.inWorldBossArena") && tpl.contains("live?.inBattlefield") && tpl.contains("inBossDom") && tpl.contains("if (live?.recentlyHit)"))
         assertTrue(tpl.contains("st && st.mainSkillName") && !tpl.contains("state.config.autopilot.mainSkillName"))
         assertTrue(uiJs.contains("function isBogusSectCharName(") && uiJs.contains("phai|giao|bang|mon"))
@@ -1475,7 +1475,7 @@ class ShiftSchedulerAndStoreTest {
                 File("app/src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt"),
                 File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt")
             ).first { it.exists() }.readText(Charsets.UTF_8)
-            assertTrue(gpSrc.contains("PATCHER_CACHE_VER = \"p65\""))
+            assertTrue(gpSrc.contains("PATCHER_CACHE_VER = \"p66\""))
             assertTrue(gpSrc.contains("localTownCombatTokens.has(itemKey)"))
             assertTrue(gpSrc.contains("localEquipmentJobs.size > 0"))
             assertTrue(gpSrc.contains("document.getElementById(\"bBack\")"))
@@ -1617,7 +1617,7 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(gpKtSrc.contains("function __vlmVuotAiCombatStep"))
             assertTrue(gpKtSrc.contains("function __vlmPickSafeReflectSkill"))
             assertTrue(gpKtSrc.contains("window.__VLM_VUOT_AI__"))
-            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p65\""))
+            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p66\""))
             assertTrue(gpKtSrc.contains("__VLM_VA_JUST_RESTORED__") && gpKtSrc.contains("__VLM_TOWN_RUNNER__") && gpKtSrc.contains("claimAllMail: async function"))
             assertTrue(gpKtSrc.contains("canAutoDismount") && gpKtSrc.contains("Ka(false, true)"))
             assertFalse(gpKtSrc.contains("if (!meta.inLobby) window.__VLM_VA_HOLD_UNTIL__ = 0;"))
@@ -1654,7 +1654,7 @@ class ShiftSchedulerAndStoreTest {
         ).first { it.exists() }.readText(Charsets.UTF_8)
         assertTrue(mainActSrc.contains("setChildSurfacePackage") && mainActSrc.contains("oledOverlay") && mainActSrc.contains("drawerPanel"))
             assertTrue(apJsText.contains("live.vaPreparing") && apJsText.contains("vlm_tower_daily_v1"))
-            assertEquals(2000, com.volam.cloneandroid.data.AutoConfig().towerDailyLimit)
+            assertEquals(500, com.volam.cloneandroid.data.AutoConfig().towerDailyLimit)
             assertEquals("farm", com.volam.cloneandroid.data.AutoConfig().towerAfterLimitMode)
             assertTrue(gpKtSrc.contains("getHorseSnapshot") && gpKtSrc.contains("stashNewHorses") && gpKtSrc.contains("openHorseChests") && gpKtSrc.contains("sellSpareHorses"))
             assertFalse(com.volam.cloneandroid.data.AppSettings().horseShareEnabled)
@@ -1980,7 +1980,7 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(protoKt.contains("CMD_COMMIT_INPUT") && protoKt.contains("KEY_INPUT_TEXT"))
         assertTrue(workerKt.contains("wv.layout(0, 0, 360, 640)") && workerKt.contains("fun commitInputText("))
         assertTrue(jsKt.contains("clientWidth === 0") && jsKt.contains("emitToHost('inputFocus'"))
-        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p65\"") && gpKt.contains("level: Number(o.lvl || o.lv || 0)"))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p66\"") && gpKt.contains("level: Number(o.lvl || o.lv || 0)"))
         assertTrue(mainKt.contains("WindowInsetsCompat.Type.ime()") && mainKt.contains("showNativeInputDialog"))
     }
 
@@ -2045,7 +2045,7 @@ class ShiftSchedulerAndStoreTest {
         val workerKt = File(base, "java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
         val coordKt = File(base, "java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
 
-        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p65\""))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p66\""))
         assertTrue(tplJs.contains("const runTownTx = async") && tplJs.contains("trip.leavingSince"))
         assertTrue(gpKt.contains("rg(\"farm\")") && gpKt.contains("savedPrev: null") && gpKt.contains("releaseTownHold: async function"))
         assertTrue(gpKt.contains("__VLM_TOWN_HOLD_UNTIL__"))
@@ -2110,17 +2110,17 @@ class ShiftSchedulerAndStoreTest {
     }
 
     @Test
-    fun v2021_towerDailyLimit2000Migration_andLatentBugFixes() {
-        val dir = createTempDir(prefix = "dstk-tower-2000-")
+    fun v2021_towerDailyLimit500Rev2Migration_andLatentBugFixes() {
+        val dir = createTempDir(prefix = "dstk-tower-500-")
         try {
             val dbFile = File(dir, "db.json")
             dbFile.writeText(
                 JSONObject()
-                    .put("settings", JSONObject().put("port", 8798))
+                    .put("settings", JSONObject().put("port", 8798).put("towerDailyLimit2000Migrated", true))
                     .put(
                         "accounts",
                         org.json.JSONArray()
-                            .put(JSONObject().put("id", "a1").put("username", "u1").put("autoConfig", JSONObject().put("towerDailyLimit", 500)))
+                            .put(JSONObject().put("id", "a1").put("username", "u1").put("autoConfig", JSONObject().put("towerDailyLimit", 2000)))
                             .put(JSONObject().put("id", "a2").put("username", "u2").put("autoConfig", JSONObject().put("towerDailyLimit", 0)))
                             .put(JSONObject().put("id", "a3").put("username", "u3").put("autoConfig", JSONObject().put("towerDailyLimit", 1234)))
                     )
@@ -2129,16 +2129,33 @@ class ShiftSchedulerAndStoreTest {
             )
             val store = ConfigStore(dir)
             store.load()
-            assertTrue(store.getSettings().towerDailyLimit2000Migrated)
-            assertEquals(2000, store.getAccount("a1")!!.autoConfig.towerDailyLimit)
+            assertTrue(store.getSettings().towerDailyLimit500Rev2Migrated)
+            assertEquals(500, store.getAccount("a1")!!.autoConfig.towerDailyLimit)
             assertEquals(0, store.getAccount("a2")!!.autoConfig.towerDailyLimit)
             assertEquals(1234, store.getAccount("a3")!!.autoConfig.towerDailyLimit)
         } finally {
             dir.deleteRecursively()
         }
         val gpKt = File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt").readText(Charsets.UTF_8)
-        assertTrue(gpKt.contains("if (__cap > 0)"))
+        assertTrue(gpKt.contains("var towerDailyCapNotice = function (outcome) {"))
+        assertTrue(gpKt.contains("🎫 Đã leo hết"))
         assertTrue(gpKt.contains("window.__VLM_TOWER_KEEP_AFTER_LIMIT__"))
         assertTrue(gpKt.contains("match(/đã nhận thưởng lần đầu đủ"))
+    }
+
+    @Test
+    fun v2022_vaReflect150x_andAutoTowerEase() {
+        assertEquals(false, com.volam.cloneandroid.data.AutoConfig().autoTowerEase)
+        assertEquals("auto", com.volam.cloneandroid.data.VuotAiSettings().reflectSkillMode)
+        val merged = com.volam.cloneandroid.data.VuotAiSettings().mergePatch(JSONObject().put("reflectSkillMode", "150x"))
+        assertEquals("150x", merged.reflectSkillMode)
+        val bad = com.volam.cloneandroid.data.VuotAiSettings().mergePatch(JSONObject().put("reflectSkillMode", "999x"))
+        assertEquals("auto", bad.reflectSkillMode)
+        val gpKt = File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt").readText(Charsets.UTF_8)
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p66\""))
+        assertTrue(gpKt.contains("window.__VLM_TOWER_EASE__"))
+        assertTrue(gpKt.contains("SK_150_IDS") && gpKt.contains("best150"))
+        val tplJs = File("src/main/assets/js/autopilot-template.js").readText(Charsets.UTF_8)
+        assertTrue(tplJs.contains("checkAutoTowerEase(") && tplJs.contains("autoTowerEase"))
     }
 }

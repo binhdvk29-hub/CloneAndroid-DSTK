@@ -163,8 +163,9 @@
       towerKiteMode: 'auto',  // 'auto' | 'melee' | 'ranged' | 'corner' | 'off'
       towerAntiStuck: true,   // Tự rút khỏi Tháp khi chết 3 lần hoặc 8p không qua tầng
       towerStuckCooldownMin: 10, // Thời gian nghỉ ngoài Tháp (phút) trước khi thử lại
-      towerDailyLimit: 2000,   // Giới hạn tầng leo / ngày (0 = không giới hạn · mặc định 2000)
+      towerDailyLimit: 500,   // Giới hạn tầng leo / ngày (0 = không giới hạn · mặc định 500)
       towerAfterLimitMode: 'farm', // 'farm' | 'keep'
+      autoTowerEase: false,   // Tự mua & dùng Lệnh Bài Hồi Tháp (50 KNB · 500 tầng dễ/ngày)
       _towerStartFloorToday: 0,
       _towerFloorDate: '',
       autoSellTown: false,    // Tự bấm #bSellTown khi hành trang gần đầy
@@ -271,8 +272,9 @@
         towerKiteMode: 'auto',
         towerAntiStuck: true,
         towerStuckCooldownMin: 10,
-        towerDailyLimit: 2000,
+        towerDailyLimit: 500,
         towerAfterLimitMode: 'farm',
+        autoTowerEase: false,
         _towerStartFloorToday: 0,
         _towerFloorDate: '',
         autoSellTown: false,
@@ -1548,20 +1550,96 @@
     }
     const effectiveBest = Math.max(curBestFl, Number(td.maxBest) || 0);
     const todayCount = (effectiveBest > 0 && td.startFloor > 0) ? Math.max(0, effectiveBest - td.startFloor) : 0;
-    const limit = Math.max(0, Math.floor(Number(ap?.towerDailyLimit ?? 2000) || 0));
+    const limit = Math.max(0, Math.floor(Number(ap?.towerDailyLimit ?? 500) || 0));
     const cfgSrvCap = (ap && ap._towerServerCappedDate === vnDayKey) ? (Number(ap._towerServerCapCount) || 0) : 0;
     const serverCapCount = Math.max(Number(live?.towerDailyCapCount) || 0, cfgSrvCap);
     const serverCapped = Boolean(live?.towerDailyCapped === true || (ap && ap._towerServerCappedDate === vnDayKey));
     const effectiveTodayCount = serverCapped
-      ? Math.max(todayCount, serverCapCount || limit || 2000)
+      ? Math.max(todayCount, serverCapCount || limit || 500)
       : todayCount;
-    const effectiveLimit = limit > 0 ? limit : (serverCapCount || 2000);
+    const effectiveLimit = limit > 0 ? limit : (serverCapCount || 500);
     const reached = Boolean(
       ap?.afterDailyMode === 'tower' &&
       ap?.towerAfterLimitMode !== 'keep' &&
       ((limit > 0 && effectiveTodayCount >= limit) || serverCapped)
     );
     return { todayCount: effectiveTodayCount, limit, effectiveLimit, serverCapped, serverCapCount, reached, td, tdKey };
+  }
+
+  async function checkAutoTowerEase(live, ap, now) {
+    if (!ap || !ap.autoTowerEase || state.towerEaseBusy) return false;
+    if (now < (state.towerEaseNextAt || 0)) return false;
+    if (!live || live.dead || live.inDg || live.inSat || live.inBattlefield || live.inVuotAi || live.vaPreparing || live.inWorldBossArena || live.inWb) return false;
+    if (isGameTxBusy() || state.txBusy) return false;
+    const bridge = window.__VLM_TOWER_EASE__;
+    if (!bridge || typeof bridge.ready !== 'function' || !bridge.ready()) return false;
+    state.towerEaseBusy = true;
+    try {
+      let st = await bridge.getStatus(false);
+      if (!st || !st.ok) {
+        state.towerEaseNextAt = now + 60000;
+        return false;
+      }
+      if (st.usedToday || st.paidSpent) {
+        state.towerEaseNextAt = now + 10 * 60000;
+        return false;
+      }
+      const easeActive = Boolean(st.ease && Number(st.ease.to) > 0 && (Number(st.towerBest) || 0) < Number(st.ease.to));
+      if (easeActive) {
+        state.towerEaseNextAt = now + 10 * 60000;
+        return false;
+      }
+      if (st.tokens <= 0) {
+        if (st.boughtToday || st.knb < st.kim) {
+          state.towerEaseNextAt = now + 10 * 60000;
+          return false;
+        }
+        const br = await bridge.buy();
+        if (!br || !br.ok) {
+          state.towerEaseNextAt = now + (br && br.reason === 'busy' ? 10000 : 10 * 60000);
+          return false;
+        }
+        log(`🎫 Đã mua 1 Lệnh Bài Hồi Tháp (-${st.kim} KNB)`);
+        await sleep(350);
+        st = await bridge.getStatus(true);
+        if (!st || !st.ok || st.tokens <= 0) {
+          state.towerEaseNextAt = now + 60000;
+          return false;
+        }
+      }
+      if (st.tokens > 0 && !st.usedToday) {
+        if (st.inTower || live.inTower) {
+          const actions = window.__VLM_GAME_ACTIONS__;
+          if (actions && typeof actions.exitTowerForWb === 'function') actions.exitTowerForWb();
+          else await withStealth(() => switchMode('farm'));
+          const deadline = Date.now() + 4000;
+          while (Date.now() < deadline) {
+            await sleep(250);
+            const cur = readLiveGameState(null);
+            if (cur && !cur.inTower) break;
+          }
+          const afterExit = readLiveGameState(null);
+          if (afterExit && afterExit.inTower) {
+            state.towerEaseNextAt = now + 3000;
+            return true;
+          }
+        }
+        const ur = await bridge.use();
+        if (ur && ur.ok) {
+          state.towerEaseNextAt = now + 10 * 60000;
+          log(`🗼 Đã dùng Lệnh Bài Hồi Tháp (tầng ${ur.from}–${ur.to} dễ như 1–${ur.floors || 500})`);
+          setAction(`Đã dùng LB Hồi Tháp (${ur.from}–${ur.to})`);
+          return true;
+        }
+        state.towerEaseNextAt = now + (ur && ur.reason === 'busy' ? 10000 : 60000);
+      }
+      return false;
+    } catch (_) {
+      state.towerEaseNextAt = now + 60000;
+      return false;
+    } finally {
+      state.towerEaseBusy = false;
+    }
   }
 
   // ==================== AUTOPILOT v622 ACTIONS ====================
@@ -3112,6 +3190,10 @@
       }
 
       if (ap.afterDailyMode === 'tower' && !inTowerCooldown && !reachedTowerDailyLimit) {
+        if (ap.autoTowerEase && !overlayBusy) {
+          const usedEase = await checkAutoTowerEase(live, ap, now);
+          if (usedEase) return;
+        }
         if (currentMode !== 'tower') {
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
             state.lastModeSwitchAt = now;
@@ -4281,6 +4363,9 @@
     if (c.towerAfterLimitMode === 'keep' || c.towerAfterLimitMode === 'farm') {
       out.towerAfterLimitMode = c.towerAfterLimitMode;
       window.__VLM_TOWER_KEEP_AFTER_LIMIT__ = (c.towerAfterLimitMode === 'keep');
+    }
+    if (c.autoTowerEase !== undefined) {
+      out.autoTowerEase = Boolean(c.autoTowerEase);
     }
     if (c._towerStartFloorToday !== undefined) {
       out._towerStartFloorToday = Math.max(0, Math.floor(Number(c._towerStartFloorToday) || 0));

@@ -908,10 +908,12 @@ function captureActiveTabIntoDraft() {
       const tcdEl = document.getElementById('aTowerStuckCooldown');
       const tLimEl = document.getElementById('aTowerDailyLimit');
       const tAfterEl = document.getElementById('aTowerAfterLimit');
+      const tEaseEl = document.getElementById('aAutoTowerEase');
       if (tasEl) ac.towerAntiStuck = Boolean(tasEl.checked);
       if (tcdEl) ac.towerStuckCooldownMin = Math.max(2, Math.min(180, Math.floor(Number(tcdEl.value) || 10)));
       if (tLimEl) ac.towerDailyLimit = Math.max(0, Math.min(50000, Math.floor(Number(tLimEl.value) || 0)));
       if (tAfterEl) ac.towerAfterLimitMode = tAfterEl.value === 'keep' ? 'keep' : 'farm';
+      if (tEaseEl) ac.autoTowerEase = Boolean(tEaseEl.checked);
       if (draftSettings) {
         const bOn = document.getElementById('setBossHkOn');
         const bMode = document.getElementById('setBossHkMode');
@@ -1577,8 +1579,8 @@ function renderTowerTab(body, acc) {
         </div>
         <div class="form-row" style="margin-top:6px;">
           <span class="lbl">Giới hạn tầng / ngày:</span>
-          <input type="number" id="aTowerDailyLimit" min="0" max="50000" step="50" value="${ac.towerDailyLimit ?? 2000}" style="width:72px" />
-          <span class="note" style="margin:0">(0 = không giới hạn · mặc định 2000)</span>
+          <input type="number" id="aTowerDailyLimit" min="0" max="50000" step="50" value="${ac.towerDailyLimit ?? 500}" style="width:72px" />
+          <span class="note" style="margin:0">(0 = không giới hạn · mặc định 500)</span>
         </div>
         <div class="form-row">
           <span class="lbl">Đủ tầng ngày thì:</span>
@@ -1586,6 +1588,9 @@ function renderTowerTab(body, acc) {
             <option value="farm" ${ac.towerAfterLimitMode !== 'keep' ? 'selected' : ''}>⚔️ Chuyển sang Luyện công (Map)</option>
             <option value="keep" ${ac.towerAfterLimitMode === 'keep' ? 'selected' : ''}>🗼 Tiếp tục Leo Tháp</option>
           </select>
+        </div>
+        <div class="form-row" style="margin-top:6px;">
+          <label class="ck" style="margin:0"><input type="checkbox" id="aAutoTowerEase" ${ac.autoTowerEase ? 'checked' : ''} /> 🎫 Tự mua &amp; dùng Lệnh Bài Hồi Tháp (50 KNB · 500 tầng dễ/ngày)</label>
         </div>
         <div class="note" style="margin-top:6px;">Tháp trên <code>volamidle.vn</code> là vô tận; khi chọn <b>Sau xong HĐ ngày = Leo Tháp</b> ở tab Auto, nhân vật sẽ tự leo &amp; thả diều theo chiêu đã chọn.</div>
       </fieldset>
@@ -2218,6 +2223,14 @@ function renderVuotAiTab(body) {
       <div class="inline-fields" style="flex-wrap:wrap;gap:8px;">
         <label><input type="checkbox" id="vaFollowLeader" ${vaCfg.followLeader !== false ? 'checked' : ''}> 👥 Tự bám theo Đội trưởng (gom quái &amp; giữ đội hình)</label>
         <label><input type="checkbox" id="vaAutoAntiReflect" ${vaCfg.autoAntiReflect !== false ? 'checked' : ''}> Tự chống phản dame Ải 27</label>
+        <label>Chiêu Ải 27:
+          <select id="vaReflectSkillMode">
+            <option value="auto" ${!['1x', '3x', '150x'].includes(vaCfg.reflectSkillMode) ? 'selected' : ''}>Tự động</option>
+            <option value="1x" ${vaCfg.reflectSkillMode === '1x' ? 'selected' : ''}>Chiêu 1x</option>
+            <option value="3x" ${vaCfg.reflectSkillMode === '3x' ? 'selected' : ''}>Chiêu 3x</option>
+            <option value="150x" ${vaCfg.reflectSkillMode === '150x' ? 'selected' : ''}>Chiêu 150x</option>
+          </select>
+        </label>
         <label>Bơm Cửu Chuyển &lt; <input type="number" id="vaPotHpPct" min="50" max="99" value="${Number(vaCfg.potHpPct) || 95}" style="width:52px;">%</label>
       </div>
       <div class="inline-fields" style="flex-wrap:wrap;gap:8px;margin-top:6px;">
@@ -2266,6 +2279,7 @@ function renderVuotAiTab(body) {
       potHpPct: Number(document.getElementById('vaPotHpPct')?.value) || 95,
       followLeader: Boolean(document.getElementById('vaFollowLeader')?.checked),
       autoAntiReflect: Boolean(document.getElementById('vaAutoAntiReflect')?.checked),
+      reflectSkillMode: ['auto', '1x', '3x', '150x'].includes(document.getElementById('vaReflectSkillMode')?.value) ? document.getElementById('vaReflectSkillMode').value : 'auto',
       autoClaimXpAndMail: Boolean(document.getElementById('vaAutoClaim')?.checked),
       autoOpenChests: Boolean(document.getElementById('vaAutoChest')?.checked),
       autoUnlockAndFunnel: Boolean(document.getElementById('vaAutoUnlockFunnel')?.checked),

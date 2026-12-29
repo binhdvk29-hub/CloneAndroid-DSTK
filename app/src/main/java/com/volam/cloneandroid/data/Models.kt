@@ -83,8 +83,9 @@ data class AutoConfig(
     val towerKiteMode: String = "auto",
     val towerAntiStuck: Boolean = true,
     val towerStuckCooldownMin: Int = 10,
-    val towerDailyLimit: Int = 2000,
+    val towerDailyLimit: Int = 500,
     val towerAfterLimitMode: String = "farm",
+    val autoTowerEase: Boolean = false,
     val autoSellTown: Boolean = false,
     val sellSharedGoldSets: List<String> = emptyList(),
     val autoExchangeGoldSets: Boolean = true,
@@ -193,6 +194,7 @@ data class AutoConfig(
         put("towerAfterLimitMode", towerAfterLimitMode)
         put("autoSellTown", autoSellTown)
         put("sellSharedGoldSets", JSONArray(sellSharedGoldSets))
+        put("autoTowerEase", autoTowerEase)
         put("autoExchangeGoldSets", autoExchangeGoldSets)
         put("exchangeGoldSets", JSONArray(exchangeGoldSets))
         put("evChristmasCheckIn", evChristmasCheckIn)
@@ -337,6 +339,7 @@ data class AutoConfig(
             towerStuckCooldownMin = if (patch.has("towerStuckCooldownMin")) patch.optInt("towerStuckCooldownMin", towerStuckCooldownMin).coerceIn(2, 180) else towerStuckCooldownMin,
             towerDailyLimit = if (patch.has("towerDailyLimit")) patch.optInt("towerDailyLimit", towerDailyLimit).coerceIn(0, 50000) else towerDailyLimit,
             towerAfterLimitMode = if (patch.has("towerAfterLimitMode")) (if (patch.optString("towerAfterLimitMode") == "keep") "keep" else "farm") else towerAfterLimitMode,
+            autoTowerEase = if (patch.has("autoTowerEase")) patch.optBoolean("autoTowerEase", autoTowerEase) else autoTowerEase,
             autoSellTown = false,
             sellSharedGoldSets = if (patch.has("sellSharedGoldSets")) {
                 val valid = setOf("kim_phong", "dinh_quoc", "thien_hoang", "nhu_tinh", "hiep_cot", "an_bang", "dong_sat", "hong_anh")
@@ -847,6 +850,7 @@ data class VuotAiSettings(
     val potHpPct: Int = 95,
     val followLeader: Boolean = true,
     val autoAntiReflect: Boolean = true,
+    val reflectSkillMode: String = "auto",
     val autoClaimXpAndMail: Boolean = true,
     val autoOpenChests: Boolean = false,
     val autoUnlockAndFunnel: Boolean = true,
@@ -866,6 +870,7 @@ data class VuotAiSettings(
         put("potHpPct", potHpPct)
         put("followLeader", followLeader)
         put("autoAntiReflect", autoAntiReflect)
+        put("reflectSkillMode", reflectSkillMode)
         put("autoClaimXpAndMail", autoClaimXpAndMail)
         put("autoOpenChests", autoOpenChests)
         put("autoUnlockAndFunnel", autoUnlockAndFunnel)
@@ -895,6 +900,10 @@ data class VuotAiSettings(
             potHpPct = (if (patch.has("potHpPct")) patch.optInt("potHpPct", potHpPct) else potHpPct).coerceIn(50, 99),
             followLeader = if (patch.has("followLeader")) patch.optBoolean("followLeader", followLeader) else followLeader,
             autoAntiReflect = if (patch.has("autoAntiReflect")) patch.optBoolean("autoAntiReflect", autoAntiReflect) else autoAntiReflect,
+            reflectSkillMode = if (patch.has("reflectSkillMode")) {
+                val m = patch.optString("reflectSkillMode", reflectSkillMode)
+                if (m in setOf("auto", "1x", "3x", "150x")) m else "auto"
+            } else reflectSkillMode,
             autoClaimXpAndMail = if (patch.has("autoClaimXpAndMail")) patch.optBoolean("autoClaimXpAndMail", autoClaimXpAndMail) else autoClaimXpAndMail,
             autoOpenChests = if (patch.has("autoOpenChests")) patch.optBoolean("autoOpenChests", autoOpenChests) else autoOpenChests,
             autoUnlockAndFunnel = if (patch.has("autoUnlockAndFunnel")) patch.optBoolean("autoUnlockAndFunnel", autoUnlockAndFunnel) else autoUnlockAndFunnel,
@@ -992,6 +1001,7 @@ data class AppSettings(
     val smartScale8to16: Boolean = false,
     val deviceIdSeed: String = "",
     val towerDailyLimit2000Migrated: Boolean = true,
+    val towerDailyLimit500Rev2Migrated: Boolean = true,
     val githubRepo: String = DEFAULT_GITHUB_REPO,
     val githubBranch: String = "main",
     val vuotAi: VuotAiSettings = VuotAiSettings()
@@ -1031,6 +1041,7 @@ data class AppSettings(
         put("smartScale8to16", smartScale8to16)
         put("deviceIdSeed", deviceIdSeed)
         put("towerDailyLimit2000Migrated", towerDailyLimit2000Migrated)
+        put("towerDailyLimit500Rev2Migrated", towerDailyLimit500Rev2Migrated)
         put("githubRepo", githubRepo)
         put("githubBranch", githubBranch)
         put("vuotAi", vuotAi.toJson())
@@ -1077,6 +1088,7 @@ data class AppSettings(
             smartScale8to16 = if (patch.has("smartScale8to16")) patch.optBoolean("smartScale8to16", smartScale8to16) else smartScale8to16,
             deviceIdSeed = (if (patch.has("deviceIdSeed")) patch.optString("deviceIdSeed", deviceIdSeed) else deviceIdSeed).trim(),
             towerDailyLimit2000Migrated = if (patch.has("towerDailyLimit2000Migrated")) patch.optBoolean("towerDailyLimit2000Migrated", towerDailyLimit2000Migrated) else towerDailyLimit2000Migrated,
+            towerDailyLimit500Rev2Migrated = if (patch.has("towerDailyLimit500Rev2Migrated")) patch.optBoolean("towerDailyLimit500Rev2Migrated", towerDailyLimit500Rev2Migrated) else towerDailyLimit500Rev2Migrated,
             githubRepo = (if (patch.has("githubRepo")) patch.optString("githubRepo", githubRepo) else githubRepo).trim().ifBlank { DEFAULT_GITHUB_REPO },
             githubBranch = (if (patch.has("githubBranch")) patch.optString("githubBranch", githubBranch) else githubBranch).trim().ifBlank { "main" },
             vuotAi = if (patch.has("vuotAi")) {
@@ -1091,7 +1103,8 @@ data class AppSettings(
             val base = AppSettings()
             if (obj == null) return base
             val migrated = obj.optBoolean("towerDailyLimit2000Migrated", false)
-            return base.mergePatch(obj).copy(towerDailyLimit2000Migrated = migrated)
+            val migrated500Rev2 = obj.optBoolean("towerDailyLimit500Rev2Migrated", false)
+            return base.mergePatch(obj).copy(towerDailyLimit2000Migrated = migrated, towerDailyLimit500Rev2Migrated = migrated500Rev2)
         }
     }
 }
