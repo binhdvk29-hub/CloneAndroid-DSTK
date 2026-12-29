@@ -424,16 +424,19 @@ class MainActivity : Activity() {
         }
         knbBadge = knbTxt
         val btnOled = Button(this).apply {
-            text = "🌑"
-            textSize = 12f
+            text = "🌙 Treo"
+            textSize = 11.5f
             isAllCaps = false
-            setTextColor(Color.parseColor("#e6edf3"))
-            background = roundedBg("#21262d", "#30363d", 1, 6)
-            setPadding(dp(7), dp(2), dp(7), dp(2))
+            setSingleLine(true)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#fef9c3"))
+            background = roundedBg("#78350f", "#fbbf24", 1, 6)
+            setPadding(dp(9), dp(3), dp(9), dp(3))
             minHeight = dp(30)
             minimumHeight = dp(30)
-            minWidth = dp(32)
-            minimumWidth = dp(32)
+            minWidth = dp(58)
+            minimumWidth = dp(58)
+            visibility = View.VISIBLE
             setOnClickListener { setOledOverlayVisible(true) }
         }
         topBar.addView(statusTxt)
@@ -461,10 +464,10 @@ class MainActivity : Activity() {
         panesHost = gridHost
         col.addView(gridHost)
 
-        // 3. Bottom 6-Tab Switcher (VISIBLE only in mode 1, raised well above Android swipe gesture area)
+        // 3. Bottom Tab Switcher (VISIBLE in ALL modes 1 / 2 / 6, raised well above Android swipe gesture area)
         val bScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            visibility = View.GONE
+            visibility = View.VISIBLE
             setBackgroundColor(Color.parseColor("#0f141a"))
             setPadding(dp(8), dp(8), dp(8), dp(12))
             minimumHeight = dp(56)
@@ -736,8 +739,8 @@ class MainActivity : Activity() {
             btn.setTextColor(Color.parseColor(if (active) "#ffffff" else "#8b949e"))
             btn.background = if (active) roundedBg("#1f6feb", null, 0, 5) else null
         }
-        ipGroupScroll?.visibility = if (viewMode == 2) View.VISIBLE else View.GONE
-        bottomTabsScroll?.visibility = if (viewMode == 1) View.VISIBLE else View.GONE
+        ipGroupScroll?.visibility = if (viewMode == 2) View.VISIBLE else View.INVISIBLE
+        bottomTabsScroll?.visibility = View.VISIBLE
     }
 
     private fun switchViewMode(mode: Int) {
@@ -1565,50 +1568,77 @@ class MainActivity : Activity() {
             }
         }
 
-        // Bottom 6-tab bar in mode 1
-        if (viewMode == 1) {
-            val bSig = (0 until total).joinToString("|") {
-                val a = accs.optJSONObject(it) ?: return@joinToString ""
+        // Bottom tab bar visible in ALL view modes (1 / 2 / 6)
+        val visibleIds = visible.map { it.optString("id") }.toSet()
+        val bSig = "$viewMode|${visibleIds.sorted().joinToString(",")}|" + (0 until total).joinToString("|") {
+            val a = accs.optJSONObject(it) ?: return@joinToString ""
+            val rt = a.optJSONObject("runtime")
+            val nm = a.optString("charName").ifBlank { a.optString("username") }
+            "${a.optString("id")}:$nm:${resolveTabStatusDot(rt)}:${a.optString("id") == selectedAccountId}"
+        }
+        if (bSig != lastBottomTabsSig) {
+            lastBottomTabsSig = bSig
+            val brow = bottomTabsRow
+            brow?.removeAllViews()
+            for (i in 0 until total) {
+                val a = accs.optJSONObject(i) ?: continue
+                val id = a.optString("id")
+                val pgId = a.optString("proxyGroupId", "direct").ifBlank { "direct" }
                 val rt = a.optJSONObject("runtime")
                 val nm = a.optString("charName").ifBlank { a.optString("username") }
-                "${a.optString("id")}:$nm:${resolveTabStatusDot(rt)}:${a.optString("id") == selectedAccountId}"
-            }
-            if (bSig != lastBottomTabsSig) {
-                lastBottomTabsSig = bSig
-                val brow = bottomTabsRow
-                brow?.removeAllViews()
-                for (i in 0 until total) {
-                    val a = accs.optJSONObject(i) ?: continue
-                    val id = a.optString("id")
-                    val rt = a.optJSONObject("runtime")
-                    val nm = a.optString("charName").ifBlank { a.optString("username") }
-                    val dot = resolveTabStatusDot(rt)
-                    val sel = id == selectedAccountId
-                    val btn = Button(this).apply {
-                        text = "$dot $nm"
-                        textSize = 12.5f
-                        isAllCaps = false
-                        setTextColor(Color.parseColor(if (sel) "#ffffff" else "#c9d1d9"))
-                        background = roundedBg(if (sel) "#1f6feb" else "#161b22", if (sel) "#388bfd" else "#30363d", 1, 8)
-                        setPadding(dp(12), dp(8), dp(12), dp(8))
-                        minHeight = dp(42)
-                        minimumHeight = dp(42)
-                        minWidth = 0
-                        minimumWidth = 0
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { rightMargin = dp(6) }
-                        setOnClickListener {
-                            selectedAccountId = id
-                            lastGridSig = ""
-                            lastBottomTabsSig = ""
-                            refreshLiveChrome()
-                            scheduleSurfaceSync(immediate = false)
+                val dot = resolveTabStatusDot(rt)
+                val isSelected = id == selectedAccountId
+                val isVisibleInPane = visibleIds.contains(id)
+                val bgHex = when {
+                    isSelected -> "#1f6feb"
+                    isVisibleInPane && viewMode == 2 -> "#1c2d42"
+                    else -> "#161b22"
+                }
+                val bdHex = when {
+                    isSelected -> "#388bfd"
+                    isVisibleInPane && viewMode == 2 -> "#3b82f6"
+                    else -> "#30363d"
+                }
+                val btn = Button(this).apply {
+                    text = "$dot $nm"
+                    textSize = 12.5f
+                    isAllCaps = false
+                    setTextColor(Color.parseColor(if (isSelected) "#ffffff" else "#c9d1d9"))
+                    background = roundedBg(bgHex, bdHex, 1, 8)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    minHeight = dp(42)
+                    minimumHeight = dp(42)
+                    minWidth = 0
+                    minimumWidth = 0
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { rightMargin = dp(6) }
+                    setOnClickListener {
+                        selectedAccountId = id
+                        when (viewMode) {
+                            2 -> {
+                                activeIpGroupId = pgId
+                                lastIpRowSig = ""
+                                lastGridSig = ""
+                                lastBottomTabsSig = ""
+                                refreshLiveChrome()
+                                scheduleSurfaceSync(immediate = false)
+                            }
+                            6 -> {
+                                lastBottomTabsSig = ""
+                                switchViewMode(1)
+                            }
+                            else -> {
+                                lastGridSig = ""
+                                lastBottomTabsSig = ""
+                                refreshLiveChrome()
+                                scheduleSurfaceSync(immediate = false)
+                            }
                         }
                     }
-                    brow?.addView(btn)
                 }
+                brow?.addView(btn)
             }
         }
 

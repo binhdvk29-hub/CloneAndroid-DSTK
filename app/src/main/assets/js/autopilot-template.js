@@ -1549,21 +1549,52 @@
       try { localStorage.setItem(tdKey, JSON.stringify(td)); } catch {}
     }
     const effectiveBest = Math.max(curBestFl, Number(td.maxBest) || 0);
-    const todayCount = (effectiveBest > 0 && td.startFloor > 0) ? Math.max(0, effectiveBest - td.startFloor) : 0;
+    const localTodayCount = (effectiveBest > 0 && td.startFloor > 0) ? Math.max(0, effectiveBest - td.startFloor) : 0;
     const limit = Math.max(0, Math.floor(Number(ap?.towerDailyLimit ?? 500) || 0));
     const cfgSrvCap = (ap && ap._towerServerCappedDate === vnDayKey) ? (Number(ap._towerServerCapCount) || 0) : 0;
-    const serverCapCount = Math.max(Number(live?.towerDailyCapCount) || 0, cfgSrvCap);
-    const serverCapped = Boolean(live?.towerDailyCapped === true || (ap && ap._towerServerCappedDate === vnDayKey));
-    const effectiveTodayCount = serverCapped
-      ? Math.max(todayCount, serverCapCount || limit || 500)
-      : todayCount;
-    const effectiveLimit = limit > 0 ? limit : (serverCapCount || 500);
+    const paidToday = (typeof live?.towerPaidToday === 'number' && Number.isFinite(live.towerPaidToday) && live.towerPaidToday >= 0)
+      ? Math.floor(live.towerPaidToday)
+      : -1;
+    const paidLimit = (typeof live?.towerPaidLimit === 'number' && Number.isFinite(live.towerPaidLimit) && live.towerPaidLimit > 0)
+      ? Math.floor(live.towerPaidLimit)
+      : 0;
+    const paidBaseBest = Math.max(0, Math.floor(Number(live?.towerPaidBaseBest) || 0));
+    const paidCapBest = Math.max(0, Math.floor(Number(live?.towerPaidCapBest) || 0));
+    const paidCapped = Boolean(paidToday >= 0 && paidLimit > 0 && paidToday >= paidLimit);
+    let todayCount = localTodayCount;
+    if (paidToday >= 0) {
+      if (paidCapped) {
+        const anchorBest = paidCapBest > 0 ? paidCapBest : (paidBaseBest > 0 ? paidBaseBest : effectiveBest);
+        todayCount = paidToday + Math.max(0, effectiveBest - anchorBest);
+      } else {
+        const anchorBest = paidBaseBest > 0 ? paidBaseBest : effectiveBest;
+        todayCount = paidToday + Math.max(0, effectiveBest - anchorBest);
+      }
+    }
+    const serverCapCount = Math.max(Number(live?.towerDailyCapCount) || 0, cfgSrvCap, paidCapped ? paidLimit : 0);
+    const serverCapped = Boolean(live?.towerDailyCapped === true || paidCapped || (ap && ap._towerServerCappedDate === vnDayKey));
+    const effectiveTodayCount = (paidToday >= 0)
+      ? todayCount
+      : (serverCapped ? Math.max(todayCount, serverCapCount || limit || 500) : todayCount);
+    const effectiveLimit = limit > 0 ? limit : (serverCapCount || paidLimit || 500);
     const reached = Boolean(
       ap?.afterDailyMode === 'tower' &&
       ap?.towerAfterLimitMode !== 'keep' &&
       ((limit > 0 && effectiveTodayCount >= limit) || serverCapped)
     );
-    return { todayCount: effectiveTodayCount, limit, effectiveLimit, serverCapped, serverCapCount, reached, td, tdKey };
+    return {
+      todayCount: effectiveTodayCount,
+      limit,
+      effectiveLimit,
+      serverCapped,
+      serverCapCount,
+      serverConfirmed: paidToday >= 0,
+      paidToday,
+      paidLimit,
+      reached,
+      td,
+      tdKey
+    };
   }
 
   async function checkAutoTowerEase(live, ap, now) {
@@ -3177,6 +3208,7 @@
       window.__VLM_TOWER_KEEP_AFTER_LIMIT__ = (ap.towerAfterLimitMode === 'keep');
       const _towerDaily = evalTowerDailyLimit(live, ap);
       const towerTodayCount = _towerDaily.todayCount;
+      state.lastTowerToday = towerTodayCount;
       const towerDisplayLimit = _towerDaily.effectiveLimit;
       const reachedTowerDailyLimit = _towerDaily.reached;
       if (!reachedTowerDailyLimit && _towerDaily.td.logged) {
@@ -4436,6 +4468,15 @@
           towerCurFloor: tCur,
           towerFloor: tFloor,
           towerMax: tMax,
+          towerToday: (() => {
+            try {
+              const _tdTel = evalTowerDailyLimit(live, (st && st.cfg) || null);
+              return _tdTel && typeof _tdTel.todayCount === 'number' ? _tdTel.todayCount : -1;
+            } catch (_) { return -1; }
+          })(),
+          towerPaidToday: (live && typeof live.towerPaidToday === 'number' && Number.isFinite(live.towerPaidToday)) ? live.towerPaidToday : -1,
+          towerPaidLimit: (live && Number(live.towerPaidLimit)) || 0,
+          towerServerConfirmed: Boolean(live && typeof live.towerPaidToday === 'number' && Number.isFinite(live.towerPaidToday) && live.towerPaidToday >= 0),
           towerDailyCapped: Boolean(live && live.towerDailyCapped),
           towerDailyCapCount: (live && Number(live.towerDailyCapCount)) || 0,
           towerEnemyHpPct: (live && typeof live.towerEnemyHpPct === 'number') ? live.towerEnemyHpPct : -1,

@@ -1534,11 +1534,18 @@ class CoordinatorService : Service() {
         rt.towerTrackDate = vnDate
 
         val serverConfirmed = tel.optBoolean("towerServerConfirmed", false)
-        val towerMax = if (tel.has("towerMax") && !tel.isNull("towerMax") && tel.optInt("towerMax", 0) > 0) {
-            tel.optInt("towerMax", 1000)
-        } else 1000
+        val paidLimit = if (tel.has("towerPaidLimit") && !tel.isNull("towerPaidLimit") && tel.optInt("towerPaidLimit", 0) > 0) {
+            tel.optInt("towerPaidLimit", 0)
+        } else 0
+        val cfgLimit = (acc?.autoConfig?.towerDailyLimit ?: 0).coerceAtLeast(0)
+        val effectiveCap = when {
+            cfgLimit > 0 -> cfgLimit
+            paidLimit > 0 -> paidLimit
+            else -> 500
+        }
+        val keepAfterLimit = acc?.autoConfig?.towerAfterLimitMode == "keep"
         val rawToday = if (tel.has("towerToday") && !tel.isNull("towerToday") && tel.optInt("towerToday", -1) >= 0) {
-            tel.optInt("towerToday", -1).coerceAtMost(towerMax)
+            tel.optInt("towerToday", -1)
         } else -1
         if (rawAbs > 0) {
             rt.towerAbsFloor = rawAbs
@@ -1547,45 +1554,28 @@ class CoordinatorService : Service() {
             }
         }
 
+        // Không cộng dồn rawCur vì mỗi lần vào lại Tháp game bắt đầu ở towerBest - 4 (gây cộng ảo +4 tầng).
         val inTowerNow = tel.optBoolean("inTower", false)
         if (inTowerNow && rawCur > 0) {
-            if (rt.towerLastInTowerFloor > 0 && rawCur > rt.towerLastInTowerFloor) {
-                val step = (rawCur - rt.towerLastInTowerFloor).coerceAtMost(20)
-                rt.towerClearedToday = rt.towerClearedToday + step
-            }
             rt.towerLastInTowerFloor = rawCur
         } else if (!inTowerNow) {
             rt.towerLastInTowerFloor = 0
         }
 
-        if (serverConfirmed && rawToday in 0 until towerMax) {
-            if (acc != null && (acc.dailyProgress.towerDoneDate == vnDate || acc.dailyProgress.towerFloorToday >= towerMax)) {
+        if (serverConfirmed && rawToday in 0 until effectiveCap) {
+            if (acc != null && acc.dailyProgress.towerDoneDate == vnDate) {
                 store.clearAccountTowerDone(
                     accId = accountId,
                     floorToday = rawToday,
                     absFloor = if (rawAbs > 0) rawAbs else null
                 )
-                logMsg(accountId, "🔧 [${acc.username}] Đồng bộ lại bộ đếm Tháp từ server: $rawToday/$towerMax tầng (gỡ trạng thái xong ảo)!", "warn")
+                logMsg(accountId, "🔧 [${acc.username}] Đồng bộ lại bộ đếm Tháp từ server: $rawToday/$effectiveCap tầng (gỡ trạng thái xong ảo)!", "warn")
             }
-        }
-
-        if (serverConfirmed && rawToday >= towerMax) {
-            rt.towerLatestFloor = towerMax
-            store.updateAccountTowerMetrics(
-                accId = accountId,
-                floorToday = towerMax,
-                absFloor = if (rawAbs > 0) rawAbs else null,
-                startFloorToday = if (rt.towerStartFloorToday >= 0) rt.towerStartFloorToday else null,
-                floorDate = vnDate,
-                nowMs = now
-            )
-            store.markAccountTowerDone(accountId, vnDate)
-            return
         }
 
         if (tel.optBoolean("towerDailyCapped", false)) {
             val rawCap = tel.optInt("towerDailyCapCount", 0)
-            val capCnt = if (rawCap > 0) rawCap else 500
+            val capCnt = if (rawCap > 0) rawCap else if (paidLimit > 0) paidLimit else 500
             if (acc == null || acc.dailyProgress.towerServerCappedDate != vnDate || acc.dailyProgress.towerServerCapCount < capCnt) {
                 store.updateAccountTowerMetrics(
                     accId = accountId,
@@ -1599,10 +1589,25 @@ class CoordinatorService : Service() {
         val deltaFromStart = if (rawAbs > 0 && rt.towerStartFloorToday >= 0) {
             (rawAbs - rt.towerStartFloorToday).coerceAtLeast(0)
         } else 0
-        val effectiveToday = if (serverConfirmed && rawToday >= 0) {
-            rawToday
-        } else {
-            maxOf(rt.towerClearedToday, deltaFromStart)
+        val effectiveToday = when {
+            serverConfirmed && rawToday >= 0 -> rawToday
+            rawToday >= 0 -> rawToday
+            else -> deltaFromStart
+        }
+        rt.towerClearedToday = effectiveToday
+
+        if (serverConfirmed && !keepAfterLimit && rawToday >= effectiveCap) {
+            rt.towerLatestFloor = effectiveToday
+            store.updateAccountTowerMetrics(
+                accId = accountId,
+                floorToday = effectiveToday,
+                absFloor = if (rawAbs > 0) rawAbs else null,
+                startFloorToday = if (rt.towerStartFloorToday >= 0) rt.towerStartFloorToday else null,
+                floorDate = vnDate,
+                nowMs = now
+            )
+            store.markAccountTowerDone(accountId, vnDate)
+            return
         }
 
         rt.towerLatestFloor = effectiveToday
