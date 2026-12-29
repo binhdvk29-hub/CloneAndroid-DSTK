@@ -2748,6 +2748,7 @@ class CoordinatorService : Service() {
 
     private fun buildAutoConfigJson(acc: AccountRecord, rt: WorkerRuntimeState?): JSONObject {
         val obj = acc.autoConfig.toJson()
+        obj.put("_allowOpenHorseChests", store.getSettings().horseAutoOpenChests)
         val vnDate = getVnClock().vnDate
         val startFloor = when {
             rt != null && rt.towerTrackDate == vnDate && rt.towerStartFloorToday > 0 -> rt.towerStartFloorToday
@@ -3446,13 +3447,11 @@ class CoordinatorService : Service() {
             }
 
             if (claimIds.isNotEmpty()) {
-                scope.launch {
-                    delay(4_000L)
-                    for (recId in claimIds) {
-                        val recAcc = store.getAccount(recId)
-                        if (!manual && recAcc?.autoConfig?.autoClaimMail == false) continue
-                        sendVuotAiOp(recId, "claimHorseMail", JSONObject(), 30_000L)
-                    }
+                delay(2_500L)
+                for (recId in claimIds) {
+                    val recAcc = store.getAccount(recId)
+                    if (!manual && recAcc?.autoConfig?.autoClaimMail == false) continue
+                    sendVuotAiOp(recId, "claimHorseMail", JSONObject(), 30_000L)
                 }
             }
 

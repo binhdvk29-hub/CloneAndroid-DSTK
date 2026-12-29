@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p69"
+    private const val PATCHER_CACHE_VER = "p70"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -4638,16 +4638,40 @@ window.__VLM_EXTRAS__ = {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }
   },
+  _waitHorseTxIdle: async function (maxMs) {
+    const limit = Math.max(500, Number(maxMs) || 5000);
+    const t0 = Date.now();
+    while (Date.now() - t0 < limit) {
+      try {
+        if (typeof localRewardAction === "function" && localRewardAction.inFlight) {
+          await localRewardAction.inFlight.catch(() => {});
+        }
+      } catch (_) {}
+      const busy = Boolean(
+        (typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (window.localGameStorage && window.localGameStorage.frozen) ||
+        (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0)
+      );
+      if (!busy) return true;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return false;
+  },
   stashNewHorses: async function (opts) {
     const self = this;
     const body = async function () {
       try {
         if (typeof o === "undefined" || !o || !Array.isArray(o.inv)) return { ok: true, stashed: 0 };
-        if (typeof Au !== "function" || typeof Ie !== "function") return { ok: true, stashed: 0 };
         if (self.isTownOnlyActive() && !self.isTownReady()) {
           const tw = await self.ensureTownReady(12000);
           if (!tw || !tw.ok) return { ok: false, stashed: 0, reason: "need_town" };
         }
+        await self._waitHorseTxIdle(5000);
+        if (typeof localEquipmentAutoStable === "function") {
+          const cnt = Number(await localEquipmentAutoStable()) || 0;
+          return { ok: true, stashed: cnt };
+        }
+        if (typeof Au !== "function" || typeof Ie !== "function") return { ok: true, stashed: 0 };
         const stableCap = typeof zt === "number" ? zt : 60;
         let stashed = 0;
         const copy = o.inv.slice();
@@ -4657,10 +4681,14 @@ window.__VLM_EXTRAS__ = {
           if (stableLen >= stableCap) break;
           const sp = self._normHorseSpecies(it);
           if (!sp || Ie().has(sp)) continue;
+          await self._waitHorseTxIdle(4000);
+          const beforeLen = typeof R0 === "function" ? R0().length : (Array.isArray(o.stable) ? o.stable.length : 0);
           const r = (typeof localEquipmentCommand === "function" && it.equipmentId)
             ? await localEquipmentCommand("stable-in", [it.equipmentId], () => Au(it))
             : Au(it);
-          if (r && r.ok) stashed++;
+          await self._waitHorseTxIdle(3000);
+          const afterLen = typeof R0 === "function" ? R0().length : (Array.isArray(o.stable) ? o.stable.length : 0);
+          if ((r && r.ok) || afterLen > beforeLen) stashed++;
         }
         return { ok: true, stashed: stashed };
       } catch (err) {
@@ -4683,13 +4711,19 @@ window.__VLM_EXTRAS__ = {
           const tw = await self.ensureTownReady(12000);
           if (!tw || !tw.ok) return { ok: false, opened: 0, reason: "need_town" };
         }
-        const cnt = Number(E4("rngua")) || 0;
-        if (cnt <= 0) return { ok: true, opened: 0 };
+        const beforeCnt = Number(E4("rngua")) || 0;
+        if (beforeCnt <= 0) return { ok: true, opened: 0 };
         const maxInv = typeof INV_MAX === "number" ? INV_MAX : 60;
         if (o.inv.length >= maxInv) return { ok: true, opened: 0, reason: "bag_full" };
-        await it(cnt, null, true);
-        try { await self.stashNewHorses({ keepInTown: true }); } catch (_) {}
-        return { ok: true, opened: cnt };
+        await self._waitHorseTxIdle(5000);
+        await it(beforeCnt, null, true);
+        await self._waitHorseTxIdle(4000);
+        const afterCnt = Number(E4("rngua")) || 0;
+        const opened = Math.max(0, beforeCnt - afterCnt);
+        if (opened > 0) {
+          try { await self.stashNewHorses({ keepInTown: true }); } catch (_) {}
+        }
+        return { ok: true, opened: opened };
       } catch (err) {
         return { ok: false, opened: 0, error: String(err && err.message ? err.message : err) };
       }
@@ -4717,9 +4751,15 @@ window.__VLM_EXTRAS__ = {
         for (const uid of list) {
           const item = o.inv.find((x) => x && String(x.uid) === String(uid));
           if (!item || item.d !== 10 || item.lock || item.thanma) continue;
+          const itemName = String(item.n || "");
+          await self._waitHorseTxIdle(4000);
           await Ef(item);
-          sold++;
-          soldNames.push(String(item.n || ""));
+          await self._waitHorseTxIdle(3000);
+          const stillThere = o.inv.some((x) => x && String(x.uid) === String(uid));
+          if (!stillThere) {
+            sold++;
+            soldNames.push(itemName);
+          }
         }
         return { ok: true, sold: sold, soldNames: soldNames };
       } catch (err) {
@@ -5101,7 +5141,7 @@ window.__VLM_EXTRAS__ = {
       // 4. Mở rương ngựa (trừ khi acc phụ đang cấu hình dồn rngua về Main)
       try {
         const maxInv = typeof INV_MAX === "number" ? INV_MAX : 60;
-        if (!skipCats.has("rngua") && typeof E4 === "function" && (Number(E4("rngua")) || 0) > 0 && o.inv.length < maxInv) {
+        if (policy.allowOpenHorseChests !== false && !skipCats.has("rngua") && typeof E4 === "function" && (Number(E4("rngua")) || 0) > 0 && o.inv.length < maxInv) {
           const hr = await self.openHorseChests({ keepInTown: true, skipChores: true });
           out.openedChests = Number(hr && hr.opened) || 0;
         }

@@ -86,6 +86,7 @@ open class BaseSlotWorkerService : Service() {
         var gameUrl: String = DEFAULT_GAME_URL
         var useMultiProfile: Boolean = true
         var autoConfig: AutoConfig = AutoConfig()
+        var allowOpenHorseChests: Boolean = false
         var sessionSnapshot: JSONObject? = null
         var snapshotPath: String = ""
         var renderCrashAttempts: Int = 0
@@ -291,7 +292,9 @@ open class BaseSlotWorkerService : Service() {
                 val imm = b.getBoolean(SlotProtocol.KEY_IMMEDIATE, true)
                 if (acStr.isNotEmpty()) {
                     try {
-                        sess.autoConfig = AutoConfig.fromJson(JSONObject(acStr), sess.role)
+                        val acJson = JSONObject(acStr)
+                        sess.allowOpenHorseChests = acJson.optBoolean("_allowOpenHorseChests", false)
+                        sess.autoConfig = AutoConfig.fromJson(acJson, sess.role)
                     } catch (_: Exception) {}
                 }
                 pushAutoToPage(sess, imm)
@@ -402,7 +405,11 @@ open class BaseSlotWorkerService : Service() {
 
         val acStr = b.getString(SlotProtocol.KEY_AUTO_CONFIG, "")
         sess.autoConfig = try {
-            if (acStr.isNotEmpty()) AutoConfig.fromJson(JSONObject(acStr), sess.role) else AutoConfig.defaultForRole(sess.role)
+            if (acStr.isNotEmpty()) {
+                val acJson = JSONObject(acStr)
+                sess.allowOpenHorseChests = acJson.optBoolean("_allowOpenHorseChests", false)
+                AutoConfig.fromJson(acJson, sess.role)
+            } else AutoConfig.defaultForRole(sess.role)
         } catch (_: Exception) {
             AutoConfig.defaultForRole(sess.role)
         }
@@ -949,7 +956,11 @@ open class BaseSlotWorkerService : Service() {
 
                     val verOk = autoState != null && autoState != JSONObject.NULL
                     if (!sess.autoInstalled || !verOk) {
-                        val policyJson = JSONObject().put("isMain", sess.role == "MAIN").put("allowUnpackHkmp", true).put("skipCats", org.json.JSONArray())
+                        val policyJson = JSONObject()
+                            .put("isMain", sess.role == "MAIN")
+                            .put("allowUnpackHkmp", true)
+                            .put("allowOpenHorseChests", sess.allowOpenHorseChests)
+                            .put("skipCats", org.json.JSONArray())
                         wv.evaluateJavascript("window.__VLM_TOWN_CHORES_POLICY__=$policyJson;", null)
                         val autoScript = JsScripts.buildAutoPilotInjectScript(
                             context = applicationContext,
@@ -1127,6 +1138,12 @@ open class BaseSlotWorkerService : Service() {
     private fun pushAutoToPage(sess: AccountSession, immediate: Boolean) {
         val wv = sess.webView ?: return
         if (!sess.isActive || sess.currentStatus != "RUNNING") return
+        val policyJson = JSONObject()
+            .put("isMain", sess.role == "MAIN")
+            .put("allowUnpackHkmp", true)
+            .put("allowOpenHorseChests", sess.allowOpenHorseChests)
+            .put("skipCats", org.json.JSONArray())
+        wv.evaluateJavascript("window.__VLM_TOWN_CHORES_POLICY__=$policyJson;", null)
         val script = JsScripts.buildPushAutoConfigScript(sess.autoConfig, 0L, immediate)
         wv.evaluateJavascript(script, null)
         sess.lastAutoPushAt = System.currentTimeMillis()
