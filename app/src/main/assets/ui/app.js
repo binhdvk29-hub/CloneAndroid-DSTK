@@ -1030,7 +1030,7 @@ function renderBasicTab(body, acc) {
         <div>Hồng Bao / Thành tựu: <b>${acBasic.autoRewards !== false ? 'Tự động' : 'Tắt'}</b></div>
         <div>Đổi KNB ngày: <b>${esc(tel.knbSummary || String(acBasic.autoBuyKnbQty ?? acBasic.knbMua ?? 0))}</b></div>
         <div>Sát Thủ &amp; Phong Lăng Độ: <b>${esc(tel.stSummary || (acBasic.doAssassinBoat !== false ? 'Bật' : 'Tắt'))}</b></div>
-        <div>Boss Hoàng Kim: <b>${acBasic.doWorldBossHk !== false ? '12h &amp; 20h' : 'Tắt'}</b></div>
+        <div>Boss Hoàng Kim: <b>${acBasic.doWorldBossHk !== false ? '12h &amp; 22h' : 'Tắt'}</b></div>
         <div>Leo Tháp: <b>Tầng ${Math.max(Number(acc.runtime?.towerAbsFloor || 0), Number(acc.dailyProgress?.towerAbsFloor || 0))}</b> <span class="note">(Hôm nay: <b>+${(typeof acc.runtime?.towerLatestFloor === 'number' && acc.runtime.towerLatestFloor >= 0) ? acc.runtime.towerLatestFloor : (acc.dailyProgress?.towerFloorToday || 0)} tầng</b>)</span></div>
       </div>
     </fieldset>
@@ -1081,7 +1081,7 @@ function renderAutoTab(body, acc) {
         <label class="ck"><input type="checkbox" id="aSt" ${ac.doAssassinBoat !== false ? 'checked' : ''} /> Sát Thủ &amp; Thuyền Phong Lăng Độ</label>
         <label class="ck"><input type="checkbox" id="aPb" ${ac.doDungeon !== false ? 'checked' : ''} /> Phó Bản hằng ngày</label>
         <label class="ck"><input type="checkbox" id="aWb" ${ac.doWeeklyBoss ? 'checked' : ''} /> 🐉 Boss Tuần</label>
-        <label class="ck"><input type="checkbox" id="aWbHk" ${ac.doWorldBossHk !== false ? 'checked' : ''} /> ⚔️ Boss Hoàng Kim Thế Giới (12:00 &amp; 20:00)</label>
+        <label class="ck"><input type="checkbox" id="aWbHk" ${ac.doWorldBossHk !== false ? 'checked' : ''} /> ⚔️ Boss Hoàng Kim Thế Giới (12:00 &amp; 22:00)</label>
         <label class="ck"><input type="checkbox" id="aFieldGb" ${ac.doFieldGoldBoss !== false ? 'checked' : ''} /> 👑 Ưu tiên săn Trùm Hoàng Kim (5/5 · đánh bãi trước khi leo Tháp)</label>
         <label class="ck"><input type="checkbox" id="aDungDhb" ${ac.autoRewards !== false ? 'checked' : ''} /> 🧧 Tự mở Hồng Bao / Đại Hồng Bao &amp; nhận Thành tựu</label>
         <label class="ck"><input type="checkbox" id="aClaimMail" ${ac.autoClaimMail !== false ? 'checked' : ''} /> 📬 Tự động nhận thư (quà hoạt động &amp; thư gửi đến)</label>
@@ -1597,8 +1597,8 @@ function renderTowerTab(body, acc) {
         <div class="note" style="margin-top:6px;">Tháp trên <code>volamidle.vn</code> là vô tận; khi chọn <b>Sau xong HĐ ngày = Leo Tháp</b> ở tab Auto, nhân vật sẽ tự leo &amp; thả diều theo chiêu đã chọn.</div>
       </fieldset>
 
-      <fieldset><legend>Boss Hoàng Kim toàn cục (12:00 · 20:00 giờ VN)</legend>
-        <label class="ck"><input type="checkbox" id="setBossHkOn" ${s.bossHkSchedulerEnabled !== false ? 'checked' : ''} /> Tự động ưu tiên Boss Hoàng Kim (12:00 &amp; 20:00)</label>
+      <fieldset><legend>Boss Hoàng Kim toàn cục (12:00 · 22:00 giờ VN)</legend>
+        <label class="ck"><input type="checkbox" id="setBossHkOn" ${s.bossHkSchedulerEnabled !== false ? 'checked' : ''} /> Tự động ưu tiên Boss Hoàng Kim (12:00 &amp; 22:00)</label>
         <div class="form-row"><span class="lbl">Chiến thuật Boss:</span>
           <select id="setBossHkMode">
             <option value="AUTO" ${s.bossHkMode === 'AUTO' || !s.bossHkMode ? 'selected' : ''}>Tự động (1 IP: Tiếp sức / Đa IP: Bung full)</option>
@@ -1608,7 +1608,7 @@ function renderTowerTab(body, acc) {
         </div>
         <div class="form-row"><span class="lbl">Chuẩn bị trước (phút):</span><input type="number" id="setBossHkPrep" min="1" max="10" value="${s.bossHkPrepMinutes ?? 3}" style="width:65px" /> <span class="note" style="margin:0">Đánh tối đa (0 = hết Boss):</span> <input type="number" id="setBossHkMaxFight" min="0" max="30" value="${s.bossHkMaxFightMinutes ?? 0}" style="width:65px" /></div>
         <div class="form-row"><span class="lbl">Giới hạn tab Bung full:</span><input type="number" id="setBossHkBurstTabs" min="4" max="128" value="${s.bossHkBurstMaxTabs ?? 8}" style="width:75px" /></div>
-        <div class="note">Mỗi ngày 2 khung giờ Boss Hoàng Kim: <b>12:00</b> và <b>20:00</b> (giờ Việt Nam).</div>
+        <div class="note">Mỗi ngày 2 khung giờ Boss Hoàng Kim: <b>12:00</b> và <b>22:00</b> (giờ Việt Nam).</div>
       </fieldset>
     </div>
   `;

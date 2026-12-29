@@ -12,7 +12,7 @@ import org.json.JSONObject
 import java.util.Calendar
 import java.util.TimeZone
 
-val BOSS_HK_SLOTS_MIN = intArrayOf(12 * 60, 20 * 60)
+val BOSS_HK_SLOTS_MIN = intArrayOf(12 * 60, 22 * 60)
 const val BOSS_HK_DURATION_MIN = 30
 const val TOWER_SAMPLE_MS = 3 * 60_000L
 

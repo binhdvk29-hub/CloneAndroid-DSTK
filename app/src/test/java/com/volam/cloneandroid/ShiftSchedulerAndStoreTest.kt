@@ -154,17 +154,17 @@ class ShiftSchedulerAndStoreTest {
         assertEquals("2026-12-10_720", prep.slotId)
         assertEquals("12:00", prep.label)
 
-        val live2000 = getBossHkWindow(vnTimeMs(20, 25), prepMinutes = 3)
-        assertTrue(live2000.active)
-        assertEquals("FIGHT", live2000.phase)
-        assertEquals("2026-12-10_1200", live2000.slotId)
-        assertEquals("20:00", live2000.label)
-        assertEquals(5, live2000.minutesRemaining)
+        val live2200 = getBossHkWindow(vnTimeMs(22, 25), prepMinutes = 3)
+        assertTrue(live2200.active)
+        assertEquals("FIGHT", live2200.phase)
+        assertEquals("2026-12-10_1320", live2200.slotId)
+        assertEquals("22:00", live2200.label)
+        assertEquals(5, live2200.minutesRemaining)
 
         val idle = getBossHkWindow(vnTimeMs(12, 30), prepMinutes = 3)
         assertFalse(idle.active)
         assertEquals("IDLE", idle.phase)
-        assertEquals("20:00", idle.nextLabel)
+        assertEquals("22:00", idle.nextLabel)
     }
 
     @Test
