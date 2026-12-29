@@ -2199,4 +2199,18 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(coordKt.contains("vuotAiRunning || vuotAiPreparing"))
         assertTrue(coordKt.contains("delay(2500L)"))
     }
+
+    @Test
+    fun v2026_logsTabSelectedAccountScopeAndNoSelectedIdBug() {
+        val uiJs = File("src/main/assets/ui/app.js").readText(Charsets.UTF_8)
+        assertTrue(uiJs.contains("let logFilter = 'SELECTED';"))
+        assertFalse(uiJs.contains("selectedId"))
+        assertTrue(uiJs.contains("function getActiveDailyReportScope()"))
+        assertTrue(uiJs.contains("dailyReportReqSeq"))
+        assertTrue(uiJs.contains("const dailyReportCache = new Map();"))
+        val reportIdx = uiJs.indexOf("📊 Thống kê ngày")
+        val selBtnIdx = uiJs.indexOf("data-log-act=\"filter-sel\"")
+        val boxIdx = uiJs.indexOf("id=\"dailyReportBox\"")
+        assertTrue(reportIdx in 0 until selBtnIdx && selBtnIdx < boxIdx)
+    }
 }

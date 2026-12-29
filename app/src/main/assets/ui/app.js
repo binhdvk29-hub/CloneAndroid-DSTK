@@ -26,7 +26,7 @@ try {
     activeTab = 'auto';
   }
 } catch {}
-let logFilter = 'ALL'; // 'ALL' | 'SELECTED'
+let logFilter = 'SELECTED'; // 'SELECTED' | 'ALL'
 let pinRunningTop = false;
 try { pinRunningTop = localStorage.getItem('vlm_pin_running_top') === '1'; } catch {}
 let dragAccountId = null;
@@ -1928,9 +1928,11 @@ function renderLogs() {
   if (!box) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   const selAcc = getSelectedAccount();
+  const selName = String(selAcc?.charName || selAcc?.username || '').trim().toLowerCase();
   const rows = (state.logs || []).filter((l) => {
     if (logFilter !== 'SELECTED' || !selAcc) return true;
-    return l.accountId === selAcc.id || String(l.tag || '').toLowerCase().includes(String(selAcc.charName || selAcc.username || '').toLowerCase());
+    if (l.accountId === selAcc.id) return true;
+    return Boolean(selName) && String(l.tag || '').toLowerCase().includes(selName);
   });
   box.innerHTML = rows.map((l) => {
     const t = new Date(l.at).toLocaleTimeString('vi-VN', { hour12: false });
@@ -1940,10 +1942,17 @@ function renderLogs() {
   if (nearBottom) box.scrollTop = box.scrollHeight;
 }
 
+const dailyReportCache = new Map();
 let dailyReportData = null;
 let dailyReportLoading = false;
 let dailyReportScopeKey = '';
-let dailyReportFetchedAt = 0;
+let dailyReportReqSeq = 0;
+
+function getActiveDailyReportScope() {
+  const selAcc = getSelectedAccount();
+  if (logFilter === 'SELECTED' && selAcc && selAcc.id) return selAcc.id;
+  return 'ALL';
+}
 
 function formatKnbBreakdown(items) {
   if (!Array.isArray(items) || !items.length) return 'không có';
@@ -1959,14 +1968,23 @@ function formatBossSlots(slots) {
 }
 
 function renderDailyReportBoxHtml() {
-  if (dailyReportLoading && !dailyReportData) {
+  const wantScope = getActiveDailyReportScope();
+  const selAcc = getSelectedAccount();
+  const cached = dailyReportCache.get(wantScope);
+  const data = (dailyReportData && dailyReportData.scope === wantScope)
+    ? dailyReportData
+    : (cached ? cached.data : null);
+  if (dailyReportLoading && dailyReportScopeKey === wantScope && !data) {
     return '<div class="note" style="margin:2px 0;">⏳ Đang tải thống kê chuẩn từ server...</div>';
   }
-  const agg = dailyReportData && dailyReportData.aggregate;
+  const agg = data && data.aggregate;
   if (!agg || !agg.onlineCount) {
+    if (logFilter === 'SELECTED' && selAcc) {
+      return `<div class="note" style="margin:2px 0;">Tài khoản <b>${esc(selAcc.charName || selAcc.username)}</b> đang offline hoặc chưa vào game. Bấm <b>Làm mới từ server</b> khi acc online.</div>`;
+    }
     return '<div class="note" style="margin:2px 0;">Chưa có dữ liệu (tài khoản đang offline hoặc chưa vào game). Bấm <b>Làm mới từ server</b> khi acc online.</div>';
   }
-  const isSingle = dailyReportData.scope !== 'ALL';
+  const isSingle = data.scope !== 'ALL';
   const shardTxt = (Array.isArray(agg.shards?.items) && agg.shards.items.length)
     ? agg.shards.items.map((it) => `${esc(it.name)}${it.count > 1 ? ` ×${it.count}` : ''} (${esc(it.note || 'Khác')})`).join(', ')
     : 'chưa có';
@@ -1990,42 +2008,59 @@ function renderDailyReportBoxHtml() {
 }
 
 async function fetchDailyReport(force = false) {
-  const scope = logFilter === 'SELECTED' ? (selectedId || 'ALL') : 'ALL';
-  const key = `${scope}`;
-  if (!force && dailyReportData && dailyReportScopeKey === key && (Date.now() - dailyReportFetchedAt) < 60000) return;
-  if (dailyReportLoading) return;
+  const scope = getActiveDailyReportScope();
+  const cached = dailyReportCache.get(scope);
+  if (!force && cached && (Date.now() - cached.fetchedAt) < 60000) {
+    dailyReportData = cached.data;
+    dailyReportScopeKey = scope;
+    dailyReportLoading = false;
+    const boxCached = document.getElementById('dailyReportBox');
+    if (boxCached) boxCached.innerHTML = renderDailyReportBoxHtml();
+    return;
+  }
+  if (dailyReportLoading && dailyReportScopeKey === scope && !force) return;
+  const seq = ++dailyReportReqSeq;
   dailyReportLoading = true;
-  dailyReportScopeKey = key;
+  dailyReportScopeKey = scope;
+  dailyReportData = cached ? cached.data : null;
   const box = document.getElementById('dailyReportBox');
   if (box) box.innerHTML = renderDailyReportBoxHtml();
   try {
     const qs = new URLSearchParams({ accountId: scope });
     if (force) qs.set('force', '1');
-    dailyReportData = await api('/api/daily-report?' + qs.toString(), 'GET');
-    dailyReportFetchedAt = Date.now();
+    const res = await api('/api/daily-report?' + qs.toString(), 'GET');
+    if (seq !== dailyReportReqSeq) return;
+    dailyReportCache.set(scope, { data: res, fetchedAt: Date.now() });
+    dailyReportData = res;
   } catch (e) {
+    if (seq !== dailyReportReqSeq) return;
     dailyReportData = null;
   } finally {
-    dailyReportLoading = false;
-    const boxNow = document.getElementById('dailyReportBox');
-    if (boxNow) boxNow.innerHTML = renderDailyReportBoxHtml();
+    if (seq === dailyReportReqSeq) {
+      dailyReportLoading = false;
+      const boxNow = document.getElementById('dailyReportBox');
+      if (boxNow) boxNow.innerHTML = renderDailyReportBoxHtml();
+    }
   }
 }
 
 function renderLogsTab(body) {
-  const scopeLabel = logFilter === 'SELECTED' ? 'Tài khoản đang chọn' : 'Tổng hợp tất cả acc online';
+  const selAcc = getSelectedAccount();
+  const selLabel = selAcc ? (selAcc.charName || selAcc.username) : 'chưa chọn';
+  const scopeLabel = logFilter === 'SELECTED' ? `Chỉ acc đang chọn: ${selLabel}` : 'Tổng hợp tất cả acc online';
   body.innerHTML = `
     <fieldset style="margin-bottom:6px;"><legend>📊 Thống kê ngày (Chuẩn server · ${esc(scopeLabel)})</legend>
       <div class="form-row" style="margin:0 0 4px;">
+        <button type="button" class="sm ${logFilter === 'SELECTED' ? 'primary' : ''}" data-log-act="filter-sel">👤 Chỉ acc đang chọn (${esc(selLabel)})</button>
+        <button type="button" class="sm ${logFilter === 'ALL' ? 'primary' : ''}" data-log-act="filter-all">👥 Tất cả acc</button>
         <button type="button" class="sm" data-log-act="refresh-report">🔄 Làm mới từ server</button>
-        <span class="note" style="margin:0;">Nguồn: Lịch sử Kim, Lịch sử Thư, Thông Thiên Tháp &amp; Boss HK</span>
       </div>
+      <div class="note" style="margin:0 0 4px;">Nguồn: Lịch sử Kim, Lịch sử Thư, Thông Thiên Tháp &amp; Boss HK</div>
       <div id="dailyReportBox">${renderDailyReportBoxHtml()}</div>
     </fieldset>
     <fieldset><legend>Nhật ký Hoạt động &amp; Dồn tài nguyên trực tiếp</legend>
       <div class="form-row" style="margin:0 0 6px;">
-        <button type="button" class="sm ${logFilter === 'ALL' ? 'primary' : ''}" data-log-act="filter-all">Tất cả hệ thống</button>
-        <button type="button" class="sm ${logFilter === 'SELECTED' ? 'primary' : ''}" data-log-act="filter-sel">Chỉ tài khoản đang chọn</button>
+        <span class="note" style="margin:0;">Đang lọc theo: <b>${esc(scopeLabel)}</b></span>
         <button type="button" class="sm" data-log-act="clear-ui">Xóa hiển thị</button>
       </div>
       <div class="logs-box" id="logsBox"></div>
