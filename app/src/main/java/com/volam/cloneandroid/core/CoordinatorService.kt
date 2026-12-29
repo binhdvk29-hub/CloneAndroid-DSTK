@@ -5412,6 +5412,110 @@ class CoordinatorService : Service() {
     private fun isMemberReady(sn: JSONObject?, code: String = ""): Boolean =
         isMemberInRoom(sn, code) && !sn!!.optBoolean("inTower", false) && !sn.optBoolean("inDungeon", false)
 
+    suspend fun getDailyReport(accountId: String = "ALL", force: Boolean = false): JSONObject {
+        val vnDate = getVnClock().vnDate
+        val allAccs = store.listAccounts()
+        val targets = if (accountId.isBlank() || accountId == "ALL") allAccs else allAccs.filter { it.id == accountId }
+        val results = coroutineScope {
+            targets.map { acc ->
+                async {
+                    val rt = workers[acc.id]
+                    if (!isVuotAiOnline(rt)) {
+                        JSONObject().put("accountId", acc.id).put("username", acc.username)
+                            .put("charName", acc.charName.ifBlank { rt?.charName.orEmpty() }.ifBlank { acc.username })
+                            .put("online", false).put("ok", false).put("error", "offline")
+                    } else {
+                        val res = sendVuotAiOp(acc.id, "dailyReport", JSONObject().put("force", force), 20_000L)
+                        res.put("accountId", acc.id).put("username", acc.username).put("online", true)
+                        if (res.optString("charName").isBlank()) {
+                            res.put("charName", acc.charName.ifBlank { rt?.charName.orEmpty() }.ifBlank { acc.username })
+                        }
+                        res
+                    }
+                }
+            }.awaitAll()
+        }
+        val spentMap = LinkedHashMap<String, Long>()
+        val earnedMap = LinkedHashMap<String, Long>()
+        val shardMap = LinkedHashMap<String, JSONObject>()
+        var spentTotal = 0L
+        var earnedTotal = 0L
+        var shardTotal = 0L
+        var towerToday = 0L
+        var towerLimit = 0L
+        var towerBest = 0L
+        val bossEntries = JSONArray()
+        var onlineCnt = 0
+        val accArr = JSONArray()
+        for (r in results) {
+            accArr.put(r)
+            if (!r.optBoolean("ok", false)) continue
+            onlineCnt++
+            val sp = r.optJSONObject("knbSpent")
+            spentTotal += sp?.optLong("total", 0L) ?: 0L
+            sp?.optJSONArray("items")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val it = arr.optJSONObject(i) ?: continue
+                    val src = it.optString("source", "Khác")
+                    spentMap[src] = (spentMap[src] ?: 0L) + it.optLong("amount", 0L)
+                }
+            }
+            val ea = r.optJSONObject("knbEarned")
+            earnedTotal += ea?.optLong("total", 0L) ?: 0L
+            ea?.optJSONArray("items")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val it = arr.optJSONObject(i) ?: continue
+                    val src = it.optString("source", "Khác")
+                    earnedMap[src] = (earnedMap[src] ?: 0L) + it.optLong("amount", 0L)
+                }
+            }
+            r.optJSONObject("shards")?.optJSONArray("items")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val it = arr.optJSONObject(i) ?: continue
+                    val nm = it.optString("name")
+                    val nt = it.optString("note", "Khác")
+                    val c = it.optLong("count", 0L)
+                    val k = "$nm||$nt"
+                    val prev = shardMap[k] ?: JSONObject().put("name", nm).put("count", 0L).put("note", nt)
+                    prev.put("count", prev.optLong("count", 0L) + c)
+                    shardMap[k] = prev
+                    shardTotal += c
+                }
+            }
+            r.optJSONObject("tower")?.let { tw ->
+                towerToday += tw.optLong("today", 0L)
+                towerLimit = maxOf(towerLimit, tw.optLong("limit", 500L))
+                towerBest = maxOf(towerBest, tw.optLong("best", 0L))
+            }
+            r.optJSONObject("worldBoss")?.let { wb ->
+                if (wb.length() > 0) {
+                    bossEntries.put(JSONObject().put("charName", r.optString("charName")).put("slots", wb))
+                }
+            }
+        }
+        val spentItems = JSONArray()
+        spentMap.entries.sortedByDescending { it.value }.forEach { (k, v) -> spentItems.put(JSONObject().put("source", k).put("amount", v)) }
+        val earnedItems = JSONArray()
+        earnedMap.entries.sortedByDescending { it.value }.forEach { (k, v) -> earnedItems.put(JSONObject().put("source", k).put("amount", v)) }
+        val shardItems = JSONArray()
+        shardMap.values.sortedByDescending { it.optLong("count", 0L) }.forEach { shardItems.put(it) }
+        return JSONObject().apply {
+            put("ok", true)
+            put("scope", if (accountId.isBlank() || accountId == "ALL") "ALL" else accountId)
+            put("vnDate", vnDate)
+            put("accounts", accArr)
+            put("aggregate", JSONObject().apply {
+                put("onlineCount", onlineCnt)
+                put("totalCount", results.size)
+                put("knbSpent", JSONObject().put("total", spentTotal).put("items", spentItems))
+                put("knbEarned", JSONObject().put("total", earnedTotal).put("items", earnedItems))
+                put("tower", JSONObject().put("today", towerToday).put("limit", if (towerLimit > 0L) towerLimit else 500L).put("best", towerBest))
+                put("shards", JSONObject().put("total", shardTotal).put("items", shardItems))
+                put("worldBoss", bossEntries)
+            })
+        }
+    }
+
     suspend fun refreshVuotAiState(): JSONObject {
         val cfg = store.getSettings().vuotAi
         val (leaderId, memberIds) = getVuotAiTeam(cfg)

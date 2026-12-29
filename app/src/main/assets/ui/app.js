@@ -1940,8 +1940,88 @@ function renderLogs() {
   if (nearBottom) box.scrollTop = box.scrollHeight;
 }
 
+let dailyReportData = null;
+let dailyReportLoading = false;
+let dailyReportScopeKey = '';
+let dailyReportFetchedAt = 0;
+
+function formatKnbBreakdown(items) {
+  if (!Array.isArray(items) || !items.length) return 'không có';
+  return items.slice(0, 6).map((it) => `${esc(it.source)}: ${fmtNum(it.amount)}`).join(' · ');
+}
+
+function formatBossSlots(slots) {
+  if (!slots || typeof slots !== 'object') return 'chưa có';
+  const order = ['12h', '20h', '22h'];
+  const keys = [...order.filter((k) => slots[k]), ...Object.keys(slots).filter((k) => !order.includes(k))];
+  if (!keys.length) return 'chưa có';
+  return keys.map((k) => `${esc(k)}: ${slots[k].rank > 0 ? `Top ${slots[k].rank}` : 'đã tham gia'}`).join('; ');
+}
+
+function renderDailyReportBoxHtml() {
+  if (dailyReportLoading && !dailyReportData) {
+    return '<div class="note" style="margin:2px 0;">⏳ Đang tải thống kê chuẩn từ server...</div>';
+  }
+  const agg = dailyReportData && dailyReportData.aggregate;
+  if (!agg || !agg.onlineCount) {
+    return '<div class="note" style="margin:2px 0;">Chưa có dữ liệu (tài khoản đang offline hoặc chưa vào game). Bấm <b>Làm mới từ server</b> khi acc online.</div>';
+  }
+  const isSingle = dailyReportData.scope !== 'ALL';
+  const shardTxt = (Array.isArray(agg.shards?.items) && agg.shards.items.length)
+    ? agg.shards.items.map((it) => `${esc(it.name)}${it.count > 1 ? ` ×${it.count}` : ''} (${esc(it.note || 'Khác')})`).join(', ')
+    : 'chưa có';
+  const wbHtml = (Array.isArray(agg.worldBoss) && agg.worldBoss.length)
+    ? (isSingle
+      ? formatBossSlots(agg.worldBoss[0].slots)
+      : agg.worldBoss.map((b) => `<b>${esc(b.charName)}</b> (${formatBossSlots(b.slots)})`).join(' | '))
+    : '12h: -; 22h: -';
+  const towerTxt = isSingle
+    ? `<b>${fmtNum(agg.tower?.today || 0)}/${fmtNum(agg.tower?.limit || 500)}</b> tầng · Kỷ lục: <b>${fmtNum(agg.tower?.best || 0)}</b>`
+    : `Tổng <b>+${fmtNum(agg.tower?.today || 0)}</b> tầng (${agg.onlineCount} acc) · Kỷ lục cao nhất: <b>${fmtNum(agg.tower?.best || 0)}</b>`;
+  return `
+    <div style="display:grid;gap:3px;font-size:12px;line-height:1.4;">
+      <div>💸 KNB sử dụng: <b class="st-r">${fmtNum(agg.knbSpent?.total || 0)}</b> <span class="note" style="margin:0;">(${formatKnbBreakdown(agg.knbSpent?.items)})</span></div>
+      <div>💰 KNB kiếm được: <b class="st-g">${fmtNum(agg.knbEarned?.total || 0)}</b> <span class="note" style="margin:0;">(${formatKnbBreakdown(agg.knbEarned?.items)})</span></div>
+      <div>🗼 Số tầng Tháp đã leo / kỷ lục: ${towerTxt}</div>
+      <div>🧩 Mảnh HKMP kiếm được: <b>${fmtNum(agg.shards?.total || 0)} mảnh</b> <span class="note" style="margin:0;">— ${shardTxt}</span></div>
+      <div>🐉 Boss HK đã ăn: ${wbHtml}</div>
+    </div>
+  `;
+}
+
+async function fetchDailyReport(force = false) {
+  const scope = logFilter === 'SELECTED' ? (selectedId || 'ALL') : 'ALL';
+  const key = `${scope}`;
+  if (!force && dailyReportData && dailyReportScopeKey === key && (Date.now() - dailyReportFetchedAt) < 60000) return;
+  if (dailyReportLoading) return;
+  dailyReportLoading = true;
+  dailyReportScopeKey = key;
+  const box = document.getElementById('dailyReportBox');
+  if (box) box.innerHTML = renderDailyReportBoxHtml();
+  try {
+    const qs = new URLSearchParams({ accountId: scope });
+    if (force) qs.set('force', '1');
+    dailyReportData = await api('/api/daily-report?' + qs.toString(), 'GET');
+    dailyReportFetchedAt = Date.now();
+  } catch (e) {
+    dailyReportData = null;
+  } finally {
+    dailyReportLoading = false;
+    const boxNow = document.getElementById('dailyReportBox');
+    if (boxNow) boxNow.innerHTML = renderDailyReportBoxHtml();
+  }
+}
+
 function renderLogsTab(body) {
+  const scopeLabel = logFilter === 'SELECTED' ? 'Tài khoản đang chọn' : 'Tổng hợp tất cả acc online';
   body.innerHTML = `
+    <fieldset style="margin-bottom:6px;"><legend>📊 Thống kê ngày (Chuẩn server · ${esc(scopeLabel)})</legend>
+      <div class="form-row" style="margin:0 0 4px;">
+        <button type="button" class="sm" data-log-act="refresh-report">🔄 Làm mới từ server</button>
+        <span class="note" style="margin:0;">Nguồn: Lịch sử Kim, Lịch sử Thư, Thông Thiên Tháp &amp; Boss HK</span>
+      </div>
+      <div id="dailyReportBox">${renderDailyReportBoxHtml()}</div>
+    </fieldset>
     <fieldset><legend>Nhật ký Hoạt động &amp; Dồn tài nguyên trực tiếp</legend>
       <div class="form-row" style="margin:0 0 6px;">
         <button type="button" class="sm ${logFilter === 'ALL' ? 'primary' : ''}" data-log-act="filter-all">Tất cả hệ thống</button>
@@ -1952,6 +2032,7 @@ function renderLogsTab(body) {
     </fieldset>
   `;
   renderLogs();
+  void fetchDailyReport(false);
 }
 
 function renderAndroidTab(body) {
@@ -2592,8 +2673,9 @@ document.getElementById('tabBody').addEventListener('click', async (ev) => {
       return;
     }
     if (btn.dataset.logAct) {
-      if (btn.dataset.logAct === 'filter-all') { logFilter = 'ALL'; renderLogsTab(document.getElementById('tabBody')); }
-      else if (btn.dataset.logAct === 'filter-sel') { logFilter = 'SELECTED'; renderLogsTab(document.getElementById('tabBody')); }
+      if (btn.dataset.logAct === 'filter-all') { logFilter = 'ALL'; dailyReportScopeKey = ''; renderLogsTab(document.getElementById('tabBody')); }
+      else if (btn.dataset.logAct === 'filter-sel') { logFilter = 'SELECTED'; dailyReportScopeKey = ''; renderLogsTab(document.getElementById('tabBody')); }
+      else if (btn.dataset.logAct === 'refresh-report') { void fetchDailyReport(true); }
       else if (btn.dataset.logAct === 'clear-ui') { state.logs = []; renderLogs(); }
     }
   } catch (err) {

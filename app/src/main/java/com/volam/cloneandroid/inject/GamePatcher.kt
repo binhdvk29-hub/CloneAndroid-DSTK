@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p67"
+    private const val PATCHER_CACHE_VER = "p68"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -3319,6 +3319,220 @@ function __vlmVuotAiCombatStep(dt) {
   } catch {}
 }
 
+window.__VLM_DAILY_REPORT__ = {
+  _cache: null,
+  _cacheAt: 0,
+  _cacheKey: "",
+  _busy: null,
+  _fetchHistoryToday: async function (slot, kind, vnStartMs, vnEndMs) {
+    const fn = typeof localTradeApi === "function" ? localTradeApi : null;
+    if (!fn) return [];
+    const out = [];
+    let before = null;
+    for (let page = 0; page < 8; page++) {
+      const qs = new URLSearchParams({ slot: String(slot), kind: String(kind) });
+      if (before !== null && before !== undefined && String(before) !== "") qs.set("before", String(before));
+      let data = null;
+      try { data = await fn("/api/trading/history?" + qs.toString()); } catch { break; }
+      const entries = data && Array.isArray(data.entries) ? data.entries : [];
+      if (!entries.length) break;
+      let hitOld = false;
+      for (const e of entries) {
+        const ts = Number(e && e.createdAt) || 0;
+        if (ts >= vnStartMs && ts < vnEndMs) out.push(e);
+        else if (ts > 0 && ts < vnStartMs) hitOld = true;
+      }
+      if (hitOld || data.nextBefore === null || data.nextBefore === undefined || data.nextBefore === before) break;
+      before = data.nextBefore;
+    }
+    return out;
+  },
+  _wbSlotFromMs: function (tsMs) {
+    const h = new Date(Number(tsMs) + 7 * 3600000).getUTCHours();
+    if (h >= 11 && h <= 15) return "12h";
+    if (h === 19 || h === 20) return "20h";
+    if (h >= 21 || h <= 1) return "22h";
+    return h + "h";
+  },
+  fetch: async function (force) {
+    const hasAuth = Boolean(window.localGameAuth && window.localGameStorage && typeof o !== "undefined" && o && o.characterId);
+    const slot = typeof m0 === "number" ? m0 : (window.localGameSlot | 0);
+    const cid = String((typeof o !== "undefined" && o && (o.characterId || o.name)) || "default");
+    const vnDate = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    const vnStartMs = Date.parse(vnDate + "T00:00:00+07:00");
+    const vnEndMs = vnStartMs + 86400000;
+    const key = cid + ":" + vnDate;
+    if (!force && this._cache && this._cacheKey === key && (Date.now() - this._cacheAt) < 60000) {
+      return this._cache;
+    }
+    if (this._busy && this._cacheKey === key && !force) return this._busy;
+    this._cacheKey = key;
+    const self = this;
+    const work = (async () => {
+      const spentMap = Object.create(null);
+      const earnedMap = Object.create(null);
+      let spentTotal = 0;
+      let earnedTotal = 0;
+      const shardMap = Object.create(null);
+      const addShard = (name, count, note) => {
+        const cleanName = String(name || "").trim();
+        if (!cleanName) return;
+        const cleanNote = String(note || "Khác").trim();
+        const cnt = Math.max(1, Math.floor(Number(count) || 1));
+        const sk = cleanName + "||" + cleanNote;
+        if (!shardMap[sk]) shardMap[sk] = { name: cleanName, count: 0, note: cleanNote };
+        shardMap[sk].count += cnt;
+      };
+      const wbMap = Object.create(null);
+      const putWb = (slotLbl, rank, damage, source, at) => {
+        if (!slotLbl) return;
+        const prev = wbMap[slotLbl];
+        const rNum = Math.max(0, Math.floor(Number(rank) || 0));
+        const dNum = Math.max(0, Math.floor(Number(damage) || 0));
+        if (!prev || (rNum > 0 && (!prev.rank || prev.rank <= 0)) || (rNum > 0 && rNum === prev.rank && dNum > prev.damage)) {
+          wbMap[slotLbl] = { rank: rNum, damage: dNum, source: String(source || ""), at: Number(at) || Date.now() };
+        }
+      };
+
+      try {
+        const rawLocalShards = localStorage.getItem("vlm_daily_shards_v1_" + cid);
+        if (rawLocalShards) {
+          const parsedShards = JSON.parse(rawLocalShards);
+          if (parsedShards && parsedShards.day === vnDate && Array.isArray(parsedShards.items)) {
+            for (const it of parsedShards.items) {
+              if (it && it.name) addShard(it.name, it.count || 1, it.note || "Rơi Tháp");
+            }
+          }
+        }
+      } catch {}
+
+      try {
+        const rawWb = localStorage.getItem("vlm_daily_wb_v1_" + cid);
+        if (rawWb) {
+          const parsedWb = JSON.parse(rawWb);
+          if (parsedWb && parsedWb.day === vnDate && parsedWb.slots && typeof parsedWb.slots === "object") {
+            for (const k of Object.keys(parsedWb.slots)) {
+              const v = parsedWb.slots[k];
+              if (v && Number(v.rank) > 0) putWb(k, v.rank, v.damage, v.source || "live", v.at);
+            }
+          }
+        }
+      } catch {}
+
+      let kimEntries = [];
+      let mailEntries = [];
+      let teStatus = null;
+      let wbStatus = null;
+      if (hasAuth) {
+        const results = await Promise.allSettled([
+          self._fetchHistoryToday(slot, "kim", vnStartMs, vnEndMs),
+          self._fetchHistoryToday(slot, "mail", vnStartMs, vnEndMs),
+          (typeof towerEase !== "undefined" && towerEase && typeof towerEase.load === "function")
+            ? towerEase.load(Boolean(force))
+            : Promise.resolve(null),
+          (typeof localTradeApi === "function")
+            ? localTradeApi("/api/world-boss/native/status?" + new URLSearchParams({ slot: String(slot), characterId: String(o.characterId) }))
+            : Promise.resolve(null)
+        ]);
+        if (results[0].status === "fulfilled" && Array.isArray(results[0].value)) kimEntries = results[0].value;
+        if (results[1].status === "fulfilled" && Array.isArray(results[1].value)) mailEntries = results[1].value;
+        if (results[2].status === "fulfilled") teStatus = results[2].value;
+        if (results[3].status === "fulfilled") wbStatus = results[3].value;
+      }
+
+      for (const e of kimEntries) {
+        const delta = Number(e && e.delta) || 0;
+        if (!delta) continue;
+        const src = String((e && e.source) || "Khác").trim() || "Khác";
+        if (delta < 0) {
+          const amt = Math.abs(delta);
+          spentTotal += amt;
+          spentMap[src] = (spentMap[src] || 0) + amt;
+        } else {
+          earnedTotal += delta;
+          earnedMap[src] = (earnedMap[src] || 0) + delta;
+        }
+      }
+
+      for (const m of mailEntries) {
+        if (!m || (m.direction && m.direction !== "received")) continue;
+        const fromName = String(m.fromName || "").trim();
+        const note = String(m.note || "").trim();
+        const metaTxt = fromName + " " + note;
+        const items = Array.isArray(m.items) ? m.items : [];
+        let shardNote = "Thư từ " + (fromName || "Người chơi");
+        if (/boss\s*(thế giới|hoàng kim|tg|hk)/i.test(metaTxt)) shardNote = "Thư Boss HK";
+        else if (/tháp|thông thiên/i.test(metaTxt)) shardNote = "Thư Tháp";
+        else if (/hệ thống|sự kiện|event|vượt ải|hái quả|giáng sinh|gm|chợ|thưởng/i.test(metaTxt)) shardNote = "Thư " + (fromName || "Hệ thống");
+        for (const it of items) {
+          if (!it) continue;
+          const iName = String(it.name || "").trim();
+          const isShard = it.kind === "shard" || /^Mảnh\s+/i.test(iName);
+          if (isShard && iName) {
+            const qty = Math.max(1, Math.floor(Number(it.count || it.qty || it.amount || 1) || 1));
+            addShard(iName, qty, shardNote);
+          }
+        }
+        if (/boss\s*(thế giới|hoàng kim|tg|hk)|săn boss/i.test(metaTxt)) {
+          const rm = metaTxt.match(/(?:hạng|top)\s*#?\s*(\d+)/i);
+          const rankVal = rm ? Math.max(0, Number(rm[1]) || 0) : 0;
+          const slotLbl = self._wbSlotFromMs(Number(m.createdAt) || Date.now());
+          putWb(slotLbl, rankVal, 0, "mail", m.createdAt);
+        }
+      }
+
+      if (wbStatus && wbStatus.me && Number.isSafeInteger(wbStatus.me.rank) && wbStatus.me.rank > 0) {
+        const bStart = Number((wbStatus.boss && wbStatus.boss.startsAt) || (wbStatus.schedule && wbStatus.schedule.startsAt)) || 0;
+        if (bStart >= vnStartMs && bStart < vnEndMs) {
+          const slotLbl = self._wbSlotFromMs(bStart);
+          putWb(slotLbl, wbStatus.me.rank, wbStatus.me.damage || 0, "live", bStart);
+          try {
+            localStorage.setItem("vlm_daily_wb_v1_" + cid, JSON.stringify({ day: vnDate, slots: wbMap }));
+          } catch {}
+        }
+      }
+
+      const best = Math.max(0, Number((typeof o !== "undefined" && o && o.stat && o.stat.towerBest) || (typeof Q === "function" && Q()?.stat?.towerBest) || 0) || 0);
+      let towerToday = 0;
+      let towerLimit = 500;
+      if (teStatus && Number.isSafeInteger(teStatus.paidToday) && Number.isSafeInteger(teStatus.paidLimit)) {
+        if (typeof window.__VLM_SAVE_TOWER_PAID__ === "function") {
+          window.__VLM_SAVE_TOWER_PAID__(teStatus.paidToday, teStatus.paidLimit, best);
+        }
+        towerToday = Math.max(0, teStatus.paidToday);
+        towerLimit = teStatus.paidLimit > 0 ? teStatus.paidLimit : 500;
+      } else if (window.__VLM_TOWER_PAID__ && window.__VLM_TOWER_PAID__.day === vnDate && window.__VLM_TOWER_PAID__.cid === cid) {
+        const tp = window.__VLM_TOWER_PAID__;
+        const anchor = (tp.capBest > 0 ? tp.capBest : (tp.baseBest > 0 ? tp.baseBest : best));
+        towerToday = Math.max(0, (Number(tp.paidToday) || 0) + Math.max(0, best - anchor));
+        towerLimit = Number(tp.paidLimit) > 0 ? Number(tp.paidLimit) : 500;
+      }
+
+      const spentItems = Object.keys(spentMap).map((k) => ({ source: k, amount: spentMap[k] })).sort((a, b) => b.amount - a.amount);
+      const earnedItems = Object.keys(earnedMap).map((k) => ({ source: k, amount: earnedMap[k] })).sort((a, b) => b.amount - a.amount);
+      const shardItems = Object.keys(shardMap).map((k) => shardMap[k]).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      const shardTotal = shardItems.reduce((s, it) => s + (Number(it.count) || 0), 0);
+      const out = {
+        ok: true,
+        vnDate: vnDate,
+        charName: String((typeof o !== "undefined" && o && o.name) || ""),
+        knbNow: Math.max(0, Number((typeof o !== "undefined" && o && o.knb) || 0) || 0),
+        knbSpent: { total: spentTotal, items: spentItems },
+        knbEarned: { total: earnedTotal, items: earnedItems },
+        tower: { today: towerToday, limit: towerLimit, best: best },
+        shards: { total: shardTotal, items: shardItems },
+        worldBoss: wbMap,
+        fetchedAt: Date.now()
+      };
+      self._cache = out;
+      self._cacheAt = Date.now();
+      return out;
+    })();
+    this._busy = work;
+    try { return await work; } finally { if (self._busy === work) self._busy = null; }
+  }
+};
+
 window.__VLM_SAVE_TOWER_PAID__ = function (paidToday, paidLimit, bestNow) {
   try {
     if (!Number.isSafeInteger(paidToday) || paidToday < 0) return null;
@@ -5302,6 +5516,28 @@ var __vlmRestoreScrolls = function (saved) {
             "    }\n" +
             "    if (__easeDoneMsg) {\n" +
             "      window.__VLM_TOWER_EASE_DONE__ = { cid: __cid, day: __day, at: Date.now() };\n" +
+            "    }\n" +
+            "    for (const __rawMsg of __msgs) {\n" +
+            "      const __plain = String(__rawMsg || \"\").replace(/<[^>]+>/g, \" \").replace(/\\s+/g, \" \").trim();\n" +
+            "      if (__plain.indexOf(\"Mảnh \") < 0 || /không nhận mảnh/i.test(__plain)) continue;\n" +
+            "      const __sm = __plain.match(/(Mảnh\\s+[^(\\n,•·]+?)(?:\\s*\\(\\d+\\/\\d+\\)|\\s*${'$'})/i);\n" +
+            "      if (__sm && __sm[1]) {\n" +
+            "        const __sName = __sm[1].trim();\n" +
+            "        const __sKey = \"vlm_daily_shards_v1_\" + __cid;\n" +
+            "        let __list = [];\n" +
+            "        try {\n" +
+            "          const __old = JSON.parse(localStorage.getItem(__sKey) || \"null\");\n" +
+            "          if (__old && __old.day === __day && Array.isArray(__old.items)) __list = __old.items;\n" +
+            "        } catch {}\n" +
+            "        const __seq = Number(outcome && outcome.sequence) || 0;\n" +
+            "        const __dup = __list.some(function (it) {\n" +
+            "          return (__seq > 0 && it.seq === __seq && it.name === __sName) || (it.name === __sName && Math.abs(Date.now() - (it.at || 0)) < 3000);\n" +
+            "        });\n" +
+            "        if (!__dup) {\n" +
+            "          __list.push({ name: __sName, count: 1, note: \"Rơi Tháp\", seq: __seq, at: Date.now() });\n" +
+            "          localStorage.setItem(__sKey, JSON.stringify({ day: __day, items: __list.slice(-200) }));\n" +
+            "        }\n" +
+            "      }\n" +
             "    }\n" +
             "  } catch {}"
         if (patched.contains(towerCapAnchor)) {

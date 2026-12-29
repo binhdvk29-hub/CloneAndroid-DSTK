@@ -240,6 +240,17 @@ class LocalDashboardServer(
             sendJson(out, 200, coordinator.getDashboardSnapshot())
             return
         }
+        if (method == "GET" && p == "/api/daily-report") {
+            val qMap = query.split("&").mapNotNull { kv ->
+                val idx = kv.indexOf('=')
+                if (idx <= 0) null else java.net.URLDecoder.decode(kv.substring(0, idx), "UTF-8") to java.net.URLDecoder.decode(kv.substring(idx + 1), "UTF-8")
+            }.toMap()
+            val accId = qMap["accountId"] ?: "ALL"
+            val force = qMap["force"] == "1" || qMap["force"] == "true"
+            val rep = runBlocking { coordinator.getDailyReport(accId, force) }
+            sendJson(out, 200, rep)
+            return
+        }
 
         if (method == "POST" && p == "/api/system/start-all") {
             coordinator.startAllWithShiftPlan()
