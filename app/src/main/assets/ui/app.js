@@ -795,6 +795,12 @@ function captureActiveTabIntoDraft() {
       ck('aQhtMua', 'autoBuyQht'); ac.qhtMua = ac.autoBuyQht;
       ac.autoSellTown = false; ac.autoSellJunk = false;
       ck('aEnsureCombat', 'ensureAutoCombat');
+      const autoCloseCk = document.getElementById('aAutoCloseIdle');
+      const autoCloseSecEl = document.getElementById('aAutoCloseIdleSec');
+      if (autoCloseCk && autoCloseSecEl) {
+        const secVal = Math.max(0, Math.min(3600, Math.floor(Number(autoCloseSecEl.value) || 0)));
+        ac.autoCloseIdleSec = autoCloseCk.checked ? (secVal > 0 ? secVal : 300) : 0;
+      }
       ck('aAntiLag', 'antiLagCorner');
       ck('aEvXmasCheckin', 'evChristmasCheckIn');
       ck('aEvXmasEscort', 'evChristmasEscort');
@@ -1058,11 +1064,17 @@ function renderAutoTab(body, acc) {
     })
   ].join('');
 
+  const idleCloseSec = Number.isFinite(Number(ac.autoCloseIdleSec)) ? Math.max(0, Math.min(3600, Math.floor(Number(ac.autoCloseIdleSec)))) : 300;
   body.innerHTML = `
     <div class="grid-2">
       <fieldset><legend>Hoạt động ngày (volamidle.vn) · ${esc(acc.charName || acc.username)}</legend>
         <label class="ck"><input type="checkbox" id="aOn" ${ac.on !== false ? 'checked' : ''} /> Bật AutoPilot cho tài khoản này</label>
         <label class="ck"><input type="checkbox" id="aEnsureCombat" ${ac.ensureAutoCombat !== false ? 'checked' : ''} /> ⚔️ Luôn giữ bật Tự động đánh (#ctrlBtn)</label>
+        <div class="form-row">
+          <label class="ck" style="margin:0"><input type="checkbox" id="aAutoCloseIdle" ${idleCloseSec > 0 ? 'checked' : ''} /> 🪟 Tự tắt cửa sổ ingame khi rảnh:</label>
+          <input type="number" id="aAutoCloseIdleSec" min="0" max="3600" value="${idleCloseSec}" style="width:62px" />
+          <span class="note" style="margin:0">giây (0 = tắt)</span>
+        </div>
         <label class="ck"><input type="checkbox" id="aQua" ${ac.doDailyGifts !== false ? 'checked' : ''} /> Điểm danh, Mốc cấp &amp; Rương Phúc Duyên</label>
         <label class="ck"><input type="checkbox" id="aDt" ${(!ac.daTauScheduleEnabled && ac.doQuestHelper !== false) ? 'checked' : ''} /> Dã Tẩu</label>
         <div class="form-row">
@@ -1171,6 +1183,17 @@ function renderAutoTab(body, acc) {
   if (aDtEl && aDtSchedEl) {
     aDtEl.addEventListener('change', () => { if (aDtEl.checked) aDtSchedEl.checked = false; });
     aDtSchedEl.addEventListener('change', () => { if (aDtSchedEl.checked) aDtEl.checked = false; });
+  }
+  const aAutoCloseCk = document.getElementById('aAutoCloseIdle');
+  const aAutoCloseSec = document.getElementById('aAutoCloseIdleSec');
+  if (aAutoCloseCk && aAutoCloseSec) {
+    aAutoCloseCk.addEventListener('change', () => {
+      if (aAutoCloseCk.checked && (Number(aAutoCloseSec.value) || 0) <= 0) aAutoCloseSec.value = '300';
+      else if (!aAutoCloseCk.checked) aAutoCloseSec.value = '0';
+    });
+    aAutoCloseSec.addEventListener('input', () => {
+      aAutoCloseCk.checked = (Number(aAutoCloseSec.value) || 0) > 0;
+    });
   }
 }
 

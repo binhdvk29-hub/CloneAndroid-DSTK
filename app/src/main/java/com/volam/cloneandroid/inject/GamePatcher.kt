@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p70"
+    private const val PATCHER_CACHE_VER = "p71"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -1719,6 +1719,7 @@ window.__VLM_GAME_ACTIONS__ = {
     }
     let exchanged = 0;
     let totalKim = 0;
+    let unlockedCount = 0;
     const doneSets = [];
     const errors = [];
     const dayNow = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
@@ -1735,21 +1736,26 @@ window.__VLM_GAME_ACTIONS__ = {
         const picked = [];
         let complete = true;
         for (const piece of pieces) {
-          const found = o.inv.find(function (it) {
+          const isCandidate = function (it, allowLocked) {
             if (!it || goldSetOf(it) !== set || it.n !== piece.n) return false;
-            if (it.lock || (Number(it.enh) || 0) > 0) return false;
-            if (typeof goldSetRefusal === "function" && goldSetRefusal(it)) return false;
+            if (!allowLocked && it.lock) return false;
+            if ((Number(it.enh) || 0) > 0) return false;
+            if (typeof Y2 === "function" && Y2(it, o.eq)) return false;
+            if (typeof goldSetRefusal === "function") {
+              const why = goldSetRefusal(it);
+              if (why && !(allowLocked && why === "đang khóa")) return false;
+            }
             if (needEqId && !it.equipmentId) return false;
             const eid = String(it.equipmentId || it.uid || "");
             if (eid && (rej.has(eid) || skipIds.has(eid))) return false;
             return true;
-          });
+          };
+          const found = o.inv.find(function (it) { return isCandidate(it, false); }) ||
+            o.inv.find(function (it) { return isCandidate(it, true); });
           if (!found) { complete = false; break; }
           picked.push(found);
         }
         if (!complete) break;
-        const chk = goldSetCheck(picked);
-        if (!chk || chk.error) break;
         const ids = picked.map(function (it) { return it.equipmentId; });
         const cdKey = set.key + ":" + ids.join(",");
         if ((failCd[cdKey] || 0) > Date.now()) {
@@ -1759,6 +1765,44 @@ window.__VLM_GAME_ACTIONS__ = {
           }
           continue;
         }
+        // Only unlock locked pieces AFTER confirming a complete un-enhanced set is ready
+        let unlockFailed = false;
+        for (let pi = 0; pi < picked.length; pi++) {
+          const it = picked[pi];
+          if (!it || !it.lock) continue;
+          const targetEqId = it.equipmentId;
+          const targetUid = it.uid;
+          if (typeof localEquipmentManaged === "function" && localEquipmentManaged(it) && typeof localEquipmentAction === "function") {
+            try {
+              const uRes = await localEquipmentAction("lock", it, { locked: false });
+              if (!uRes) { unlockFailed = true; break; }
+              await new Promise(function (r) { setTimeout(r, 180); });
+              const refreshed = o.inv.find(function (x) {
+                return x && ((targetEqId && x.equipmentId === targetEqId) || (targetUid != null && x.uid === targetUid));
+              });
+              if (!refreshed || refreshed.lock) { unlockFailed = true; break; }
+              picked[pi] = refreshed;
+              unlockedCount++;
+            } catch (uErr) {
+              errors.push(set.n + " (mở khóa): " + String((uErr && uErr.message) || uErr));
+              unlockFailed = true;
+              break;
+            }
+          } else {
+            delete it.lock;
+            unlockedCount++;
+          }
+        }
+        if (unlockFailed) {
+          failCd[cdKey] = Date.now() + 180000;
+          for (const it of picked) {
+            const eid = String((it && (it.equipmentId || it.uid)) || "");
+            if (eid) skipIds.add(eid);
+          }
+          continue;
+        }
+        const chk = goldSetCheck(picked);
+        if (!chk || chk.error) break;
         try {
           if (typeof localRewardAction === "function") localRewardAction.lastError = "";
           const res = await localEquipmentCommand("gold-set-exchange", [ids], function () {
@@ -1798,7 +1842,7 @@ window.__VLM_GAME_ACTIONS__ = {
         }
       }
     }
-    return { ok: true, exchanged: exchanged, kim: totalKim, used: used, daily: daily, sets: doneSets, errors: errors };
+    return { ok: true, exchanged: exchanged, kim: totalKim, unlocked: unlockedCount, used: used, daily: daily, sets: doneSets, errors: errors };
   },
   getGoldSetPieceSnapshot: async function () {
     if (typeof o === "undefined" || !o || !o.fac || !Array.isArray(o.inv)) {

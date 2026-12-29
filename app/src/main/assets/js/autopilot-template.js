@@ -146,7 +146,7 @@
     return {
       enabled: false,
       stealthMode: true,
-      autoCloseIdleSec: 12,
+      autoCloseIdleSec: 300,
       doDailyGifts: true,     // Điểm danh + Mốc cấp + Mở rương Phúc Duyên
       doQuestHelper: true,    // Dã Tẩu / Sát Thủ
       daTauScheduleEnabled: false, // Hẹn giờ làm Dã Tẩu riêng (loại trừ với doQuestHelper)
@@ -256,7 +256,7 @@
       autopilot: {
         enabled: false,
         stealthMode: true,
-        autoCloseIdleSec: 12,
+        autoCloseIdleSec: 300,
         doDailyGifts: true,
         doQuestHelper: true,
         daTauScheduleEnabled: false,
@@ -695,7 +695,8 @@
 
   function checkIdleAutoClose() {
     if (state.busy || state.exitingGame) return;
-    const idleSec = Number(state.config.autopilot.autoCloseIdleSec) || 12;
+    const rawIdle = Number(state.config.autopilot.autoCloseIdleSec);
+    const idleSec = Number.isFinite(rawIdle) ? Math.max(0, Math.min(3600, Math.floor(rawIdle))) : 300;
     if (idleSec <= 0) return;
     if (Date.now() - state.lastHumanAt < idleSec * 1000) return;
 
@@ -4430,6 +4431,10 @@
     if (typeof c.evChristmasContribute === 'boolean') out.evChristmasContribute = c.evChristmasContribute;
     if (typeof c.evChristmasContributeTarget === 'number') out.evChristmasContributeTarget = c.evChristmasContributeTarget;
     if (typeof c.humanMode === 'boolean') out.humanMode = c.humanMode;
+    if (c.autoCloseIdleSec !== undefined) {
+      var rawIdleClose = Number(c.autoCloseIdleSec);
+      out.autoCloseIdleSec = Number.isFinite(rawIdleClose) ? Math.max(0, Math.min(3600, Math.floor(rawIdleClose))) : 300;
+    }
     if (typeof c.autoRewards === 'boolean') out.autoRewards = c.autoRewards;
     else if (typeof c.dungDaiHongBao === 'boolean') out.autoRewards = c.dungDaiHongBao;
     if (typeof c.afterDailyMode === 'string' && (c.afterDailyMode === 'farm' || c.afterDailyMode === 'tower')) {

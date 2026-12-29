@@ -117,6 +117,7 @@ data class AutoConfig(
     val buyQtyTtsp: Int = 1,
     val buyQtyQht: Int = 1,
     val ensureAutoCombat: Boolean = true,
+    val autoCloseIdleSec: Int = 300,
     val autoRide: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -225,6 +226,7 @@ data class AutoConfig(
         put("buyQtyTtsp", buyQtyTtsp)
         put("buyQtyQht", buyQtyQht)
         put("ensureAutoCombat", ensureAutoCombat)
+        put("autoCloseIdleSec", autoCloseIdleSec.coerceIn(0, 3600))
         put("autoRide", autoRide)
     }
 
@@ -384,6 +386,7 @@ data class AutoConfig(
             buyQtyTtsp = if (patch.has("buyQtyTtsp")) patch.optInt("buyQtyTtsp", buyQtyTtsp).coerceIn(1, 100) else buyQtyTtsp,
             buyQtyQht = if (patch.has("buyQtyQht")) patch.optInt("buyQtyQht", buyQtyQht).coerceIn(1, 100) else buyQtyQht,
             ensureAutoCombat = if (patch.has("ensureAutoCombat")) patch.optBoolean("ensureAutoCombat", ensureAutoCombat) else ensureAutoCombat,
+            autoCloseIdleSec = if (patch.has("autoCloseIdleSec")) patch.optInt("autoCloseIdleSec", autoCloseIdleSec).coerceIn(0, 3600) else autoCloseIdleSec,
             autoRide = if (patch.has("autoRide")) patch.optBoolean("autoRide", autoRide) else autoRide
         )
     }
