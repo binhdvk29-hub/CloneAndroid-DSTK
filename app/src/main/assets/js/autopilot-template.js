@@ -198,7 +198,8 @@
       buyQtyLdt: 1,              // Số lượng mua LĐT/ngày (0 = mua full tối đa 100)
       autoFinishStuckDt: false,  // Kẹt Dã Tẩu > 30p tự mua & dùng Lệnh Bài Hoàn Thành (dtht)
       autoBuyKnbQty: 0,          // Tự đổi KNB/ngày bằng Bạc (100k/KNB, 0 = tắt)
-      doWorldBossHk: true        // Ưu tiên Boss Hoàng Kim Thế Giới (12h & 20h)
+      doWorldBossHk: true,       // Ưu tiên Boss Hoàng Kim Thế Giới (12h & 20h)
+      doFieldGoldBoss: true      // Ưu tiên săn Trùm Hoàng Kim trên bãi (5/5 trước khi leo Tháp)
     };
   }
 
@@ -315,6 +316,7 @@
         autoFinishStuckDt: false,
         autoBuyKnbQty: 0,
         doWorldBossHk: true,
+        doFieldGoldBoss: true,
         autoClaimMail: true
       }
     },
@@ -1050,7 +1052,23 @@
   }
 
   function isInCombatInstance(live) {
-    return Boolean(live && (live.inTower || live.inDg || live.inSat || live.inBattlefield || live.inVuotAi));
+    return Boolean(live && (live.inTower || live.inDg || live.inSat || live.inBattlefield || live.inVuotAi || live.goldBoss?.active));
+  }
+
+  function wantHuntFieldGoldBoss(live, ap) {
+    if (!ap || ap.doFieldGoldBoss === false) return false;
+    if ((Number(live?.lvl) || 0) < 90) return false;
+    const gb = live?.goldBoss;
+    if (gb && (gb.done || gb.wait === 'new' || gb.wait === 'weak')) return false;
+    return true;
+  }
+
+  function formatGoldBossHud(gb) {
+    if (!gb) return '';
+    const ls = Math.max(0, gb.leftSec | 0);
+    const mm = Math.floor(ls / 60);
+    const ss = String(ls % 60).padStart(2, '0');
+    return `👑 Đang hạ Trùm Hoàng Kim (${gb.hpPct || '?'}% · còn ${mm}:${ss} · ${gb.kills | 0}/${(gb.perDay | 0) || 5})`;
   }
 
   async function runWithTxLock(fn, cooldownMs = 2500) {
@@ -1235,6 +1253,7 @@
     const townBar = document.getElementById('townBar');
     if (!isInGame() || !live || live.town || live.mode === 'town' || (townBar && isVisible(townBar)) ||
         live.dead || live.inTransition || live.inWorldBossArena || live.inVuotAi || live.vaPreparing ||
+        live.goldBoss?.active ||
         document.getElementById('vuotAiHud') ||
         live.rewardBusy || live.pendingTx || live.storageFrozen || live.jobsBusy || live.mapAvailable === false ||
         document.body?.classList?.contains('u20win')) {
@@ -1737,6 +1756,8 @@
 
   function canStartTownTripNow(live, ap, invNearFull) {
     if (!live || live.inVuotAi || live.vaPreparing || live.inWorldBossArena || live.inDg || live.inSat || live.inBattlefield) return false;
+    if (ap && ap.doFieldGoldBoss !== false && live.goldBoss?.active) return false;
+    if (!invNearFull && ap && ap.doFieldGoldBoss !== false && live.goldBoss && !live.goldBoss.active && !live.goldBoss.done && !live.goldBoss.wait && live.goldBoss.nextSpawnSec >= 0 && live.goldBoss.nextSpawnSec <= 120) return false;
     if (live.dead || (live.tpCd || 0) > 0) return false;
     if (live.inTower) {
       if (!invNearFull) return false;
@@ -2687,6 +2708,21 @@
         }
       }
 
+      // 0a. Ưu tiên tuyệt đối: Trùm Hoàng Kim đang xuất hiện trên bãi luyện công (khóa mục tiêu & không rời bãi 5p)
+      if (ap.doFieldGoldBoss !== false && live?.goldBoss?.active &&
+          !live.town && !live.inTower && !live.inDg && !live.inSat && !live.inVuotAi && !live.inWorldBossArena && !live.dead) {
+        try { window.__VLM_GAME_ACTIONS__?.focusFieldGoldBoss?.(); } catch (_) {}
+        if (ap.ensureAutoCombat !== false) {
+          const ctrlEl = document.getElementById('ctrlBtn');
+          if (ctrlEl && !ctrlEl.classList.contains('on') && /bật|chạy|tự động/i.test(ctrlEl.textContent || '')) {
+            try { safeClick(ctrlEl); } catch (_) {}
+          }
+        }
+        resetAntiLagTracker();
+        setAction(formatGoldBossHud(live.goldBoss));
+        return;
+      }
+
       // 0b. Tự đổi Chuông Vàng (o.stat.tokens) theo các ô đã tích chọn (mỗi món 1 lần/ngày)
       if (Array.isArray(ap.doiNguyenLieu) && ap.doiNguyenLieu.length > 0 && now - state.lastTokenExchangeAt >= 15000 && !overlayBusy) {
         const curTokens = Number(live.tokens) || 0;
@@ -2777,7 +2813,7 @@
           const _tdWd = evalTowerDailyLimit(live, ap);
           const wantRet = (ap.doQuestHelper && ((live.dtToday < (live.dtLimit || 40)) || questExtrasPending(live, now)))
             ? 'quest'
-            : ((ap.afterDailyMode === 'tower' && !_tdWd.reached && !(ap.towerAntiStuck !== false && state.towerStuckUntil > now)) ? 'tower' : 'farm');
+            : ((ap.afterDailyMode === 'tower' && !_tdWd.reached && !wantHuntFieldGoldBoss(live, ap) && !(ap.towerAntiStuck !== false && state.towerStuckUntil > now)) ? 'tower' : 'farm');
           const wr = await window.__VLM_TOWN_RUNNER__.confirmReturn(wantRet, 6).catch(() => null);
           if (wr && wr.returned) {
             state.stuckInTownSince = 0;
@@ -3221,7 +3257,8 @@
         log(`🗼 Đã đạt mốc ${towerTodayCount}/${towerDisplayLimit} tầng Tháp hôm nay → chuyển sang Luyện công!`);
       }
 
-      if (ap.afterDailyMode === 'tower' && !inTowerCooldown && !reachedTowerDailyLimit) {
+      const holdTowerForGoldBoss = Boolean(ap.afterDailyMode === 'tower' && wantHuntFieldGoldBoss(live, ap));
+      if (ap.afterDailyMode === 'tower' && !inTowerCooldown && !reachedTowerDailyLimit && !holdTowerForGoldBoss) {
         if (ap.autoTowerEase && !overlayBusy) {
           const usedEase = await checkAutoTowerEase(live, ap, now);
           if (usedEase) return;
@@ -3290,7 +3327,7 @@
           );
         }
       } else {
-        if (ap.afterDailyMode === 'tower' && (inTowerCooldown || reachedTowerDailyLimit)) {
+        if (ap.afterDailyMode === 'tower' && (inTowerCooldown || reachedTowerDailyLimit || holdTowerForGoldBoss)) {
           if (live?.inTower) {
             const actions = window.__VLM_GAME_ACTIONS__;
             if (actions && typeof actions.exitTowerForWb === 'function') actions.exitTowerForWb();
@@ -3298,12 +3335,14 @@
               state.lastModeSwitchAt = now;
               await withStealth(() => switchMode('farm'));
             }
-            setAction(reachedTowerDailyLimit
-              ? `✓ Đủ ${towerTodayCount}/${towerDisplayLimit}t Tháp · đang chuyển Luyện công...`
-              : `Đang rút khỏi Tháp (tạm nghỉ ${towerCdRemMin}p)...`);
+            setAction(holdTowerForGoldBoss
+              ? `Rút khỏi Tháp · săn Trùm HK (${live?.goldBoss?.kills | 0}/${(live?.goldBoss?.perDay | 0) || 5})...`
+              : (reachedTowerDailyLimit
+                ? `✓ Đủ ${towerTodayCount}/${towerDisplayLimit}t Tháp · đang chuyển Luyện công...`
+                : `Đang rút khỏi Tháp (tạm nghỉ ${towerCdRemMin}p)...`));
             return;
           }
-          if (!reachedTowerDailyLimit && ap.doAssassinBoat !== false && live?.lb > 0 && live?.lbOk && !live?.dead) {
+          if (!reachedTowerDailyLimit && !holdTowerForGoldBoss && ap.doAssassinBoat !== false && live?.lb > 0 && live?.lbOk && !live?.dead) {
             if (currentMode !== 'quest' && now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
               state.lastModeSwitchAt = now;
               await withStealth(() => switchMode('quest'));
@@ -3312,9 +3351,12 @@
             return;
           }
         }
-        const cdSuffix = reachedTowerDailyLimit
+        const gbTag = holdTowerForGoldBoss
+          ? ` · Săn Trùm HK (${live?.goldBoss?.kills | 0}/${(live?.goldBoss?.perDay | 0) || 5}${live?.goldBoss?.nextSpawnSec > 0 ? ', còn ' + Math.ceil(live.goldBoss.nextSpawnSec / 60) + 'p' : ''})`
+          : '';
+        const cdSuffix = (reachedTowerDailyLimit
           ? ` · Đủ ${towerTodayCount}/${towerDisplayLimit}t Tháp`
-          : ((ap.afterDailyMode === 'tower' && inTowerCooldown) ? ` · Nghỉ Tháp ${towerCdRemMin}p` : '');
+          : ((ap.afterDailyMode === 'tower' && inTowerCooldown) ? ` · Nghỉ Tháp ${towerCdRemMin}p` : '')) + gbTag;
         if (currentMode !== 'farm') {
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
             state.lastModeSwitchAt = now;
@@ -3381,7 +3423,7 @@
         const baseZone = Math.min(19, Math.floor(curLvl / 10));
         const isDeadNow = Boolean(live?.dead);
 
-        if (ap.farmBenchmark && (isSmartMap || isAutoLevel)) {
+        if (ap.farmBenchmark && !wantHuntFieldGoldBoss(live, ap) && (isSmartMap || isAutoLevel)) {
           const smartCand = isSmartMap ? computeSmartFarmZone(curLvl) : baseZone;
           const zA = baseZone;
           const zB = (isSmartMap && smartCand !== baseZone) ? smartCand : Math.max(0, baseZone - 1);

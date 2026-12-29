@@ -784,6 +784,7 @@ function captureActiveTabIntoDraft() {
       ck('aPb', 'doDungeon'); ac.pb = ac.doDungeon;
       ck('aWb', 'doWeeklyBoss'); ac.wb = ac.doWeeklyBoss;
       ck('aWbHk', 'doWorldBossHk');
+      ck('aFieldGb', 'doFieldGoldBoss');
       ck('aDungDhb', 'autoRewards'); ac.dungDaiHongBao = ac.autoRewards;
       ck('aClaimMail', 'autoClaimMail');
       ck('aTtl', 'autoUseTt'); ac.ttl = ac.autoUseTt;
@@ -1081,6 +1082,7 @@ function renderAutoTab(body, acc) {
         <label class="ck"><input type="checkbox" id="aPb" ${ac.doDungeon !== false ? 'checked' : ''} /> Phó Bản hằng ngày</label>
         <label class="ck"><input type="checkbox" id="aWb" ${ac.doWeeklyBoss ? 'checked' : ''} /> 🐉 Boss Tuần</label>
         <label class="ck"><input type="checkbox" id="aWbHk" ${ac.doWorldBossHk !== false ? 'checked' : ''} /> ⚔️ Boss Hoàng Kim Thế Giới (12:00 &amp; 20:00)</label>
+        <label class="ck"><input type="checkbox" id="aFieldGb" ${ac.doFieldGoldBoss !== false ? 'checked' : ''} /> 👑 Ưu tiên săn Trùm Hoàng Kim (5/5 · đánh bãi trước khi leo Tháp)</label>
         <label class="ck"><input type="checkbox" id="aDungDhb" ${ac.autoRewards !== false ? 'checked' : ''} /> 🧧 Tự mở Hồng Bao / Đại Hồng Bao &amp; nhận Thành tựu</label>
         <label class="ck"><input type="checkbox" id="aClaimMail" ${ac.autoClaimMail !== false ? 'checked' : ''} /> 📬 Tự động nhận thư (quà hoạt động &amp; thư gửi đến)</label>
         <div class="form-row"><span class="lbl">Đổi KNB ngày (Bạc):</span><input type="number" id="aKnbMua" min="0" max="1000" value="${ac.autoBuyKnbQty ?? ac.knbMua ?? 0}" style="width:85px" /> <span class="note" style="margin:0">(0 = tắt)</span></div>

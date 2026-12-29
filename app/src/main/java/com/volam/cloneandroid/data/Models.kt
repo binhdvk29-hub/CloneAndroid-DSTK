@@ -68,6 +68,7 @@ data class AutoConfig(
     val doDungeon: Boolean = true,
     val doWeeklyBoss: Boolean = false,
     val doWorldBossHk: Boolean = true,
+    val doFieldGoldBoss: Boolean = true,
     val doAssassinBoat: Boolean = true,
     val autoUseLdt: Boolean = true,
     val useQtyLdt: Int = 0,
@@ -175,6 +176,7 @@ data class AutoConfig(
         put("doDungeon", doDungeon)
         put("doWeeklyBoss", doWeeklyBoss)
         put("doWorldBossHk", doWorldBossHk)
+        put("doFieldGoldBoss", doFieldGoldBoss)
         put("doAssassinBoat", doAssassinBoat)
         put("autoUseLdt", autoUseLdt)
         put("useQtyLdt", useQtyLdt)
@@ -322,6 +324,7 @@ data class AutoConfig(
             doDungeon = if (patch.has("doDungeon")) patch.optBoolean("doDungeon", doDungeon) else doDungeon,
             doWeeklyBoss = if (patch.has("doWeeklyBoss")) patch.optBoolean("doWeeklyBoss", doWeeklyBoss) else doWeeklyBoss,
             doWorldBossHk = if (patch.has("doWorldBossHk")) patch.optBoolean("doWorldBossHk", doWorldBossHk) else doWorldBossHk,
+            doFieldGoldBoss = if (patch.has("doFieldGoldBoss")) patch.optBoolean("doFieldGoldBoss", doFieldGoldBoss) else doFieldGoldBoss,
             doAssassinBoat = if (patch.has("doAssassinBoat")) patch.optBoolean("doAssassinBoat", doAssassinBoat) else doAssassinBoat,
             autoUseLdt = if (patch.has("autoUseLdt")) patch.optBoolean("autoUseLdt", autoUseLdt) else autoUseLdt,
             useQtyLdt = if (patch.has("useQtyLdt")) patch.optInt("useQtyLdt", useQtyLdt).coerceIn(0, 100) else useQtyLdt,

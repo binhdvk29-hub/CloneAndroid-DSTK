@@ -1473,6 +1473,7 @@ class MainActivity : Activity() {
         if (statusBadge?.text?.toString() != nextStatusTxt) statusBadge?.text = nextStatusTxt
         val nextKnbTxt = "${if (netKnb >= 0) "+" else ""}$netKnb"
         if (knbBadge?.text?.toString() != nextKnbTxt) knbBadge?.text = nextKnbTxt
+        knbBadge?.setTextColor(Color.parseColor(if (netKnb >= 0) "#3fb950" else "#f85149"))
 
         // Update IP group selector buttons in mode 2
         if (viewMode == 2) {

@@ -1248,6 +1248,77 @@ window.__VLM_GAME_STATE__ = {
       mapAvailable: mapAvailableNow,
       aroundActive: aroundActive,
       kps: Number(o.kps) || 0,
+      goldBoss: (function () {
+        var out = { known: false, active: false, kills: 0, perDay: 5, done: false, hpPct: 0, leftSec: 0, nextSpawnSec: -1, wait: "" };
+        try {
+          var liveEnt = (typeof l !== "undefined" && l && Array.isArray(l.enemies))
+            ? l.enemies.find(function (e) { return e && e.goldBoss && !e.dead && (Number(e.hp) || 0) > 0; })
+            : null;
+          var raw = window.__VLM_GOLD_BOSS_RAW__;
+          var cid = String((typeof o !== "undefined" && o && (o.characterId || o.name)) || "");
+          if (raw && raw.info && (!raw.charId || !cid || raw.charId === cid)) {
+            var info = raw.info;
+            var elapsedMs = Math.max(0, Date.now() - (Number(raw.at) || 0));
+            out.known = true;
+            out.kills = Math.max(0, info.kills | 0);
+            out.perDay = Math.max(1, (info.perDay | 0) || 5);
+            out.done = out.kills >= out.perDay;
+            out.wait = String(info.wait || "");
+            if (info.boss && info.alive !== false) {
+              var bMax = Math.max(1, Number(info.boss.max) || 1);
+              var bHp = Math.max(1, Number(info.boss.hp) - (Number(info.boss.dps) || 0) * Math.min(12, elapsedMs / 1000));
+              var bLeft = Math.max(0, Math.ceil(((Number(info.boss.leftMs) || 0) - elapsedMs) / 1000));
+              out.hpPct = Math.max(1, Math.min(100, Math.ceil((bHp / bMax) * 100)));
+              out.leftSec = bLeft;
+              if (bLeft > 0 || liveEnt) out.active = true;
+            } else if (!out.done && !out.wait && Number(info.needMs) > 0) {
+              var remMs = Math.max(0, (Number(info.needMs) || 0) - (Number(info.farmMs) || 0) - Math.min(60000, elapsedMs));
+              out.nextSpawnSec = Math.ceil(remMs / 1000);
+            }
+          }
+          var chipEl = document.getElementById("goldBossChip");
+          if (chipEl && !chipEl.hidden) {
+            var txt = String(chipEl.textContent || "");
+            var km = txt.match(/(\d+)\s*\/\s*(\d+)/);
+            if (km) {
+              out.known = true;
+              out.kills = Math.max(out.kills, parseInt(km[1], 10) || 0);
+              out.perDay = Math.max(1, parseInt(km[2], 10) || 5);
+              out.done = out.kills >= out.perDay;
+            }
+            var bm = txt.match(/(\d+)%\s*máu\s*·\s*còn\s*(\d+):(\d+)/i);
+            if (bm) {
+              out.known = true;
+              out.active = true;
+              out.hpPct = parseInt(bm[1], 10) || out.hpPct || 100;
+              out.leftSec = (parseInt(bm[2], 10) || 0) * 60 + (parseInt(bm[3], 10) || 0);
+            } else if (/sắp xuất hiện/i.test(txt)) {
+              out.known = true;
+              out.nextSpawnSec = 0;
+            } else {
+              var mm = txt.match(/còn\s*(\d+)\s*phút/i);
+              if (mm && !out.active) {
+                out.known = true;
+                if (out.nextSpawnSec < 0) out.nextSpawnSec = (parseInt(mm[1], 10) || 0) * 60;
+              }
+            }
+            if (!out.wait) {
+              if (/Bãi quá thấp/i.test(txt)) out.wait = "map";
+              else if (/Chưa hạ được quái/i.test(txt)) out.wait = "weak";
+              else if (/đủ 3 ngày tuổi/i.test(txt)) out.wait = "new";
+            }
+          }
+          if (liveEnt) {
+            out.known = true;
+            out.active = true;
+            if (!out.hpPct) {
+              var mx = Math.max(1, Number(liveEnt.max) || 1);
+              out.hpPct = Math.max(1, Math.min(100, Math.ceil(((Number(liveEnt.hp) || 0) / mx) * 100)));
+            }
+          }
+        } catch (_) {}
+        return out;
+      })(),
       enemyCount: enemyCount,
       rawEnemyCount: rawEnemyCount,
       inTransition: inTransition,
@@ -1334,6 +1405,13 @@ window.__VLM_GAME_STATE__ = {
 };
 
 window.__VLM_GAME_ACTIONS__ = {
+  focusFieldGoldBoss: function () {
+    if (typeof l === "undefined" || !l || !Array.isArray(l.enemies)) return false;
+    const gb = l.enemies.find(function (e) { return e && e.goldBoss && !e.dead && (Number(e.hp) || 0) > 0; });
+    if (!gb) return false;
+    if (l.manTgt !== gb) l.manTgt = gb;
+    return true;
+  },
   setGoldSetProtectKeys: function (setIds) {
     const map = {
       kim_phong: "kimphong",
@@ -5600,6 +5678,35 @@ var __vlmRestoreScrolls = function (saved) {
         val a2Anchor = "A2 = function () {\n  if (l.dg) {"
         if (patched.contains(a2Anchor)) {
             patched = patched.replace(a2Anchor, "A2 = function () {\n  " + wbTowerGuard + "  if (l.dg) {")
+        }
+
+        val goldBossHookJs = """
+(function(){
+  if (typeof localEquipmentSourceCommand === "function" && !window.__VLM_GOLD_BOSS_HOOKED__) {
+    window.__VLM_GOLD_BOSS_HOOKED__ = true;
+    var __origGbCmd = localEquipmentSourceCommand;
+    localEquipmentSourceCommand = function () {
+      return Promise.resolve(__origGbCmd.apply(this, arguments)).then(function (outcome) {
+        try {
+          if (outcome && outcome.battle && outcome.goldBoss) {
+            window.__VLM_GOLD_BOSS_RAW__ = {
+              info: outcome.goldBoss,
+              at: Date.now(),
+              charId: String((typeof o !== "undefined" && o && (o.characterId || o.name)) || "")
+            };
+          }
+        } catch (_) {}
+        return outcome;
+      });
+    };
+  }
+})();
+""".trimIndent()
+        val gbIifeClose = patched.lastIndexOf("})();")
+        patched = if (gbIifeClose >= 0) {
+            patched.substring(0, gbIifeClose) + "\n" + goldBossHookJs + "\n" + patched.substring(gbIifeClose)
+        } else {
+            patched + "\n" + goldBossHookJs
         }
 
         return patched

@@ -10,7 +10,7 @@ import java.io.File
 import java.security.MessageDigest
 
 object JsScripts {
-    const val SCRIPT_VER = "vlmauto-dstk-100"
+    const val SCRIPT_VER = "vlmauto-dstk-101"
 
     @Volatile
     private var cachedTemplate: String? = null
