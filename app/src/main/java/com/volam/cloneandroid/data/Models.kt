@@ -83,7 +83,7 @@ data class AutoConfig(
     val towerKiteMode: String = "auto",
     val towerAntiStuck: Boolean = true,
     val towerStuckCooldownMin: Int = 10,
-    val towerDailyLimit: Int = 500,
+    val towerDailyLimit: Int = 2000,
     val towerAfterLimitMode: String = "farm",
     val autoSellTown: Boolean = false,
     val sellSharedGoldSets: List<String> = emptyList(),
@@ -991,6 +991,7 @@ data class AppSettings(
     val bossHkBurstMaxTabs: Int = 8,
     val smartScale8to16: Boolean = false,
     val deviceIdSeed: String = "",
+    val towerDailyLimit2000Migrated: Boolean = true,
     val githubRepo: String = DEFAULT_GITHUB_REPO,
     val githubBranch: String = "main",
     val vuotAi: VuotAiSettings = VuotAiSettings()
@@ -1029,6 +1030,7 @@ data class AppSettings(
         put("bossHkBurstMaxTabs", bossHkBurstMaxTabs)
         put("smartScale8to16", smartScale8to16)
         put("deviceIdSeed", deviceIdSeed)
+        put("towerDailyLimit2000Migrated", towerDailyLimit2000Migrated)
         put("githubRepo", githubRepo)
         put("githubBranch", githubBranch)
         put("vuotAi", vuotAi.toJson())
@@ -1074,6 +1076,7 @@ data class AppSettings(
             bossHkBurstMaxTabs = (if (patch.has("bossHkBurstMaxTabs")) patch.optInt("bossHkBurstMaxTabs", bossHkBurstMaxTabs) else bossHkBurstMaxTabs).coerceIn(2, 16),
             smartScale8to16 = if (patch.has("smartScale8to16")) patch.optBoolean("smartScale8to16", smartScale8to16) else smartScale8to16,
             deviceIdSeed = (if (patch.has("deviceIdSeed")) patch.optString("deviceIdSeed", deviceIdSeed) else deviceIdSeed).trim(),
+            towerDailyLimit2000Migrated = if (patch.has("towerDailyLimit2000Migrated")) patch.optBoolean("towerDailyLimit2000Migrated", towerDailyLimit2000Migrated) else towerDailyLimit2000Migrated,
             githubRepo = (if (patch.has("githubRepo")) patch.optString("githubRepo", githubRepo) else githubRepo).trim().ifBlank { DEFAULT_GITHUB_REPO },
             githubBranch = (if (patch.has("githubBranch")) patch.optString("githubBranch", githubBranch) else githubBranch).trim().ifBlank { "main" },
             vuotAi = if (patch.has("vuotAi")) {
@@ -1086,7 +1089,9 @@ data class AppSettings(
     companion object {
         fun fromJson(obj: JSONObject?): AppSettings {
             val base = AppSettings()
-            return if (obj == null) base else base.mergePatch(obj)
+            if (obj == null) return base
+            val migrated = obj.optBoolean("towerDailyLimit2000Migrated", false)
+            return base.mergePatch(obj).copy(towerDailyLimit2000Migrated = migrated)
         }
     }
 }

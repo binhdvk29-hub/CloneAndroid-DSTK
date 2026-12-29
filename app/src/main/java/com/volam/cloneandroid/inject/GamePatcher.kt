@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p64"
+    private const val PATCHER_CACHE_VER = "p65"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -1282,14 +1282,14 @@ window.__VLM_GAME_STATE__ = {
       towerDailyCapCount: Number((() => {
         const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
         if (window.__VLM_TOWER_DAILY_CAPPED__ && window.__VLM_TOWER_DAILY_CAPPED__.day === __day) {
-          return Number(window.__VLM_TOWER_DAILY_CAPPED__.count) || 500;
+          return Number(window.__VLM_TOWER_DAILY_CAPPED__.count) || 2000;
         }
         try {
           const __cid = String((typeof o !== "undefined" && o && (o.characterId || o.name)) || "default");
           const __raw = localStorage.getItem("vlm_tower_srv_cap_v1_" + __cid);
           if (__raw) {
             const __p = JSON.parse(__raw);
-            if (__p && __p.day === __day) return Number(__p.count) || 500;
+            if (__p && __p.day === __day) return Number(__p.count) || 2000;
           }
         } catch {}
         return 0;
@@ -3702,15 +3702,28 @@ window.__VLM_TOWN_RUNNER__ = {
     const targetMode = prevMode || "farm";
     const ga = window.__VLM_GAME_ACTIONS__;
     const todayKey = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
-    const capped = Boolean(window.__VLM_TOWER_DAILY_CAPPED__ && window.__VLM_TOWER_DAILY_CAPPED__.day === todayKey);
+    const keepAfterLimit = Boolean(window.__VLM_TOWER_KEEP_AFTER_LIMIT__);
+    let capped = Boolean(window.__VLM_TOWER_DAILY_CAPPED__ && window.__VLM_TOWER_DAILY_CAPPED__.day === todayKey);
+    if (!capped) {
+      try {
+        const __cid = String((typeof o !== "undefined" && o && (o.characterId || o.name)) || "default");
+        const __raw = localStorage.getItem("vlm_tower_srv_cap_v1_" + __cid);
+        if (__raw) {
+          const __p = JSON.parse(__raw);
+          if (__p && __p.day === todayKey) { window.__VLM_TOWER_DAILY_CAPPED__ = __p; capped = true; }
+        }
+      } catch (_) {}
+    }
     const restoreAfterLeave = function () {
       if (window.__VLM_SAVED_AUTO_MAP__ !== undefined && typeof o !== "undefined" && o) {
         o.autoMap = Boolean(window.__VLM_SAVED_AUTO_MAP__);
         delete window.__VLM_SAVED_AUTO_MAP__;
       }
-      if (targetMode === "tower" && !capped && typeof l !== "undefined" && l && !l.tower) {
+      if (targetMode === "tower" && (keepAfterLimit || !capped) && typeof l !== "undefined" && l && !l.tower) {
         if (typeof o !== "undefined" && o && o.mode !== "tower" && typeof rg === "function") try { rg("tower"); } catch (_) {}
         else if (typeof A2 === "function") try { A2(); } catch (_) {}
+      } else if (targetMode === "tower" && capped && !keepAfterLimit && typeof o !== "undefined" && o && o.mode === "tower" && typeof rg === "function") {
+        try { rg("farm"); } catch (_) {}
       } else if ((targetMode === "quest" || targetMode === "dg") && typeof o !== "undefined" && o && o.mode !== targetMode && typeof rg === "function") {
         try { rg(targetMode); } catch (_) {}
       }
@@ -5048,10 +5061,13 @@ var __vlmRestoreScrolls = function (saved) {
 
         val towerCapAnchor = "if (Number.isSafeInteger(outcome.towerDailyCapped)) {"
         val towerCapRepl =
-            "if (Array.isArray(outcome.messages) && outcome.messages.some(function(msg){ return String(msg || \"\").indexOf(\"đã nhận thưởng lần đầu đủ\") >= 0; })) {\n" +
+            "const __capMsg = Array.isArray(outcome.messages) ? outcome.messages.find(function(msg){ return String(msg || \"\").indexOf(\"đã nhận thưởng lần đầu đủ\") >= 0; }) : \"\";\n" +
+            "  if (__capMsg) {\n" +
             "    try {\n" +
             "      const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);\n" +
-            "      const __rec = { count: 2000, day: __day, at: Date.now() };\n" +
+            "      const __m = String(__capMsg).match(/đã nhận thưởng lần đầu đủ\\s*([\\d.,]+)/i);\n" +
+            "      const __parsedCap = __m ? Number(__m[1].replace(/[.,]/g, \"\")) : 0;\n" +
+            "      const __rec = { count: (__parsedCap > 0 ? __parsedCap : 2000), day: __day, at: Date.now() };\n" +
             "      window.__VLM_TOWER_DAILY_CAPPED__ = __rec;\n" +
             "      const __cid = String((typeof o !== \"undefined\" && o && (o.characterId || o.name)) || \"default\");\n" +
             "      localStorage.setItem(\"vlm_tower_srv_cap_v1_\" + __cid, JSON.stringify(__rec));\n" +
@@ -5059,12 +5075,14 @@ var __vlmRestoreScrolls = function (saved) {
             "  }\n" +
             "  if (Number.isSafeInteger(outcome.towerDailyCapped)) {\n" +
             "    try {\n" +
-            "      const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);\n" +
-            "      const __cap = Number(outcome.towerDailyCapped) || 500;\n" +
-            "      const __rec = { count: __cap, day: __day, at: Date.now() };\n" +
-            "      window.__VLM_TOWER_DAILY_CAPPED__ = __rec;\n" +
-            "      const __cid = String((typeof o !== \"undefined\" && o && (o.characterId || o.name)) || \"default\");\n" +
-            "      localStorage.setItem(\"vlm_tower_srv_cap_v1_\" + __cid, JSON.stringify(__rec));\n" +
+            "      const __cap = Number(outcome.towerDailyCapped);\n" +
+            "      if (__cap > 0) {\n" +
+            "        const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);\n" +
+            "        const __rec = { count: __cap, day: __day, at: Date.now() };\n" +
+            "        window.__VLM_TOWER_DAILY_CAPPED__ = __rec;\n" +
+            "        const __cid = String((typeof o !== \"undefined\" && o && (o.characterId || o.name)) || \"default\");\n" +
+            "        localStorage.setItem(\"vlm_tower_srv_cap_v1_\" + __cid, JSON.stringify(__rec));\n" +
+            "      }\n" +
             "    } catch {}"
         if (patched.contains(towerCapAnchor)) {
             patched = patched.replace(towerCapAnchor, towerCapRepl)

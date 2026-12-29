@@ -163,7 +163,7 @@
       towerKiteMode: 'auto',  // 'auto' | 'melee' | 'ranged' | 'corner' | 'off'
       towerAntiStuck: true,   // Tự rút khỏi Tháp khi chết 3 lần hoặc 8p không qua tầng
       towerStuckCooldownMin: 10, // Thời gian nghỉ ngoài Tháp (phút) trước khi thử lại
-      towerDailyLimit: 500,   // Giới hạn tầng leo / ngày (0 = không giới hạn)
+      towerDailyLimit: 2000,   // Giới hạn tầng leo / ngày (0 = không giới hạn · mặc định 2000)
       towerAfterLimitMode: 'farm', // 'farm' | 'keep'
       _towerStartFloorToday: 0,
       _towerFloorDate: '',
@@ -271,7 +271,7 @@
         towerKiteMode: 'auto',
         towerAntiStuck: true,
         towerStuckCooldownMin: 10,
-        towerDailyLimit: 500,
+        towerDailyLimit: 2000,
         towerAfterLimitMode: 'farm',
         _towerStartFloorToday: 0,
         _towerFloorDate: '',
@@ -1548,18 +1548,20 @@
     }
     const effectiveBest = Math.max(curBestFl, Number(td.maxBest) || 0);
     const todayCount = (effectiveBest > 0 && td.startFloor > 0) ? Math.max(0, effectiveBest - td.startFloor) : 0;
-    const limit = Math.max(0, Math.floor(Number(ap?.towerDailyLimit ?? 500) || 0));
-    const serverCapCount = Math.max(Number(live?.towerDailyCapCount) || 0, Number(ap?._towerServerCapCount) || 0);
+    const limit = Math.max(0, Math.floor(Number(ap?.towerDailyLimit ?? 2000) || 0));
+    const cfgSrvCap = (ap && ap._towerServerCappedDate === vnDayKey) ? (Number(ap._towerServerCapCount) || 0) : 0;
+    const serverCapCount = Math.max(Number(live?.towerDailyCapCount) || 0, cfgSrvCap);
     const serverCapped = Boolean(live?.towerDailyCapped === true || (ap && ap._towerServerCappedDate === vnDayKey));
     const effectiveTodayCount = serverCapped
-      ? Math.max(todayCount, serverCapCount || limit || 500)
+      ? Math.max(todayCount, serverCapCount || limit || 2000)
       : todayCount;
+    const effectiveLimit = limit > 0 ? limit : (serverCapCount || 2000);
     const reached = Boolean(
       ap?.afterDailyMode === 'tower' &&
       ap?.towerAfterLimitMode !== 'keep' &&
       ((limit > 0 && effectiveTodayCount >= limit) || serverCapped)
     );
-    return { todayCount: effectiveTodayCount, limit, serverCapped, serverCapCount, reached, td, tdKey };
+    return { todayCount: effectiveTodayCount, limit, effectiveLimit, serverCapped, serverCapCount, reached, td, tdKey };
   }
 
   // ==================== AUTOPILOT v622 ACTIONS ====================
@@ -2666,7 +2668,7 @@
           const _tdWd = evalTowerDailyLimit(live, ap);
           const wantRet = (ap.doQuestHelper && ((live.dtToday < (live.dtLimit || 40)) || questExtrasPending(live, now)))
             ? 'quest'
-            : ((ap.afterDailyMode === 'tower' && ap.towerAfterLimitMode !== 'keep' && !_tdWd.reached && !(ap.towerAntiStuck !== false && state.towerStuckUntil > now)) ? 'tower' : 'farm');
+            : ((ap.afterDailyMode === 'tower' && !_tdWd.reached && !(ap.towerAntiStuck !== false && state.towerStuckUntil > now)) ? 'tower' : 'farm');
           const wr = await window.__VLM_TOWN_RUNNER__.confirmReturn(wantRet, 6).catch(() => null);
           if (wr && wr.returned) {
             state.stuckInTownSince = 0;
@@ -3094,14 +3096,19 @@
       const towerCdRemMin = inTowerCooldown ? Math.max(1, Math.ceil((state.towerStuckUntil - now) / 60000)) : 0;
 
       // Đếm số tầng Tháp đã vượt trong ngày theo towerBest (reset 00:00 giờ VN, đồng bộ Coordinator)
+      window.__VLM_TOWER_KEEP_AFTER_LIMIT__ = (ap.towerAfterLimitMode === 'keep');
       const _towerDaily = evalTowerDailyLimit(live, ap);
       const towerTodayCount = _towerDaily.todayCount;
-      const towerDailyLimit = _towerDaily.limit;
+      const towerDisplayLimit = _towerDaily.effectiveLimit;
       const reachedTowerDailyLimit = _towerDaily.reached;
+      if (!reachedTowerDailyLimit && _towerDaily.td.logged) {
+        _towerDaily.td.logged = false;
+        try { localStorage.setItem(_towerDaily.tdKey, JSON.stringify(_towerDaily.td)); } catch {}
+      }
       if (reachedTowerDailyLimit && !_towerDaily.td.logged) {
         _towerDaily.td.logged = true;
         try { localStorage.setItem(_towerDaily.tdKey, JSON.stringify(_towerDaily.td)); } catch {}
-        log(`🗼 Đã đạt mốc ${towerTodayCount}/${towerDailyLimit} tầng Tháp hôm nay → chuyển sang Luyện công!`);
+        log(`🗼 Đã đạt mốc ${towerTodayCount}/${towerDisplayLimit} tầng Tháp hôm nay → chuyển sang Luyện công!`);
       }
 
       if (ap.afterDailyMode === 'tower' && !inTowerCooldown && !reachedTowerDailyLimit) {
@@ -3178,7 +3185,7 @@
               await withStealth(() => switchMode('farm'));
             }
             setAction(reachedTowerDailyLimit
-              ? `✓ Đủ ${towerTodayCount}/${towerDailyLimit}t Tháp · đang chuyển Luyện công...`
+              ? `✓ Đủ ${towerTodayCount}/${towerDisplayLimit}t Tháp · đang chuyển Luyện công...`
               : `Đang rút khỏi Tháp (tạm nghỉ ${towerCdRemMin}p)...`);
             return;
           }
@@ -3192,7 +3199,7 @@
           }
         }
         const cdSuffix = reachedTowerDailyLimit
-          ? ` · Đủ ${towerTodayCount}/${towerDailyLimit}t Tháp`
+          ? ` · Đủ ${towerTodayCount}/${towerDisplayLimit}t Tháp`
           : ((ap.afterDailyMode === 'tower' && inTowerCooldown) ? ` · Nghỉ Tháp ${towerCdRemMin}p` : '');
         if (currentMode !== 'farm') {
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
@@ -4273,6 +4280,7 @@
     }
     if (c.towerAfterLimitMode === 'keep' || c.towerAfterLimitMode === 'farm') {
       out.towerAfterLimitMode = c.towerAfterLimitMode;
+      window.__VLM_TOWER_KEEP_AFTER_LIMIT__ = (c.towerAfterLimitMode === 'keep');
     }
     if (c._towerStartFloorToday !== undefined) {
       out._towerStartFloorToday = Math.max(0, Math.floor(Number(c._towerStartFloorToday) || 0));

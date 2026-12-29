@@ -41,6 +41,11 @@ class ConfigStore(private val dataDir: File) {
                 loadedSettings = loadedSettings.copy(deviceIdSeed = java.util.UUID.randomUUID().toString().replace("-", "").take(16))
                 migrated = true
             }
+            val needTower2000Migrate = !loadedSettings.towerDailyLimit2000Migrated
+            if (needTower2000Migrate) {
+                loadedSettings = loadedSettings.copy(towerDailyLimit2000Migrated = true)
+                migrated = true
+            }
             settings = loadedSettings
 
             val pgArr = parsed.optJSONArray("proxyGroups")
@@ -69,7 +74,11 @@ class ConfigStore(private val dataDir: File) {
                         val rawPwd = rawObj.optString("password", "")
                         if (rawPwd.isNotEmpty() && !secretBox.isEncrypted(rawPwd)) migrated = true
                         if (rawPwd.isNotEmpty()) rawObj.put("password", secretBox.decrypt(rawPwd))
-                        val acc = AccountRecord.fromJson(rawObj)
+                        var acc = AccountRecord.fromJson(rawObj)
+                        if (needTower2000Migrate && acc.autoConfig.towerDailyLimit == 500) {
+                            acc = acc.copy(autoConfig = acc.autoConfig.copy(towerDailyLimit = 2000))
+                            migrated = true
+                        }
                         if (TransferConfig.isLegacyDefaultCategories(acc.transferConfig.categories)) {
                             accounts.add(acc.copy(transferConfig = acc.transferConfig.copy(categories = TransferConfig.DEFAULT_CATEGORIES)))
                             migrated = true
@@ -974,6 +983,8 @@ class ConfigStore(private val dataDir: File) {
                     towerFloorToday = 0,
                     towerFloorDate = d,
                     towerStartFloorToday = if (acc.dailyProgress.towerAbsFloor > 0) acc.dailyProgress.towerAbsFloor else -1,
+                    towerServerCappedDate = "",
+                    towerServerCapCount = 0,
                     bossHkSlotsDone = emptyList(),
                     bossHkKillsDate = d,
                     bossHkKillsToday = 0,

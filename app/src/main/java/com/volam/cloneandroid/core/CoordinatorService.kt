@@ -1493,7 +1493,7 @@ class CoordinatorService : Service() {
         val rawBest = if (tel.has("towerBest") && !tel.isNull("towerBest")) tel.optInt("towerBest", 0).coerceAtLeast(0) else 0
         val rawCur = if (tel.has("towerCurFloor") && !tel.isNull("towerCurFloor")) tel.optInt("towerCurFloor", 0).coerceAtLeast(0) else 0
         val rawLegacyFloor = if (tel.has("towerFloor") && !tel.isNull("towerFloor")) tel.optInt("towerFloor", 0).coerceAtLeast(0) else 0
-        val rawAbs = maxOf(rawBest, rawCur, rawLegacyFloor)
+        val rawAbs = if (rawBest > 0) rawBest else if (rawCur > 1) rawCur - 1 else rawLegacyFloor
 
         val acc = store.getAccount(accountId)
         if (rt.towerTrackDate.isNotEmpty() && rt.towerTrackDate != vnDate) {
@@ -1584,7 +1584,8 @@ class CoordinatorService : Service() {
         }
 
         if (tel.optBoolean("towerDailyCapped", false)) {
-            val capCnt = maxOf(500, tel.optInt("towerDailyCapCount", 500))
+            val rawCap = tel.optInt("towerDailyCapCount", 0)
+            val capCnt = if (rawCap > 0) rawCap else 2000
             if (acc == null || acc.dailyProgress.towerServerCappedDate != vnDate || acc.dailyProgress.towerServerCapCount < capCnt) {
                 store.updateAccountTowerMetrics(
                     accId = accountId,
@@ -2752,7 +2753,8 @@ class CoordinatorService : Service() {
         }
         if (acc.dailyProgress.towerServerCappedDate == vnDate) {
             obj.put("_towerServerCappedDate", vnDate)
-            obj.put("_towerServerCapCount", maxOf(500, acc.dailyProgress.towerServerCapCount))
+            val rawSrvCap = acc.dailyProgress.towerServerCapCount
+            obj.put("_towerServerCapCount", if (rawSrvCap > 0) rawSrvCap else 2000)
         }
         return obj
     }

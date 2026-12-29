@@ -595,7 +595,7 @@ function buildActivitySummary(acc) {
   if (acc.autoConfig?.wb && tel.wbSummary) progressLines.push(`• BT: ${tel.wbSummary}`);
   if (tel.bossHoangKim) progressLines.push(`• HK: ${tel.bossHoangKim}`);
   if (absFloor > 0 || todayFloor > 0) {
-    const tLim = Math.max(0, Math.floor(Number(acc.autoConfig?.towerDailyLimit ?? 500) || 0));
+    const tLim = Math.max(0, Math.floor(Number(acc.autoConfig?.towerDailyLimit ?? 2000) || 0));
     const limTxt = tLim > 0 ? `/${tLim}` : '';
     progressLines.push(`• Tháp: Tầng ${absFloor}${todayFloor > 0 ? ` (+${todayFloor}${limTxt} hôm nay)` : ''}${startFloor >= 0 ? ` · mốc ${startFloor}` : ''}${liveFpm > 0 ? ` · ${liveFpm} t/p` : ''}`);
   }
@@ -1577,8 +1577,8 @@ function renderTowerTab(body, acc) {
         </div>
         <div class="form-row" style="margin-top:6px;">
           <span class="lbl">Giới hạn tầng / ngày:</span>
-          <input type="number" id="aTowerDailyLimit" min="0" max="50000" step="50" value="${ac.towerDailyLimit ?? 500}" style="width:72px" />
-          <span class="note" style="margin:0">(0 = không giới hạn · mặc định 500)</span>
+          <input type="number" id="aTowerDailyLimit" min="0" max="50000" step="50" value="${ac.towerDailyLimit ?? 2000}" style="width:72px" />
+          <span class="note" style="margin:0">(0 = không giới hạn · mặc định 2000)</span>
         </div>
         <div class="form-row">
           <span class="lbl">Đủ tầng ngày thì:</span>
