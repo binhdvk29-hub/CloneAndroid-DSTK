@@ -1736,7 +1736,7 @@
   }
 
   function canStartTownTripNow(live, ap, invNearFull) {
-    if (!live || live.inVuotAi || live.inWorldBossArena || live.inDg || live.inSat || live.inBattlefield) return false;
+    if (!live || live.inVuotAi || live.vaPreparing || live.inWorldBossArena || live.inDg || live.inSat || live.inBattlefield) return false;
     if (live.dead || (live.tpCd || 0) > 0) return false;
     if (live.inTower) {
       if (!invNearFull) return false;
@@ -1814,7 +1814,7 @@
       setAction(`${returnedOk ? 'Quay lại' : 'Chờ rời BK →'} ${backLabel}${noteTxt ? ` (${noteTxt})` : ''}`);
     };
 
-    if (live?.inVuotAi || live?.inWorldBossArena) {
+    if (live?.inVuotAi || live?.vaPreparing || live?.inWorldBossArena) {
       state.townTrip = null;
       return false;
     }
@@ -2733,7 +2733,7 @@
         const handledTrip = await stepTownTrip(live, save, ap, now);
         if (handledTrip) return;
       }
-      if (live && live.town && !overlayBusy && !isGameTxBusy() && !live.inVuotAi &&
+      if (live && live.town && !overlayBusy && !isGameTxBusy() && !live.inVuotAi && !live.vaPreparing &&
           window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.runTownChores === 'function') {
         try { await window.__VLM_EXTRAS__.runTownChores(); } catch (_) {}
       }
@@ -2789,7 +2789,7 @@
       } else {
         state.stuckInTownSince = 0;
       }
-      const canRunGoldSetNow = !isInCombatInstance(live) && !live?.inVuotAi && !live?.inWorldBossArena && !isGameTxBusy() && !overlayBusy;
+      const canRunGoldSetNow = !isInCombatInstance(live) && !live?.inVuotAi && !live?.vaPreparing && !live?.inWorldBossArena && !isGameTxBusy() && !overlayBusy;
       if (canRunGoldSetNow && keepGoldSetIds.length > 0 &&
           now - (state.lastGoldSetAt || 0) >= 30000 &&
           actionsGold && typeof actionsGold.exchangeGoldSets === 'function' &&
@@ -2871,7 +2871,7 @@
       // 1b. Tự đổi KNB hàng ngày từ Bạc (100k lượng / KNB) — chạy ngầm trực tiếp NGAY TRONG THÁP, không thoát Tháp
       const wantKnbCap = Math.min(1000, Math.max(0, Math.floor(Number(ap.autoBuyKnbQty) || 0)));
       const vnDayKnb = new Date(now + 7 * 3600000).toISOString().slice(0, 10);
-      const canRunKnbHere = !live?.inDg && !live?.inSat && !live?.inBattlefield && !live?.inVuotAi && !live?.inWorldBossArena;
+      const canRunKnbHere = !live?.inDg && !live?.inSat && !live?.inBattlefield && !live?.inVuotAi && !live?.vaPreparing && !live?.inWorldBossArena;
       if (wantKnbCap > 0 && state.knbDoneDate !== vnDayKnb && canRunKnbHere &&
           now - state.lastKnbAt > 60000 && !live?.dead && !overlayBusy && !isGameTxBusy()) {
         const actions = window.__VLM_GAME_ACTIONS__;
@@ -3579,6 +3579,8 @@
     const anyActive = ap.autoUseTtsp || ap.autoUseTt || ap.autoUseQht || ap.autoBuyTtsp || ap.autoBuyTt || ap.autoBuyQht;
     if (!anyActive || state.buffBusy) return;
     if (state.inWeeklyBoss || readLiveGameState(null)?.inWb) return;
+    const __vaBuff = readLiveGameState(null);
+    if (__vaBuff?.inVuotAi || __vaBuff?.vaPreparing) return;
     if (!isInGame()) return;
     const bridge = window.__VLM_GAME_BUFFS__;
     if (!bridge || typeof bridge.getState !== 'function' || typeof bridge.useBuffBottle !== 'function') return;
@@ -3736,6 +3738,8 @@
     );
     if (!hasChristmasWork) return;
     if (state.inWeeklyBoss || readLiveGameState(null)?.inWb) return;
+    const __vaEv = readLiveGameState(null);
+    if (__vaEv?.inVuotAi || __vaEv?.vaPreparing) return;
     if (state.christmasBusy || state.txBusy || Date.now() < state.txCooldownUntil || state.exitingGame || !isInGame() || isGameTxBusy()) return;
 
     const nowWall = Date.now();
@@ -3959,6 +3963,8 @@
     const ap = state.config.autopilot;
     if (!ap.autoRewards || state.rewardsBusy || state.exitingGame || !isInGame()) return;
     if (state.inWeeklyBoss || readLiveGameState(null)?.inWb) return;
+    const __vaRw = readLiveGameState(null);
+    if (__vaRw?.inVuotAi || __vaRw?.vaPreparing) return;
     const nowWall = Date.now();
     if (nowWall < state.rewardsNextAt) return;
     const bridge = window.__VLM_EXTRAS__;
@@ -4053,6 +4059,8 @@
     const ap = state.config.autopilot;
     if (ap.autoClaimMail === false || state.mailClaimBusy || state.txBusy || state.exitingGame || !isInGame()) return;
     if (state.inWeeklyBoss || readLiveGameState(null)?.inWb) return;
+    const __vaMail = readLiveGameState(null);
+    if (__vaMail?.inVuotAi || __vaMail?.vaPreparing) return;
     if (window.localGameStorage && window.localGameStorage.frozen) return;
     const nowWall = Date.now();
     if (nowWall < state.mailClaimNextAt) return;
