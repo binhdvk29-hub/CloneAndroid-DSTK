@@ -11,7 +11,35 @@ let selId = null;
 let activeTab = 'auto';
 let hkmpFilterMode = 'all'; // 'all' | 'craftable'
 let hkmpFilterFaction = '';
+let hkmpSelectedTarget = '';
 let hkmpBusy = false;
+
+const HKMP_FACTION_SETS = [
+  { faction: 'Thiếu Lâm phái', sets: [{ grp: 1, name: 'Mộng Long' }, { grp: 2, name: 'Phục Ma' }, { grp: 3, name: 'Tứ Không' }] },
+  { faction: 'Thiên Vương Bang', sets: [{ grp: 4, name: 'Hám Thiên' }, { grp: 5, name: 'Kế Nghiệp' }, { grp: 6, name: 'Ngự Long' }] },
+  { faction: 'Nga My phái', sets: [{ grp: 7, name: 'Vô Gian' }, { grp: 8, name: 'Vô Ma' }, { grp: 9, name: 'Vô Trần' }] },
+  { faction: 'Thúy Yên môn', sets: [{ grp: 10, name: 'Tê Hoàng' }, { grp: 11, name: 'Bích Hải' }] },
+  { faction: 'Ngũ Độc Giáo', sets: [{ grp: 12, name: 'U Lung' }, { grp: 13, name: 'Minh Ảo' }, { grp: 14, name: 'Chú Phược' }] },
+  { faction: 'Đường Môn', sets: [{ grp: 15, name: 'Băng Hàn' }, { grp: 16, name: 'Thiên Quang' }, { grp: 17, name: 'Sâm Hoang' }, { grp: 18, name: 'Địa Phách' }] },
+  { faction: 'Cái Bang', sets: [{ grp: 19, name: 'Đồng Cừu' }, { grp: 20, name: 'Địch Khái' }] },
+  { faction: 'Thiên Nhẫn Giáo', sets: [{ grp: 21, name: 'Ma Sát' }, { grp: 22, name: 'Ma Hoàng' }, { grp: 23, name: 'Ma Thị' }] },
+  { faction: 'Võ Đang phái', sets: [{ grp: 24, name: 'Lăng Nhạc' }, { grp: 25, name: 'Cập Phong' }] },
+  { faction: 'Côn Lôn phái', sets: [{ grp: 26, name: 'Sương Tinh' }, { grp: 27, name: 'Lôi Khung' }, { grp: 28, name: 'Vụ Ảo' }] }
+];
+
+function renderHkmpTargetOptionsHtml() {
+  return ['<option value="">-- Chọn Phái hoặc Tên Bộ --</option>']
+    .concat(HKMP_FACTION_SETS.map((f) => {
+      const fVal = `faction:${f.faction}`;
+      const fShort = f.faction.replace(/\s+(phái|Bang|Giáo|môn)$/i, '');
+      const opts = [`<option value="${esc(fVal)}" ${hkmpSelectedTarget === fVal ? 'selected' : ''}>★ Cả phái ${esc(fShort)} (${f.sets.length} bộ)</option>`]
+        .concat(f.sets.map((s) => {
+          const sVal = `grp:${s.grp}`;
+          return `<option value="${esc(sVal)}" ${hkmpSelectedTarget === sVal ? 'selected' : ''}>• Bộ ${esc(s.name)}</option>`;
+        }));
+      return `<optgroup label="${esc(f.faction)}">${opts.join('')}</optgroup>`;
+    })).join('');
+}
 try {
   const _params = new URLSearchParams(window.location.search || '');
   const _inspectAcc = (_params.get('inspectAcc') || '').trim();
@@ -1262,6 +1290,11 @@ function renderMailTab(body, acc) {
         <button type="button" class="sm" id="btnSendHkmpByFaction" style="font-weight:600;">🔀 Luân chuyển theo phái</button>
         <button type="button" class="sm" id="btnUnpackMainHkmp">📂 Nhận thư &amp; mở gói</button>
       </div>
+      <div class="form-row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px;align-items:center;">
+        <span class="lbl" style="min-width:auto;font-weight:600;">Dồn theo Phái / Bộ:</span>
+        <select id="hkmpTargetSelect" style="min-width:190px;max-width:270px;">${renderHkmpTargetOptionsHtml()}</select>
+        <button type="button" class="sm" id="btnSendHkmpTarget" style="font-weight:600;">🎯 Quét &amp; Dồn về Main</button>
+      </div>
       <div id="hkmpShardBox">${renderHkmpShardBoxHtml(state.hkmpShards)}</div>
     </fieldset>
     ${(() => {
@@ -1368,7 +1401,7 @@ function renderMailTab(body, acc) {
 
 function renderHkmpShardBoxHtml(report) {
   if (!report || !report.ok) {
-    return '<div class="note">Nhấn <b>🔍 Quét mảnh HKMP</b> để xem danh sách mảnh acc Main đang giữ và mảnh chờ gom trên các acc phụ. Khi bấm <b>📦 Đóng gói &amp; Gửi hết về Main</b>, app sẽ tự đóng gói (theo số ô túi trống), gửi toàn bộ về Main, rồi Main tự nhận &amp; mở gói vào kho mảnh.</div>';
+    return '<div class="note">Nhấn <b>🔍 Quét mảnh HKMP</b> hoặc chọn <b>Phái / Tên Bộ</b> rồi nhấn <b>🎯 Quét &amp; Dồn về Main</b>. Tất cả chế độ đều tự gộp gói sẵn + gói mới thành <b>tối đa 10 vật phẩm / 1 thư</b> (chuẩn server, ưu tiên mảnh gần đủ ghép trước), tự mở gói khóa để gói lại, rồi Main tự nhận &amp; mở gói vào kho mảnh.</div>';
   }
   const t = report.totals || {};
   const mainAcc = report.mainAccount || null;
@@ -1493,15 +1526,24 @@ function bindHkmpShardEvents() {
   const scanBtn = document.getElementById('btnScanHkmpShards');
   const sendBtn = document.getElementById('btnSendHkmpShards');
   const factionBtn = document.getElementById('btnSendHkmpByFaction');
+  const targetSel = document.getElementById('hkmpTargetSelect');
+  const targetBtn = document.getElementById('btnSendHkmpTarget');
   const unpackBtn = document.getElementById('btnUnpackMainHkmp');
   const setBusy = (busy) => {
     hkmpBusy = busy;
     if (scanBtn) scanBtn.disabled = busy;
     if (sendBtn) sendBtn.disabled = busy;
     if (factionBtn) factionBtn.disabled = busy;
+    if (targetSel) targetSel.disabled = busy;
+    if (targetBtn) targetBtn.disabled = busy;
     if (unpackBtn) unpackBtn.disabled = busy;
   };
   setBusy(hkmpBusy);
+  if (targetSel) {
+    targetSel.onchange = () => {
+      hkmpSelectedTarget = targetSel.value || '';
+    };
+  }
 
   if (scanBtn) {
     scanBtn.onclick = async () => {
@@ -1522,22 +1564,28 @@ function bindHkmpShardEvents() {
       }
     };
   }
-  const runSendMode = async (btn, mode, busyLabel, donePrefix) => {
+  const runSendMode = async (btn, mode, busyLabel, donePrefix, filter = null) => {
     setBusy(true);
     const oldTxt = btn.textContent;
     btn.textContent = busyLabel;
     try {
-      const r = await api('/api/hkmp-shards/send', 'POST', { mode });
+      const payload = { mode };
+      if (filter && (filter.faction || (Array.isArray(filter.grps) && filter.grps.length > 0))) {
+        payload.filterFaction = filter.faction || '';
+        payload.filterGrps = filter.grps || [];
+        payload.filterLabel = filter.label || '';
+      }
+      const r = await api('/api/hkmp-shards/send', 'POST', payload);
       if (r.report) state.hkmpShards = r.report;
       refreshHkmpShardBox();
       const skipList = Array.isArray(r.skipped) ? r.skipped : [];
       const skipNote = skipList.length ? ` (bỏ qua ${skipList.length}: ${skipList.map((s) => `${s.username}:${s.reason}`).join(', ')})` : '';
       if (r.sentPacks > 0 || r.unpackedPacks > 0) {
-        toast(`${donePrefix}: gửi ${r.sentPacks} gói (${r.sentShards} mảnh); tự mở ${r.unpackedPacks} gói (+${r.unpackedShards} mảnh)${skipNote}!`);
+        toast(`${donePrefix}: ${r.sentMails || 0} thư · ${r.sentPacks} gói (${r.sentShards} mảnh); tự mở ${r.unpackedPacks} gói (+${r.unpackedShards} mảnh)${skipNote}!`);
       } else if (skipList.length > 0) {
         toast(`⚠️ Không gửi được mảnh HKMP${skipNote}.`);
       } else {
-        toast(`Không có mảnh HKMP nào cần chuyển${mode === 'BY_FACTION' ? ' theo phái' : ' về Main'}.`);
+        toast(`Không có mảnh HKMP nào cần chuyển${filter?.label ? ` (${filter.label})` : (mode === 'BY_FACTION' ? ' theo phái' : ' về Main')}.`);
       }
     } catch (e) {
       alert(e.message);
@@ -1551,6 +1599,31 @@ function bindHkmpShardEvents() {
   }
   if (factionBtn) {
     factionBtn.onclick = () => runSendMode(factionBtn, 'BY_FACTION', 'Đang luân chuyển...', '🔀 Luân chuyển theo phái xong');
+  }
+  if (targetBtn) {
+    targetBtn.onclick = () => {
+      const val = (targetSel ? targetSel.value : hkmpSelectedTarget) || '';
+      hkmpSelectedTarget = val;
+      if (!val) {
+        toast('⚠️ Vui lòng chọn Phái hoặc Tên Bộ HKMP cần dồn!');
+        return;
+      }
+      let filter = null;
+      if (val.startsWith('faction:')) {
+        const fac = val.slice('faction:'.length).trim();
+        filter = { faction: fac, grps: [], label: `Phái ${fac}` };
+      } else if (val.startsWith('grp:')) {
+        const grp = Number(val.slice('grp:'.length));
+        let setLabel = `Bộ #${grp}`;
+        for (const f of HKMP_FACTION_SETS) {
+          const hit = f.sets.find((s) => s.grp === grp);
+          if (hit) { setLabel = `Bộ ${hit.name} (${f.faction.replace(/\s+(phái|Bang|Giáo|môn)$/i, '')})`; break; }
+        }
+        filter = { faction: '', grps: [grp], label: setLabel };
+      }
+      if (!filter) return;
+      runSendMode(targetBtn, 'TO_MAIN', 'Đang quét & dồn...', `🎯 Dồn ${filter.label} xong`, filter);
+    };
   }
   if (unpackBtn) {
     unpackBtn.onclick = async () => {

@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p74"
+    private const val PATCHER_CACHE_VER = "p75"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -4987,6 +4987,14 @@ window.__VLM_EXTRAS__ = {
           } catch (_) {}
         }
       }
+      const getGrp = (nm) => {
+        try {
+          const t = (typeof me !== "undefined" && me && typeof me.get === "function") ? me.get(nm) : null;
+          return t ? (Number(t.grp) || 0) : 0;
+        } catch (_) {
+          return 0;
+        }
+      };
       const packRefused = typeof shardRefused === "function" ? String(shardRefused("pack-shards") || "") : "";
       const shards = [];
       const names = Object.keys(NA);
@@ -4998,7 +5006,8 @@ window.__VLM_EXTRAS__ = {
             name: String(name),
             count: Math.floor(count),
             cost: Number(NA[name]) || 0,
-            faction: typeof hkFactionName === "function" ? String(hkFactionName(name) || "") : ""
+            faction: typeof hkFactionName === "function" ? String(hkFactionName(name) || "") : "",
+            grp: getGrp(name)
           });
         }
       }
@@ -5017,6 +5026,7 @@ window.__VLM_EXTRAS__ = {
           count: pCnt,
           cost: Number(NA[pName]) || 0,
           faction: typeof hkFactionName === "function" ? String(hkFactionName(pName) || "") : "",
+          grp: getGrp(pName),
           locked: Boolean(it.lock)
         });
       }

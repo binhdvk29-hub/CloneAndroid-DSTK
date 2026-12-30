@@ -169,6 +169,155 @@ class CoordinatorService : Service() {
             return markers.any { norm.contains(it) }
         }
 
+        const val MAX_HKMP_ITEMS_PER_MAIL = 10
+
+        val HKMP_FACTION_GRPS: Map<String, Set<Int>> = mapOf(
+            "thieu lam" to setOf(1, 2, 3),
+            "thien vuong" to setOf(4, 5, 6),
+            "nga my" to setOf(7, 8, 9),
+            "thuy yen" to setOf(10, 11),
+            "ngu doc" to setOf(12, 13, 14),
+            "duong mon" to setOf(15, 16, 17, 18),
+            "cai bang" to setOf(19, 20),
+            "thien nhan" to setOf(21, 22, 23),
+            "vo dang" to setOf(24, 25),
+            "con lon" to setOf(26, 27, 28)
+        )
+
+        private val HKMP_SET_PREFIX_GRPS: List<Pair<String, Int>> = listOf(
+            "mong long" to 1, "phuc ma" to 2, "tu khong" to 3,
+            "ham thien" to 4, "ke nghiep" to 5, "tuc nghiep" to 5, "bon loi" to 5, "ngu long" to 6, "luong ngan" to 6,
+            "vo gian" to 7, "vo ma" to 8, "vo yem" to 8, "tay tuong" to 8, "vo tran" to 9,
+            "te hoang" to 10, "the hoang" to 10, "bich hai" to 11,
+            "u lung" to 12, "o lung" to 12, "minh ao" to 13, "minh hoan" to 13, "chu phuoc" to 14, "chu phoc" to 14,
+            "bang han" to 15, "thien quang" to 16, "thien ngoa" to 16, "hoa vu" to 16, "sam hoang" to 17, "phi tinh" to 17, "dia phach" to 18,
+            "dong cuu" to 19, "dich khai" to 20, "luc ngoc" to 20,
+            "ma sat" to 21, "u minh" to 21, "ma hoang" to 22, "ma thi" to 23,
+            "lang nhac" to 24, "cap phong" to 25, "chan vu" to 25,
+            "suong tinh" to 26, "thien nien" to 26, "loi khung" to 27, "vu ao" to 28, "vu hoan" to 28
+        )
+
+        fun normHkmpBaseFaction(name: String?): String {
+            return normNoAccent(name ?: "").lowercase()
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .replace(Regex("\\s+(phai|bang|giao|mon)$"), "")
+                .trim()
+        }
+
+        fun resolveHkmpSetGrp(item: JSONObject?): Int {
+            if (item == null) return 0
+            val g = item.optInt("grp", 0)
+            if (g in 1..28) return g
+            val nm = normNoAccent(item.optString("name", "")).lowercase().replace(Regex("\\s+"), " ").trim()
+            if (nm.isEmpty()) return 0
+            for ((prefix, grp) in HKMP_SET_PREFIX_GRPS) {
+                if (nm.startsWith(prefix) || nm.contains(" $prefix ")) return grp
+            }
+            return 0
+        }
+
+        fun matchesHkmpFilter(item: JSONObject?, filterFaction: String = "", filterGrps: Set<Int> = emptySet()): Boolean {
+            val fFac = normHkmpBaseFaction(filterFaction)
+            val validGrps = filterGrps.filter { it > 0 }.toSet()
+            if (fFac.isEmpty() && validGrps.isEmpty()) return true
+            if (item == null) return false
+            val grp = resolveHkmpSetGrp(item)
+            if (validGrps.isNotEmpty()) return grp > 0 && validGrps.contains(grp)
+            val itemFac = normHkmpBaseFaction(item.optString("faction", ""))
+            if (itemFac.isNotEmpty() && (itemFac == fFac || itemFac.startsWith(fFac) || fFac.startsWith(itemFac))) return true
+            val facGrps = HKMP_FACTION_GRPS[fFac]
+            return facGrps != null && grp > 0 && facGrps.contains(grp)
+        }
+
+        data class HkmpWave(val existing: List<JSONObject>, val pack: List<JSONObject>)
+        data class HkmpWavePlan(val waves: List<HkmpWave>, val blockedReason: String)
+
+        fun mergeHkmpShardsByName(shards: List<JSONObject>): List<JSONObject> {
+            val merged = LinkedHashMap<String, JSONObject>()
+            for (s in shards) {
+                val nm = s.optString("name", "").trim()
+                val cnt = s.optInt("count", 0).coerceAtLeast(0)
+                if (nm.isEmpty() || cnt <= 0) continue
+                val prev = merged[nm]
+                if (prev != null) {
+                    prev.put("count", prev.optInt("count", 0) + cnt)
+                    if (prev.optInt("cost", 0) <= 0 && s.optInt("cost", 0) > 0) prev.put("cost", s.optInt("cost", 0))
+                    if (prev.optString("faction", "").isEmpty() && s.optString("faction", "").isNotEmpty()) prev.put("faction", s.optString("faction", ""))
+                    if (prev.optInt("grp", 0) <= 0 && s.optInt("grp", 0) > 0) prev.put("grp", s.optInt("grp", 0))
+                } else {
+                    merged[nm] = JSONObject().apply {
+                        put("name", nm)
+                        put("count", cnt)
+                        put("cost", s.optInt("cost", 0).coerceAtLeast(0))
+                        put("faction", s.optString("faction", ""))
+                        put("grp", s.optInt("grp", 0).coerceAtLeast(0))
+                    }
+                }
+            }
+            return merged.values.toList()
+        }
+
+        fun planHkmpConsolidatedWaves(
+            readyPacked: List<JSONObject>,
+            shards: List<JSONObject>,
+            freeSlots: Int,
+            reserveSlots: Int = 2,
+            maxItemsPerMail: Int = MAX_HKMP_ITEMS_PER_MAIL,
+            packRefused: Boolean = false
+        ): HkmpWavePlan {
+            val maxMail = maxItemsPerMail.coerceIn(1, MAX_HKMP_ITEMS_PER_MAIL)
+            val reserve = reserveSlots.coerceAtLeast(0)
+            val packedQueue = readyPacked.filter { it.optInt("count", 0) > 0 && it.opt("uid") != null && it.opt("uid") != JSONObject.NULL }
+            val shardQueue = ArrayList<JSONObject>()
+            for (s in mergeHkmpShardsByName(shards)) {
+                val nm = s.optString("name", "")
+                var rem = s.optInt("count", 0).coerceAtLeast(0)
+                while (rem > 0) {
+                    val take = minOf(999, rem)
+                    shardQueue.add(JSONObject().apply {
+                        put("name", nm)
+                        put("count", take)
+                        put("cost", s.optInt("cost", 0))
+                        put("faction", s.optString("faction", ""))
+                        put("grp", s.optInt("grp", 0))
+                    })
+                    rem -= take
+                }
+            }
+            val waves = ArrayList<HkmpWave>()
+            var curFree = freeSlots.coerceAtLeast(0)
+            var pi = 0
+            var si = 0
+            var blockedReason = ""
+            while (pi < packedQueue.size || si < shardQueue.size) {
+                val pEnd = minOf(pi + maxMail, packedQueue.size)
+                val existing = packedQueue.subList(pi, pEnd)
+                pi = pEnd
+                val remCap = maxMail - existing.size
+                var pack: List<JSONObject> = emptyList()
+                if (remCap > 0 && si < shardQueue.size) {
+                    if (packRefused) {
+                        blockedReason = "pack_refused"
+                    } else {
+                        var canPack = minOf(remCap, (curFree - reserve).coerceAtLeast(0))
+                        if (canPack == 0 && existing.isEmpty() && curFree >= 1) canPack = 1
+                        if (canPack > 0) {
+                            val sEnd = minOf(si + canPack, shardQueue.size)
+                            pack = shardQueue.subList(si, sEnd)
+                            si = sEnd
+                        } else if (existing.isEmpty()) {
+                            blockedReason = "bag_full"
+                        }
+                    }
+                }
+                if (existing.isEmpty() && pack.isEmpty()) break
+                waves.add(HkmpWave(existing, pack))
+                curFree = (curFree + existing.size).coerceAtLeast(0)
+            }
+            return HkmpWavePlan(waves, blockedReason)
+        }
+
         fun isSenderMailLimitError(errStr: String?): Boolean {
             val norm = normNoAccent(errStr ?: "").lowercase().trim()
             if (norm.isEmpty()) return false
@@ -180,7 +329,9 @@ class CoordinatorService : Service() {
             mode: String = "TO_MAIN",
             mainAccountId: String = "",
             mainCharName: String = "",
-            factionTargetMap: Map<String, JSONObject> = emptyMap()
+            factionTargetMap: Map<String, JSONObject> = emptyMap(),
+            filterFaction: String = "",
+            filterGrps: Set<Int> = emptySet()
         ): JSONObject {
             val transferMode = if (mode.equals("BY_FACTION", ignoreCase = true)) "BY_FACTION" else "TO_MAIN"
             val packed = snap.optJSONArray("packed") ?: JSONArray()
@@ -216,6 +367,7 @@ class CoordinatorService : Service() {
                 if (p.optInt("count", 0) <= 0) continue
                 val uidVal = p.opt("uid")
                 if (uidVal == null || uidVal == JSONObject.NULL || uidVal.toString().isBlank()) continue
+                if (!matchesHkmpFilter(p, filterFaction, filterGrps)) continue
                 val target = pickTarget(p.optString("faction", ""))
                 if (target == null) {
                     toUnpackSelf.put(p)
@@ -3822,35 +3974,39 @@ class CoordinatorService : Service() {
             for (acc in allAccounts) {
                 val rt = workers[acc.id] ?: continue
                 if (!isVuotAiOnline(rt)) continue
-                for (round in 0 until 3) {
-                    val r = sendVuotAiOp(acc.id, "claimMainHkmpMail", JSONObject().put("skipUnpack", true), 40_000L)
-                    val got = r.optJSONObject("claim")?.optInt("claimed", 0) ?: 0
-                    claimed += got
-                    if (got < 20) break
-                }
-                if (acc.role == "MAIN") {
-                    val ur = sendVuotAiOp(acc.id, "unpackHkmpShards", JSONObject().put("keepInTown", false), 30_000L)
-                    unpackedPacks += ur.optInt("unpackedPacks", 0)
-                    unpackedShards += ur.optInt("unpackedShards", 0)
-                } else {
-                    val fresh = sendVuotAiOp(acc.id, "hkmpSnapshot", JSONObject(), 15_000L)
-                    if (fresh.optBoolean("ok", false)) {
-                        fresh.put("accountId", acc.id).put("role", acc.role)
-                        val cls = classifyHkmpBagPacks(fresh, "BY_FACTION", mainAcc?.id ?: "", mainCharName, factionRouteMap)
-                        val selfArr = cls.optJSONArray("toUnpackSelf") ?: JSONArray()
-                        if (selfArr.length() > 0) {
-                            val uids = JSONArray()
-                            for (k in 0 until selfArr.length()) {
-                                val u = selfArr.optJSONObject(k)?.opt("uid")
-                                if (u != null && u != JSONObject.NULL) uids.put(u)
-                            }
-                            if (uids.length() > 0) {
-                                val ur = sendVuotAiOp(acc.id, "unpackHkmpShards", JSONObject().put("uids", uids).put("keepInTown", false), 30_000L)
-                                unpackedPacks += ur.optInt("unpackedPacks", 0)
-                                unpackedShards += ur.optInt("unpackedShards", 0)
+                try {
+                    for (round in 0 until 3) {
+                        val r = sendVuotAiOp(acc.id, "claimMainHkmpMail", JSONObject().put("skipUnpack", true), 40_000L)
+                        val got = r.optJSONObject("claim")?.optInt("claimed", 0) ?: 0
+                        claimed += got
+                        if (got < 20) break
+                    }
+                    if (acc.role == "MAIN") {
+                        val ur = sendVuotAiOp(acc.id, "unpackHkmpShards", JSONObject().put("keepInTown", false), 30_000L)
+                        unpackedPacks += ur.optInt("unpackedPacks", 0)
+                        unpackedShards += ur.optInt("unpackedShards", 0)
+                    } else {
+                        val fresh = sendVuotAiOp(acc.id, "hkmpSnapshot", JSONObject(), 15_000L)
+                        if (fresh.optBoolean("ok", false)) {
+                            fresh.put("accountId", acc.id).put("role", acc.role)
+                            val cls = classifyHkmpBagPacks(fresh, "BY_FACTION", mainAcc?.id ?: "", mainCharName, factionRouteMap)
+                            val selfArr = cls.optJSONArray("toUnpackSelf") ?: JSONArray()
+                            if (selfArr.length() > 0) {
+                                val uids = JSONArray()
+                                for (k in 0 until selfArr.length()) {
+                                    val u = selfArr.optJSONObject(k)?.opt("uid")
+                                    if (u != null && u != JSONObject.NULL) uids.put(u)
+                                }
+                                if (uids.length() > 0) {
+                                    val ur = sendVuotAiOp(acc.id, "unpackHkmpShards", JSONObject().put("uids", uids).put("keepInTown", false), 30_000L)
+                                    unpackedPacks += ur.optInt("unpackedPacks", 0)
+                                    unpackedShards += ur.optInt("unpackedShards", 0)
+                                }
                             }
                         }
                     }
+                } finally {
+                    try { sendVuotAiOp(acc.id, "releaseTownHold", JSONObject(), 10_000L) } catch (_: Throwable) {}
                 }
                 delay(2000L)
             }
@@ -3871,9 +4027,17 @@ class CoordinatorService : Service() {
         }
     }
 
-    suspend fun runHkmpShardTransfer(mode: String = "TO_MAIN"): JSONObject {
+    suspend fun runHkmpShardTransfer(
+        mode: String = "TO_MAIN",
+        filterFaction: String = "",
+        filterGrps: Set<Int> = emptySet(),
+        filterLabel: String = ""
+    ): JSONObject {
         if (hkmpShardBusy || interAccountTransferBusy) return JSONObject().put("ok", false).put("error", "Đang xử lý luân chuyển tài nguyên liên tài khoản, vui lòng chờ lượt hiện tại hoàn tất...")
         val transferMode = if (mode.equals("BY_FACTION", ignoreCase = true)) "BY_FACTION" else "TO_MAIN"
+        val fFac = filterFaction.trim()
+        val fGrps = filterGrps.filter { it > 0 }.toSet()
+        val hasFilter = fFac.isNotEmpty() || fGrps.isNotEmpty()
         val allAccounts = store.listAccounts()
         val mainAcc = allAccounts.firstOrNull { it.role == "MAIN" }
         val mainRt = mainAcc?.let { workers[it.id] }
@@ -3885,12 +4049,26 @@ class CoordinatorService : Service() {
         if (transferMode == "TO_MAIN" && mainCharName.isEmpty()) {
             return JSONObject().put("ok", false).put("error", "Chưa xác định được tên nhân vật acc Main")
         }
+        val scopeLabel = when {
+            hasFilter && filterLabel.isNotBlank() -> filterLabel.trim()
+            hasFilter && fFac.isNotEmpty() -> fFac
+            hasFilter -> "Bộ #${fGrps.joinToString(",")}"
+            transferMode == "BY_FACTION" -> "theo phái"
+            else -> "toàn bộ"
+        }
 
         hkmpShardBusy = true
         interAccountTransferBusy = true
         try {
+            when {
+                hasFilter -> logMsg(null, "🎯 [Dồn HKMP] Bắt đầu quét & dồn $scopeLabel về $mainCharName (tối đa $MAX_HKMP_ITEMS_PER_MAIL món/thư)...", "info")
+                transferMode == "BY_FACTION" -> logMsg(null, "🔀 [Dồn HKMP] Bắt đầu quét & luân chuyển mảnh HKMP theo phái (tối đa $MAX_HKMP_ITEMS_PER_MAIL món/thư)...", "info")
+                else -> logMsg(null, "📦 [Dồn HKMP] Bắt đầu quét & dồn toàn bộ mảnh HKMP về $mainCharName (tối đa $MAX_HKMP_ITEMS_PER_MAIL món/thư)...", "info")
+            }
+
             val snaps = collectHkmpShardSnapshots()
             val factionRouteMap = resolveHkmpFactionTargets(snaps)
+            val onlineCount = snaps.count { it.optBoolean("online", false) }
             val combinedTotals = HashMap<String, Pair<Int, Int>>()
             val targetHaveByChar = HashMap<String, HashMap<String, Int>>()
             for (s in snaps) {
@@ -3911,6 +4089,81 @@ class CoordinatorService : Service() {
                     }
                 }
             }
+
+            fun pickTarget(senderId: String, senderRole: String, itemFaction: String): Pair<String, String>? {
+                if (transferMode == "BY_FACTION") {
+                    val fk = normNoAccent(itemFaction).trim()
+                    val t = if (fk.isNotEmpty()) factionRouteMap[fk] else null
+                    if (t != null) {
+                        val tid = t.optString("targetAccountId")
+                        val tName = t.optString("targetName")
+                        if (tid == senderId) return null
+                        if (tName.isNotEmpty()) return tid to tName
+                    }
+                }
+                if (mainAcc != null && senderId == mainAcc.id) return null
+                if (senderRole == "MAIN") return null
+                if (mainCharName.isEmpty()) return null
+                return (mainAcc?.id ?: "") to mainCharName
+            }
+
+            // Scan summary for matching outgoing items
+            var matchLooseShards = 0
+            val matchLooseKindsSet = HashSet<String>()
+            var matchReadyPacks = 0
+            var matchReadyShards = 0
+            var matchAccCount = 0
+            for (s in snaps) {
+                if (!s.optBoolean("online", false)) continue
+                val sId = s.optString("accountId", "")
+                val sRole = s.optString("role", "CLONE")
+                var hasMatch = false
+                val rawArr = s.optJSONArray("shards") ?: JSONArray()
+                for (i in 0 until rawArr.length()) {
+                    val it = rawArr.optJSONObject(i) ?: continue
+                    if (!matchesHkmpFilter(it, fFac, fGrps)) continue
+                    if (pickTarget(sId, sRole, it.optString("faction", "")) == null) continue
+                    val cnt = it.optInt("count", 0).coerceAtLeast(0)
+                    if (cnt > 0) {
+                        matchLooseShards += cnt
+                        matchLooseKindsSet.add(it.optString("name", ""))
+                        hasMatch = true
+                    }
+                }
+                val packArr = s.optJSONArray("packed") ?: JSONArray()
+                for (i in 0 until packArr.length()) {
+                    val p = packArr.optJSONObject(i) ?: continue
+                    if (!matchesHkmpFilter(p, fFac, fGrps)) continue
+                    if (pickTarget(sId, sRole, p.optString("faction", "")) == null) continue
+                    val cnt = p.optInt("count", 0).coerceAtLeast(0)
+                    if (cnt > 0) {
+                        matchReadyPacks++
+                        matchReadyShards += cnt
+                        hasMatch = true
+                    }
+                }
+                if (hasMatch) matchAccCount++
+            }
+            logMsg(null, "🔍 [Dồn HKMP] Quét $onlineCount/${snaps.size} acc online: tìm thấy $matchLooseShards mảnh rời (${matchLooseKindsSet.size} loại) + $matchReadyPacks gói sẵn ($matchReadyShards mảnh) trên $matchAccCount acc phụ.", "info")
+
+            if (matchLooseShards == 0 && matchReadyPacks == 0) {
+                val report = scanHkmpShards()
+                logMsg(null, "ℹ️ [Dồn HKMP] Không có mảnh HKMP ($scopeLabel) nào cần gửi trên các acc online.", "info")
+                return JSONObject().apply {
+                    put("ok", true)
+                    put("mode", transferMode)
+                    put("scopeLabel", scopeLabel)
+                    put("targetMain", mainCharName)
+                    put("sentPacks", 0)
+                    put("sentShards", 0)
+                    put("sentMails", 0)
+                    put("unpackedPacks", 0)
+                    put("unpackedShards", 0)
+                    put("skipped", JSONArray())
+                    put("report", report)
+                }
+            }
+
             var sentPacks = 0
             var sentShards = 0
             var sentMails = 0
@@ -3932,25 +4185,20 @@ class CoordinatorService : Service() {
                 unpackedPacks += up
                 unpackedShards += us
                 if (up > 0) {
-                    logMsg(accId, "🔓 [Mảnh HKMP] $username → $targetName: đạt giới hạn server ($reasonStr) → tự mở lại $up gói (+$us mảnh) để giải phóng rương, hôm sau gửi tiếp!", "warn")
+                    logMsg(accId, "🔓 [Dồn HKMP] $username → $targetName: đạt giới hạn server ($reasonStr) → tự mở lại $up gói (+$us mảnh) để giải phóng rương, hôm sau gửi tiếp!", "warn")
                 }
             }
 
-            fun pickTarget(senderId: String, senderRole: String, itemFaction: String): Pair<String, String>? {
-                if (transferMode == "BY_FACTION") {
-                    val fk = normNoAccent(itemFaction).trim()
-                    val t = if (fk.isNotEmpty()) factionRouteMap[fk] else null
-                    if (t != null) {
-                        val tid = t.optString("targetAccountId")
-                        val tName = t.optString("targetName")
-                        if (tid == senderId) return null
-                        if (tName.isNotEmpty()) return tid to tName
-                    }
+            fun scoreListTop(items: List<JSONObject>, toName: String): Double {
+                var best = 0.0
+                val thMap = targetHaveByChar[toName] ?: emptyMap()
+                for (it in items) {
+                    val nm = it.optString("name", "").trim()
+                    val info = combinedTotals[nm]
+                    val sc = scoreHkmpShardPriority(it.optInt("count", 0), maxOf(it.optInt("cost", 0), info?.second ?: 0), thMap[nm] ?: 0, info?.first ?: 0)
+                    if (sc > best) best = sc
                 }
-                if (mainAcc != null && senderId == mainAcc.id) return null
-                if (senderRole == "MAIN") return null
-                if (mainCharName.isEmpty()) return null
-                return (mainAcc?.id ?: "") to mainCharName
+                return best
             }
 
             fun scoreOutgoingSnap(s: JSONObject): Double {
@@ -3962,11 +4210,9 @@ class CoordinatorService : Service() {
                     val arr = s.optJSONArray(arrKey) ?: continue
                     for (i in 0 until arr.length()) {
                         val it = arr.optJSONObject(i) ?: continue
+                        if (!matchesHkmpFilter(it, fFac, fGrps)) continue
                         val t = pickTarget(sId, sRole, it.optString("faction", "")) ?: continue
-                        val nm = it.optString("name", "").trim()
-                        val info = combinedTotals[nm]
-                        val th = targetHaveByChar[t.second]?.get(nm) ?: 0
-                        val sc = scoreHkmpShardPriority(it.optInt("count", 0), maxOf(it.optInt("cost", 0), info?.second ?: 0), th, info?.first ?: 0)
+                        val sc = scoreListTop(listOf(it), t.second)
                         if (sc > best) best = sc
                     }
                 }
@@ -3983,7 +4229,7 @@ class CoordinatorService : Service() {
                 val packArr = snap.optJSONArray("packed") ?: JSONArray()
                 if (rawArr.length() == 0 && packArr.length() == 0) continue
 
-                val cls = classifyHkmpBagPacks(snap, transferMode, mainAcc?.id ?: "", mainCharName, factionRouteMap)
+                val cls = classifyHkmpBagPacks(snap, transferMode, mainAcc?.id ?: "", mainCharName, factionRouteMap, if (hasFilter) fFac else "", if (hasFilter) fGrps else emptySet())
                 val toUnpackSelf = cls.optJSONArray("toUnpackSelf") ?: JSONArray()
                 val toSendDirect = cls.optJSONArray("toSendDirect") ?: JSONArray()
                 val toUnlockRepack = cls.optJSONArray("toUnlockRepack") ?: JSONArray()
@@ -3993,27 +4239,32 @@ class CoordinatorService : Service() {
                     val b = blockedLocked.optJSONObject(bi) ?: continue
                     val rsn = b.optString("reason", "refused")
                     skipped.put(JSONObject().put("username", username).put("reason", "locked_pack:$rsn"))
-                    logMsg(accId, "⚠️ [Mảnh HKMP] $username: gói khóa ${b.optJSONObject("item")?.optString("name")} không thể mở để gói lại ($rsn)", "warn")
+                    logMsg(accId, "⚠️ [Dồn HKMP] $username: gói khóa ${b.optJSONObject("item")?.optString("name")} không thể mở để gói lại ($rsn)", "warn")
                 }
 
-                val packedByTarget = LinkedHashMap<String, Pair<String, MutableList<JSONObject>>>()
+                class TargetBucket(val targetAccId: String, val toName: String) {
+                    val readyPacked = mutableListOf<JSONObject>()
+                    val rawShards = mutableListOf<JSONObject>()
+                }
+                val allTargetsMap = LinkedHashMap<String, TargetBucket>()
+                fun ensureBucket(tId: String, tName: String): TargetBucket {
+                    return allTargetsMap.getOrPut(tName) { TargetBucket(tId, tName) }
+                }
                 for (i in 0 until toSendDirect.length()) {
                     val entry = toSendDirect.optJSONObject(i) ?: continue
                     val t = entry.optJSONObject("target") ?: continue
                     val it = entry.optJSONObject("item") ?: continue
                     val tName = t.optString("charName", "")
                     if (tName.isEmpty()) continue
-                    val bucket = packedByTarget.getOrPut(tName) { t.optString("accountId", "") to mutableListOf() }
-                    bucket.second.add(it)
+                    ensureBucket(t.optString("accountId", ""), tName).readyPacked.add(it)
                 }
-                val shardsByTarget = LinkedHashMap<String, Pair<String, MutableList<JSONObject>>>()
                 for (i in 0 until rawArr.length()) {
                     val it = rawArr.optJSONObject(i) ?: continue
+                    if (!matchesHkmpFilter(it, fFac, fGrps)) continue
                     val target = pickTarget(accId, role, it.optString("faction", "")) ?: continue
-                    val bucket = shardsByTarget.getOrPut(target.second) { target.first to mutableListOf() }
-                    bucket.second.add(it)
+                    ensureBucket(target.first, target.second).rawShards.add(it)
                 }
-                if (toUnpackSelf.length() == 0 && toUnlockRepack.length() == 0 && packedByTarget.isEmpty() && shardsByTarget.isEmpty()) continue
+                if (toUnpackSelf.length() == 0 && toUnlockRepack.length() == 0 && allTargetsMap.isEmpty()) continue
 
                 val rt = workers[accId] ?: continue
                 if (!isVuotAiOnline(rt)) continue
@@ -4022,240 +4273,210 @@ class CoordinatorService : Service() {
                     continue
                 }
 
+                var accSentMails = 0
                 var accSentPacks = 0
                 var accSentShards = 0
                 var freedByUnpack = 0
                 val sentTargets = LinkedHashSet<String>()
+                val sentItemCounts = LinkedHashMap<String, Int>()
+                fun recordSent(nm: String, cnt: Int) {
+                    val clean = nm.trim()
+                    if (clean.isEmpty() || cnt <= 0) return
+                    sentItemCounts[clean] = (sentItemCounts[clean] ?: 0) + cnt
+                }
 
-                val preUnpackUids = JSONArray()
-                for (i in 0 until toUnpackSelf.length()) {
-                    val u = toUnpackSelf.optJSONObject(i)?.opt("uid")
-                    if (u != null && u != JSONObject.NULL) preUnpackUids.put(u)
-                }
-                for (i in 0 until toUnlockRepack.length()) {
-                    val u = toUnlockRepack.optJSONObject(i)?.optJSONObject("item")?.opt("uid")
-                    if (u != null && u != JSONObject.NULL) preUnpackUids.put(u)
-                }
-                val willSendAfterPre = packedByTarget.isNotEmpty() || shardsByTarget.isNotEmpty() || toUnlockRepack.length() > 0
-                if (preUnpackUids.length() > 0) {
-                    val ur = sendVuotAiOp(accId, "unpackHkmpShards", JSONObject().apply {
-                        put("uids", preUnpackUids)
-                        put("keepInTown", willSendAfterPre)
-                    }, 30_000L)
-                    val openedArr = ur.optJSONArray("items") ?: JSONArray()
-                    val openedUidSet = HashSet<String>()
-                    for (k in 0 until openedArr.length()) {
-                        val uStr = openedArr.optJSONObject(k)?.opt("uid")?.toString().orEmpty()
-                        if (uStr.isNotEmpty()) openedUidSet.add(uStr)
-                    }
-                    freedByUnpack = openedArr.length()
+                try {
+                    val preUnpackUids = JSONArray()
                     for (i in 0 until toUnpackSelf.length()) {
-                        val p = toUnpackSelf.optJSONObject(i) ?: continue
-                        if (openedUidSet.contains(p.opt("uid")?.toString().orEmpty())) {
-                            unpackedPacks++
-                            unpackedShards += p.optInt("count", 0).coerceAtLeast(0)
-                        }
+                        val u = toUnpackSelf.optJSONObject(i)?.opt("uid")
+                        if (u != null && u != JSONObject.NULL) preUnpackUids.put(u)
                     }
                     for (i in 0 until toUnlockRepack.length()) {
-                        val entry = toUnlockRepack.optJSONObject(i) ?: continue
-                        val t = entry.optJSONObject("target") ?: continue
-                        val it = entry.optJSONObject("item") ?: continue
-                        if (!openedUidSet.contains(it.opt("uid")?.toString().orEmpty())) continue
-                        val tName = t.optString("charName", "")
-                        if (tName.isEmpty()) continue
-                        val bucket = shardsByTarget.getOrPut(tName) { t.optString("accountId", "") to mutableListOf() }
-                        bucket.second.add(JSONObject().apply {
-                            put("name", it.optString("name", ""))
-                            put("count", it.optInt("count", 0).coerceAtLeast(0))
-                            put("faction", it.optString("faction", ""))
-                        })
+                        val u = toUnlockRepack.optJSONObject(i)?.optJSONObject("item")?.opt("uid")
+                        if (u != null && u != JSONObject.NULL) preUnpackUids.put(u)
                     }
-                    if (toUnlockRepack.length() > 0 && freedByUnpack > 0) {
-                        logMsg(accId, "🔓 [Mảnh HKMP] $username: đã mở ${toUnlockRepack.length()} gói khóa để gói lại gửi đi (hết khóa)", "info")
+                    val willSendAfterPre = allTargetsMap.isNotEmpty() || toUnlockRepack.length() > 0
+                    if (preUnpackUids.length() > 0) {
+                        val ur = sendVuotAiOp(accId, "unpackHkmpShards", JSONObject().apply {
+                            put("uids", preUnpackUids)
+                            put("keepInTown", willSendAfterPre)
+                        }, 30_000L)
+                        val openedArr = ur.optJSONArray("items") ?: JSONArray()
+                        val openedUidSet = HashSet<String>()
+                        for (k in 0 until openedArr.length()) {
+                            val uStr = openedArr.optJSONObject(k)?.opt("uid")?.toString().orEmpty()
+                            if (uStr.isNotEmpty()) openedUidSet.add(uStr)
+                        }
+                        freedByUnpack = openedArr.length()
+                        for (i in 0 until toUnpackSelf.length()) {
+                            val p = toUnpackSelf.optJSONObject(i) ?: continue
+                            if (openedUidSet.contains(p.opt("uid")?.toString().orEmpty())) {
+                                unpackedPacks++
+                                unpackedShards += p.optInt("count", 0).coerceAtLeast(0)
+                            }
+                        }
+                        for (i in 0 until toUnlockRepack.length()) {
+                            val entry = toUnlockRepack.optJSONObject(i) ?: continue
+                            val t = entry.optJSONObject("target") ?: continue
+                            val it = entry.optJSONObject("item") ?: continue
+                            if (!openedUidSet.contains(it.opt("uid")?.toString().orEmpty())) continue
+                            val tName = t.optString("charName", "")
+                            if (tName.isEmpty()) continue
+                            ensureBucket(t.optString("accountId", ""), tName).rawShards.add(JSONObject().apply {
+                                put("name", it.optString("name", ""))
+                                put("count", it.optInt("count", 0).coerceAtLeast(0))
+                                put("cost", it.optInt("cost", 0).coerceAtLeast(0))
+                                put("faction", it.optString("faction", ""))
+                                put("grp", it.optInt("grp", 0).coerceAtLeast(0))
+                            })
+                        }
+                        if (toUnlockRepack.length() > 0 && freedByUnpack > 0) {
+                            logMsg(accId, "🔓 [Dồn HKMP] $username: đã mở ${toUnlockRepack.length()} gói khóa để gói lại gửi đi (hết khóa)", "info")
+                        }
                     }
-                }
 
-                val totalPackedCount = packedByTarget.values.sumOf { it.second.size }
-                val totalPreBatches = packedByTarget.values.sumOf { (it.second.size + 19) / 20 }
-                val freeAfter = snap.optInt("freeSlots", 0).coerceAtLeast(0) + freedByUnpack + totalPackedCount
-                var batchSize = minOf(20, (freeAfter - 2).coerceAtLeast(0))
-                if (batchSize == 0 && freeAfter >= 1) batchSize = 1
-                val packRefused = snap.optString("packRefused", "")
-                val willPackAfter = shardsByTarget.isNotEmpty() && packRefused.isEmpty() && batchSize > 0
-
-                // Pre-send already-packed shards grouped by target; keepInTown=true until very last action
-                var preIdx = 0
-                val packedEntries = packedByTarget.entries.map { (toName, pair) ->
-                    val sorted = sortHkmpItemsByPriority(pair.second, combinedTotals, targetHaveByChar[toName] ?: emptyMap())
-                    toName to (pair.first to sorted)
-                }.sortedByDescending { (toName, pair) ->
-                    val first = pair.second.firstOrNull()
-                    if (first == null) 0.0 else {
-                        val nm = first.optString("name", "").trim()
-                        val info = combinedTotals[nm]
-                        scoreHkmpShardPriority(first.optInt("count", 0), maxOf(first.optInt("cost", 0), info?.second ?: 0), targetHaveByChar[toName]?.get(nm) ?: 0, info?.first ?: 0)
+                    var curFreeSlots = snap.optInt("freeSlots", 0).coerceAtLeast(0) + freedByUnpack
+                    val packRefused = snap.optString("packRefused", "")
+                    val orderedTargets = allTargetsMap.values.map { b ->
+                        val thMap = targetHaveByChar[b.toName] ?: emptyMap()
+                        Triple(
+                            b,
+                            sortHkmpItemsByPriority(b.readyPacked, combinedTotals, thMap),
+                            sortHkmpItemsByPriority(mergeHkmpShardsByName(b.rawShards), combinedTotals, thMap)
+                        )
+                    }.sortedByDescending { (b, ready, raw) ->
+                        scoreListTop(ready + raw, b.toName)
                     }
-                }
-                try {
-                    for ((pgi, entry) in packedEntries.withIndex()) {
-                        val toName = entry.first
-                        val (targetAccId, items) = entry.second
+
+                    for ((ti, triple) in orderedTargets.withIndex()) {
+                        val (bucket, readyPacked, rawShards) = triple
+                        val toName = bucket.toName
+                        val targetAccId = bucket.targetAccId
                         val tKey = normNoAccent(toName).lowercase().trim()
-                        val isLastTarget = !willPackAfter && pgi == packedEntries.lastIndex
+                        val isLastTarget = ti == orderedTargets.lastIndex
                         if (cappedTargets.contains(tKey) || cappedSenders.contains(accId)) {
                             val allUids = JSONArray()
-                            for (it in items) {
+                            for (it in readyPacked) {
                                 val u = it.opt("uid")
                                 if (u != null && u != JSONObject.NULL) allUids.put(u)
                             }
-                            unpackToFreeBag(accId, username, allUids, !isLastTarget, toName, "server_limit")
-                            shardsByTarget.remove(toName)
+                            if (allUids.length() > 0) {
+                                unpackToFreeBag(accId, username, allUids, !isLastTarget, toName, "server_limit")
+                                curFreeSlots += allUids.length()
+                            }
                             continue
                         }
-                        var idx = 0
-                        while (idx < items.size) {
-                            val uids = JSONArray()
-                            var chunkShards = 0
-                            val end = minOf(idx + 20, items.size)
-                            for (j in idx until end) {
-                                val it = items[j]
-                                val numUid = it.optString("uid", "").toLongOrNull() ?: it.optLong("uid", 0L)
-                                if (numUid > 0L) {
-                                    uids.put(numUid)
-                                    chunkShards += it.optInt("count", 0).coerceAtLeast(0)
+
+                        val plan = planHkmpConsolidatedWaves(
+                            readyPacked = readyPacked,
+                            shards = rawShards,
+                            freeSlots = curFreeSlots,
+                            reserveSlots = 2,
+                            maxItemsPerMail = MAX_HKMP_ITEMS_PER_MAIL,
+                            packRefused = packRefused.isNotEmpty()
+                        )
+                        val packedUsed = plan.waves.sumOf { it.existing.size }
+                        val leftoverReady = if (packedUsed < readyPacked.size) readyPacked.subList(packedUsed, readyPacked.size) else emptyList()
+
+                        if (plan.blockedReason == "pack_refused") {
+                            skipped.put(JSONObject().put("username", username).put("reason", packRefused))
+                            logMsg(accId, "⚠️ [Dồn HKMP] $username bị server từ chối đóng gói: $packRefused", "warn")
+                        } else if (plan.blockedReason == "bag_full") {
+                            skipped.put(JSONObject().put("username", username).put("reason", "bag_full"))
+                            logMsg(accId, "⚠️ [Dồn HKMP] $username hành trang đầy, không thể đóng gói thêm", "warn")
+                        }
+
+                        var targetAborted = false
+                        for ((wi, wave) in plan.waves.withIndex()) {
+                            val isFinalAction = isLastTarget && wi == plan.waves.lastIndex
+                            val newUids = mutableListOf<Long>()
+                            val newPackedList = mutableListOf<JSONObject>()
+                            if (wave.pack.isNotEmpty()) {
+                                val batchArr = JSONArray()
+                                for (it in wave.pack) batchArr.put(it)
+                                val packRes = sendVuotAiOp(accId, "packHkmpShards", JSONObject().apply {
+                                    put("items", batchArr)
+                                    put("keepInTown", true)
+                                }, 30_000L)
+                                val rawUids = packRes.optJSONArray("uids") ?: JSONArray()
+                                for (ui in 0 until rawUids.length()) {
+                                    val n = rawUids.optString(ui, "").toLongOrNull() ?: rawUids.optLong(ui, 0L)
+                                    if (n > 0L) newUids.add(n)
+                                }
+                                val pArr = packRes.optJSONArray("packed") ?: JSONArray()
+                                for (k in 0 until pArr.length()) {
+                                    pArr.optJSONObject(k)?.let { newPackedList.add(it) }
+                                }
+                                val pErr = packRes.optString("error", "")
+                                if (pErr.isNotEmpty()) {
+                                    logMsg(accId, "⚠️ [Dồn HKMP] $username: dừng đóng gói ($pErr)", "warn")
+                                    skipped.put(JSONObject().put("username", username).put("reason", pErr))
+                                    targetAborted = true
                                 }
                             }
-                            preIdx++
-                            val isFinalAction = !willPackAfter && preIdx >= totalPreBatches
-                            if (uids.length() > 0) {
+
+                            val existingUids = wave.existing.mapNotNull {
+                                val n = it.optString("uid", "").toLongOrNull() ?: it.optLong("uid", 0L)
+                                if (n > 0L) n else null
+                            }
+                            val combinedUids = (existingUids + newUids).take(MAX_HKMP_ITEMS_PER_MAIL)
+                            if (combinedUids.isNotEmpty()) {
+                                val sendUidsJson = JSONArray()
+                                combinedUids.forEach { sendUidsJson.put(it) }
                                 val mailRes = sendVuotAiOp(accId, "sendHorseMail", JSONObject().apply {
                                     put("toName", toName)
-                                    put("itemUids", uids)
+                                    put("itemUids", sendUidsJson)
                                     put("gold", 0)
                                     put("knb", 0)
                                     put("note", "gui manh hkmp")
-                                    put("keepInTown", !isFinalAction)
+                                    put("keepInTown", !(isFinalAction && !targetAborted))
                                 }, 30_000L)
                                 if (mailRes.optBoolean("ok", false)) {
                                     sentMails++
-                                    accSentPacks += uids.length()
-                                    accSentShards += chunkShards
+                                    accSentMails++
+                                    accSentPacks += combinedUids.size
+                                    var waveShards = 0
+                                    for (x in wave.existing) {
+                                        val c = x.optInt("count", 0).coerceAtLeast(0)
+                                        waveShards += c
+                                        recordSent(x.optString("name", ""), c)
+                                    }
+                                    for (x in newPackedList) {
+                                        val c = x.optInt("count", 0).coerceAtLeast(0)
+                                        waveShards += c
+                                        recordSent(x.optString("name", ""), c)
+                                    }
+                                    accSentShards += waveShards
+                                    curFreeSlots += existingUids.size
                                     sentTargets.add(toName)
                                     if (targetAccId.isNotEmpty()) recipientIds.add(targetAccId)
                                 } else {
                                     val errStr = mailRes.optString("error").ifBlank { mailRes.optString("reason", "send_failed") }
+                                    logMsg(accId, "⚠️ [Dồn HKMP] $username → $toName: gửi thư thất bại ($errStr)", "warn")
                                     skipped.put(JSONObject().put("username", username).put("reason", errStr))
-                                    logMsg(accId, "⚠️ [Mảnh HKMP] $username → $toName: gửi gói sẵn thất bại ($errStr)", "warn")
                                     if (isServerMailLimitError(errStr)) {
                                         cappedTargets.add(tKey)
                                         if (isSenderMailLimitError(errStr)) cappedSenders.add(accId)
-                                        shardsByTarget.remove(toName)
                                         val unsentUids = JSONArray()
-                                        for (j in idx until items.size) {
-                                            val u = items[j].opt("uid")
+                                        combinedUids.forEach { unsentUids.put(it) }
+                                        for (remIdx in wi + 1 until plan.waves.size) {
+                                            for (x in plan.waves[remIdx].existing) {
+                                                val u = x.opt("uid")
+                                                if (u != null && u != JSONObject.NULL) unsentUids.put(u)
+                                            }
+                                        }
+                                        for (x in leftoverReady) {
+                                            val u = x.opt("uid")
                                             if (u != null && u != JSONObject.NULL) unsentUids.put(u)
                                         }
                                         unpackToFreeBag(accId, username, unsentUids, !isLastTarget, toName, errStr)
+                                        curFreeSlots += unsentUids.length()
                                     }
                                     break
                                 }
-                                delay(1800L)
                             }
-                            idx = end
-                        }
-                    }
-
-                    if (shardsByTarget.isNotEmpty() && packRefused.isNotEmpty()) {
-                        skipped.put(JSONObject().put("username", username).put("reason", packRefused))
-                        logMsg(accId, "⚠️ [Mảnh HKMP] $username bị server từ chối đóng gói: $packRefused", "warn")
-                    } else if (shardsByTarget.isNotEmpty() && batchSize == 0) {
-                        skipped.put(JSONObject().put("username", username).put("reason", "bag_full"))
-                        logMsg(accId, "⚠️ [Mảnh HKMP] $username hành trang đầy, không thể đóng gói", "warn")
-                    } else if (shardsByTarget.isNotEmpty() && packRefused.isEmpty() && batchSize > 0 && !cappedSenders.contains(accId)) {
-                        val targetEntries = shardsByTarget.entries
-                            .filter { !cappedTargets.contains(normNoAccent(it.key).lowercase().trim()) }
-                            .map { (toName, pair) ->
-                                val sorted = sortHkmpItemsByPriority(pair.second, combinedTotals, targetHaveByChar[toName] ?: emptyMap())
-                                toName to (pair.first to sorted)
-                            }
-                            .sortedByDescending { (toName, pair) ->
-                                val first = pair.second.firstOrNull()
-                                if (first == null) 0.0 else {
-                                    val nm = first.optString("name", "").trim()
-                                    val info = combinedTotals[nm]
-                                    scoreHkmpShardPriority(first.optInt("count", 0), maxOf(first.optInt("cost", 0), info?.second ?: 0), targetHaveByChar[toName]?.get(nm) ?: 0, info?.first ?: 0)
-                                }
-                            }
-                        for ((ti, entry) in targetEntries.withIndex()) {
-                            val toName = entry.first
-                            val (targetAccId, rawList) = entry.second
-                            val tKey = normNoAccent(toName).lowercase().trim()
-                            if (cappedTargets.contains(tKey) || cappedSenders.contains(accId)) continue
-                            val chunks = mutableListOf<JSONObject>()
-                            for (r in rawList) {
-                                val nm = r.optString("name", "")
-                                var rem = r.optInt("count", 0).coerceAtLeast(0)
-                                while (rem > 0 && nm.isNotEmpty()) {
-                                    val take = minOf(999, rem)
-                                    chunks.add(JSONObject().put("name", nm).put("count", take))
-                                    rem -= take
-                                }
-                            }
-                            var ci = 0
-                            while (ci < chunks.size) {
-                                val end = minOf(ci + batchSize, chunks.size)
-                                val isFinal = ti == targetEntries.lastIndex && end >= chunks.size
-                                val batch = JSONArray()
-                                for (j in ci until end) batch.put(chunks[j])
-                                val packRes = sendVuotAiOp(accId, "packHkmpShards", JSONObject().apply {
-                                    put("items", batch)
-                                    put("keepInTown", true)
-                                }, 30_000L)
-                                val rawUids = packRes.optJSONArray("uids") ?: JSONArray()
-                                val uids = JSONArray()
-                                for (ui in 0 until rawUids.length()) {
-                                    val n = rawUids.optString(ui, "").toLongOrNull() ?: rawUids.optLong(ui, 0L)
-                                    if (n > 0L) uids.put(n)
-                                }
-                                if (uids.length() > 0) {
-                                    val mailRes = sendVuotAiOp(accId, "sendHorseMail", JSONObject().apply {
-                                        put("toName", toName)
-                                        put("itemUids", uids)
-                                        put("gold", 0)
-                                        put("knb", 0)
-                                        put("note", "gui manh hkmp")
-                                        put("keepInTown", !isFinal)
-                                    }, 30_000L)
-                                    if (mailRes.optBoolean("ok", false)) {
-                                        sentMails++
-                                        accSentPacks += uids.length()
-                                        val pArr = packRes.optJSONArray("packed") ?: JSONArray()
-                                        for (k in 0 until pArr.length()) {
-                                            accSentShards += pArr.optJSONObject(k)?.optInt("count", 0)?.coerceAtLeast(0) ?: 0
-                                        }
-                                        sentTargets.add(toName)
-                                        if (targetAccId.isNotEmpty()) recipientIds.add(targetAccId)
-                                    } else {
-                                        val errStr = mailRes.optString("error").ifBlank { mailRes.optString("reason", "send_failed") }
-                                        logMsg(accId, "⚠️ [Mảnh HKMP] $username → $toName: gửi thư thất bại ($errStr)", "warn")
-                                        skipped.put(JSONObject().put("username", username).put("reason", errStr))
-                                        if (isServerMailLimitError(errStr)) {
-                                            cappedTargets.add(tKey)
-                                            if (isSenderMailLimitError(errStr)) cappedSenders.add(accId)
-                                            unpackToFreeBag(accId, username, uids, !isFinal, toName, errStr)
-                                        }
-                                        break
-                                    }
-                                }
-                                val pErr = packRes.optString("error", "")
-                                if (pErr.isNotEmpty()) {
-                                    logMsg(accId, "⚠️ [Mảnh HKMP] $username: dừng đóng gói ($pErr)", "warn")
-                                    skipped.put(JSONObject().put("username", username).put("reason", pErr))
-                                    break
-                                }
-                                delay(1800L)
-                                ci = end
-                            }
+                            if (targetAborted) break
+                            if (!isFinalAction) delay(1800L)
                         }
                     }
                 } finally {
@@ -4266,7 +4487,11 @@ class CoordinatorService : Service() {
                     sentPacks += accSentPacks
                     sentShards += accSentShards
                     val destStr = if (sentTargets.isNotEmpty()) sentTargets.joinToString(", ") else mainCharName
-                    logMsg(accId, "👑 [Mảnh HKMP] $username → $destStr: đã gửi $accSentPacks gói ($accSentShards mảnh)", "success")
+                    val sortedDetails = sentItemCounts.entries.sortedByDescending { it.value }
+                    val detailParts = sortedDetails.take(6).map { "${it.key}×${it.value}" }
+                    val moreSuffix = if (sortedDetails.size > 6) ", +${sortedDetails.size - 6} loại khác" else ""
+                    val detailStr = if (detailParts.isNotEmpty()) ": ${detailParts.joinToString(", ")}$moreSuffix" else ""
+                    logMsg(accId, "👑 [Dồn HKMP] $username → $destStr: gửi $accSentMails thư · $accSentPacks gói ($accSentShards mảnh$detailStr)", "success")
                 }
                 delay(2500L)
             }
@@ -4277,42 +4502,52 @@ class CoordinatorService : Service() {
                     val recAcc = allAccounts.firstOrNull { it.id == recId } ?: continue
                     val recRt = workers[recId] ?: continue
                     if (!isVuotAiOnline(recRt)) continue
-                    for (round in 0 until 3) {
-                        val r = sendVuotAiOp(recId, "claimMainHkmpMail", JSONObject().put("skipUnpack", true), 40_000L)
-                        val got = r.optJSONObject("claim")?.optInt("claimed", 0) ?: 0
-                        if (got < 20) break
-                    }
-                    val recSnap = sendVuotAiOp(recId, "hkmpSnapshot", JSONObject(), 15_000L)
-                    if (recSnap.optBoolean("ok", false)) {
-                        recSnap.put("accountId", recId).put("role", recAcc.role)
-                        val rCls = classifyHkmpBagPacks(recSnap, transferMode, mainAcc?.id ?: "", mainCharName, factionRouteMap)
-                        val selfArr = rCls.optJSONArray("toUnpackSelf") ?: JSONArray()
-                        if (selfArr.length() > 0) {
-                            val uids = JSONArray()
-                            for (k in 0 until selfArr.length()) {
-                                val u = selfArr.optJSONObject(k)?.opt("uid")
-                                if (u != null && u != JSONObject.NULL) uids.put(u)
-                            }
-                            if (uids.length() > 0) {
-                                val ur = sendVuotAiOp(recId, "unpackHkmpShards", JSONObject().put("uids", uids).put("keepInTown", false), 30_000L)
-                                val rp = ur.optInt("unpackedPacks", 0)
-                                val rs = ur.optInt("unpackedShards", 0)
-                                unpackedPacks += rp
-                                unpackedShards += rs
-                                if (rp > 0) {
-                                    logMsg(recId, "📂 [Mảnh HKMP] ${recRt.charName.ifBlank { recAcc.charName.ifBlank { recAcc.username } }} tự mở $rp gói (+$rs mảnh)", "success")
+                    var recClaimed = 0
+                    var recUnpackedPacks = 0
+                    var recUnpackedShards = 0
+                    try {
+                        for (round in 0 until 3) {
+                            val r = sendVuotAiOp(recId, "claimMainHkmpMail", JSONObject().put("skipUnpack", true), 40_000L)
+                            val got = r.optJSONObject("claim")?.optInt("claimed", 0) ?: 0
+                            recClaimed += got
+                            if (got < 20) break
+                        }
+                        val recSnap = sendVuotAiOp(recId, "hkmpSnapshot", JSONObject(), 15_000L)
+                        if (recSnap.optBoolean("ok", false)) {
+                            recSnap.put("accountId", recId).put("role", recAcc.role)
+                            val rCls = classifyHkmpBagPacks(recSnap, transferMode, mainAcc?.id ?: "", mainCharName, factionRouteMap)
+                            val selfArr = rCls.optJSONArray("toUnpackSelf") ?: JSONArray()
+                            if (selfArr.length() > 0) {
+                                val uids = JSONArray()
+                                for (k in 0 until selfArr.length()) {
+                                    val u = selfArr.optJSONObject(k)?.opt("uid")
+                                    if (u != null && u != JSONObject.NULL) uids.put(u)
+                                }
+                                if (uids.length() > 0) {
+                                    val ur = sendVuotAiOp(recId, "unpackHkmpShards", JSONObject().put("uids", uids).put("keepInTown", false), 30_000L)
+                                    recUnpackedPacks = ur.optInt("unpackedPacks", 0)
+                                    recUnpackedShards = ur.optInt("unpackedShards", 0)
+                                    unpackedPacks += recUnpackedPacks
+                                    unpackedShards += recUnpackedShards
                                 }
                             }
                         }
+                    } finally {
+                        try { sendVuotAiOp(recId, "releaseTownHold", JSONObject(), 10_000L) } catch (_: Throwable) {}
                     }
+                    val recName = recRt.charName.ifBlank { recAcc.charName.ifBlank { recAcc.username } }
+                    logMsg(recId, "📬 [Dồn HKMP] $recName: đã nhận $recClaimed thư & mở $recUnpackedPacks gói (+$recUnpackedShards mảnh vào kho)", if (recClaimed > 0 || recUnpackedPacks > 0) "success" else "info")
                     delay(2000L)
                 }
             }
+
+            logMsg(null, "✅ [Dồn HKMP] Hoàn tất $scopeLabel: $sentMails thư · $sentPacks gói ($sentShards mảnh gửi) · mở $unpackedPacks gói (+$unpackedShards mảnh).", if (sentPacks > 0 || unpackedPacks > 0) "success" else "info")
 
             val report = scanHkmpShards()
             return JSONObject().apply {
                 put("ok", true)
                 put("mode", transferMode)
+                put("scopeLabel", scopeLabel)
                 put("targetMain", mainCharName)
                 put("sentPacks", sentPacks)
                 put("sentShards", sentShards)

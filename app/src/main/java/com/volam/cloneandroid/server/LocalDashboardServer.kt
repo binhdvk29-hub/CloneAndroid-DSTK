@@ -518,7 +518,17 @@ class LocalDashboardServer(
         }
         if (method == "POST" && p == "/api/hkmp-shards/send") {
             val mode = if (body.optString("mode", "TO_MAIN").equals("BY_FACTION", ignoreCase = true)) "BY_FACTION" else "TO_MAIN"
-            val r = runBlocking { coordinator.runHkmpShardTransfer(mode) }
+            val filterFaction = body.optString("filterFaction", "").trim()
+            val filterLabel = body.optString("filterLabel", "").trim()
+            val filterGrps = LinkedHashSet<Int>()
+            val grpsArr = body.optJSONArray("filterGrps")
+            if (grpsArr != null) {
+                for (i in 0 until grpsArr.length()) {
+                    val g = grpsArr.optInt(i, 0)
+                    if (g > 0) filterGrps.add(g)
+                }
+            }
+            val r = runBlocking { coordinator.runHkmpShardTransfer(mode, filterFaction, filterGrps, filterLabel) }
             broadcastSse("state", coordinator.getDashboardSnapshot().toString())
             sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
             return
