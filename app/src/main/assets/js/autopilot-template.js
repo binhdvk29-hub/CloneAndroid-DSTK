@@ -3264,7 +3264,9 @@
           const usedEase = await checkAutoTowerEase(live, ap, now);
           if (usedEase) return;
         }
-        if (currentMode !== 'tower') {
+        const needEnterTower = currentMode !== 'tower' ||
+          (live && !live.inTower && !live.inTransition && !live.dead && !live.town && !live.inDg && !live.inSat && !live.inWorldBossArena && !live.inVuotAi && !live.inBattlefield);
+        if (needEnterTower) {
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
             state.lastModeSwitchAt = now;
             await withStealth(() => switchMode('tower'));
