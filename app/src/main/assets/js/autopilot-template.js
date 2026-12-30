@@ -1695,6 +1695,13 @@
 
   // ==================== AUTOPILOT v622 ACTIONS ====================
   async function switchMode(targetMode) {
+    if (targetMode === 'tower') {
+      const et = window.__VLM_GAME_ACTIONS__?.enterTower?.();
+      if (et && et.ok) {
+        setAction('Chuyển chế độ: Leo Tháp');
+        return true;
+      }
+    }
     const mswBtn = document.getElementById('mswBtn');
     if (!mswBtn) return false;
     safeClick(mswBtn);
@@ -3264,12 +3271,23 @@
           const usedEase = await checkAutoTowerEase(live, ap, now);
           if (usedEase) return;
         }
+        const townReadyToLeave = !live?.town || (Number(live?.tpCd) || 0) <= 0;
         const needEnterTower = currentMode !== 'tower' ||
-          (live && !live.inTower && !live.inTransition && !live.dead && !live.town && !live.inDg && !live.inSat && !live.inWorldBossArena && !live.inVuotAi && !live.inBattlefield);
+          (live && !live.inTower && !live.inTransition && !live.dead && townReadyToLeave && !live.inDg && !live.inSat && !live.inWorldBossArena && !live.inVuotAi && !live.inBattlefield);
         if (needEnterTower) {
-          if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
-            state.lastModeSwitchAt = now;
-            await withStealth(() => switchMode('tower'));
+          const humanRecent = (now - (state.lastHumanAt || 0)) < 4000;
+          if (now - state.lastModeSwitchAt > 6000 && !humanRecent && !isGameTxBusy()) {
+            const actionsTower = window.__VLM_GAME_ACTIONS__;
+            if (actionsTower && typeof actionsTower.enterTower === 'function') {
+              state.lastModeSwitchAt = now;
+              const etRes = actionsTower.enterTower();
+              if (etRes && etRes.ok) {
+                setAction('Chuyển chế độ: Leo Tháp');
+              }
+            } else if (!overlayBusy) {
+              state.lastModeSwitchAt = now;
+              await withStealth(() => switchMode('tower'));
+            }
           }
         } else {
           if (ap.towerAntiStuck !== false && live?.inTower && !overlayBusy && !live?.inWorldBossArena && !live?.inVuotAi) {

@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p72"
+    private const val PATCHER_CACHE_VER = "p73"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -1324,7 +1324,7 @@ window.__VLM_GAME_STATE__ = {
                 else if (/đủ 3 ngày tuổi/i.test(txt)) out.wait = "new";
               }
             } else {
-              var dm = txt.match(/đủ\s*(\d+)\s*\/\s*(\d+)/i);
+              var dm = txt.match(/(\d+)\s*\/\s*(\d+)/);
               if (dm) {
                 var dk = parseInt(dm[1], 10) || 0;
                 var dp = Math.max(1, parseInt(dm[2], 10) || 5);
@@ -1438,6 +1438,33 @@ window.__VLM_GAME_STATE__ = {
 };
 
 window.__VLM_GAME_ACTIONS__ = {
+  enterTower: function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof l === "undefined" || !l) {
+      return { ok: false, reason: "no_state" };
+    }
+    if (l.tower) return { ok: true, already: true, entered: true, mode: o.mode || "tower" };
+    if (l.dg || l.sat || l.deadT > 0 || l.worldBoss || l.battlefield) {
+      return { ok: false, reason: "busy" };
+    }
+    if (l.town && (l.tpCd || 0) > 0) {
+      return { ok: false, reason: "tp_cd" };
+    }
+    try {
+      if (l.town && typeof en === "function") en();
+      if ((o.mode || "farm") !== "tower" && typeof rg === "function") {
+        rg("tower");
+      } else if (typeof A2 === "function") {
+        o.mode = "tower";
+        A2();
+      } else {
+        return { ok: false, reason: "no_fn" };
+      }
+      if (typeof V === "function") V();
+      return { ok: true, entered: Boolean(l.tower), mode: o.mode || "tower" };
+    } catch (err) {
+      return { ok: false, reason: String((err && err.message) || err) };
+    }
+  },
   focusFieldGoldBoss: function () {
     if (typeof l === "undefined" || !l || !Array.isArray(l.enemies)) return false;
     const gb = l.enemies.find(function (e) { return e && e.goldBoss && !e.dead && (Number(e.hp) || 0) > 0; });
