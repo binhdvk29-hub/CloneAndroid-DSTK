@@ -5768,20 +5768,27 @@ class CoordinatorService : Service() {
         }
     }
 
+    private fun buildVuotAiCfgJson(cfg: com.volam.cloneandroid.data.VuotAiSettings, accountId: String): JSONObject {
+        return JSONObject()
+            .put("followLeader", cfg.followLeader)
+            .put("autoAntiReflect", cfg.autoAntiReflect)
+            .put("reflectSkillMode", cfg.resolveReflectSkillMode(accountId))
+            .put("potHpPct", cfg.potHpPct.coerceAtMost(95))
+    }
+
     suspend fun refreshVuotAiState(): JSONObject {
         val cfg = store.getSettings().vuotAi
         val (leaderId, memberIds) = getVuotAiTeam(cfg)
         val enabledIds = store.listAccounts().filter { it.enabled }.map { it.id }
         val scanIds = (memberIds + enabledIds).distinct()
         val memberSet = memberIds.toSet()
-        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("reflectSkillMode", cfg.reflectSkillMode).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
 
         coroutineScope {
             scanIds.map { id ->
                 async {
                     val rt = workers[id]
                     if (isVuotAiOnline(rt)) {
-                        sendVuotAiOp(id, "setCfg", cfgJson, 5_000L)
+                        sendVuotAiOp(id, "setCfg", buildVuotAiCfgJson(cfg, id), 5_000L)
                         val snap = sendVuotAiOp(id, "snapshot", JSONObject(), 15_000L)
                         if (snap.optBoolean("ok", false) && snap.has("knb") && !snap.isNull("knb")) {
                             rt?.knb = snap.optLong("knb", rt?.knb ?: 0L)
@@ -6024,7 +6031,6 @@ class CoordinatorService : Service() {
         if (leaderId.isEmpty() || memberIds.isEmpty()) {
             return JSONObject().put("ok", false).put("error", "Chưa cấu hình Đội trưởng/Thành viên Vượt Ải.")
         }
-        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("reflectSkillMode", cfg.reflectSkillMode).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
         vuotAiStepText = "1/3 Đang khóa AutoPilot & đưa ${memberIds.size} acc về Biện Kinh..."
         vuotAiReadyToStart = false
         vuotAiReadyCount = 0
@@ -6038,7 +6044,7 @@ class CoordinatorService : Service() {
         val liveSnaps = mutableMapOf<String, JSONObject>()
         for (attempt in 1..3) {
             for (id in memberIds) {
-                sendVuotAiOp(id, "setCfg", cfgJson, 5_000L)
+                sendVuotAiOp(id, "setCfg", buildVuotAiCfgJson(cfg, id), 5_000L)
                 sendVuotAiOp(id, "leaveInstances", JSONObject(), 8_000L)
             }
             delay(1200L)
@@ -6258,7 +6264,6 @@ class CoordinatorService : Service() {
                 .put("readyToStart", cur.optBoolean("readyToStart", false))
                 .put("message", "Tất cả thành viên đã ở trong phòng.")
         }
-        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("reflectSkillMode", cfg.reflectSkillMode).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
         vuotAiStepText = "📢 Đang gọi lại ${missingIds.size + needSyncOnly.size} acc chưa sẵn sàng vào phòng #$code (bỏ qua ${skippedInRoom.size} acc đã trong phòng)..."
         emitState()
 
@@ -6268,7 +6273,7 @@ class CoordinatorService : Service() {
             val rt = workers[id]
             if (isVuotAiOnline(rt)) {
                 val sn = vuotAiSnapshots[id]
-                sendVuotAiOp(id, "setCfg", cfgJson, 5_000L)
+                sendVuotAiOp(id, "setCfg", buildVuotAiCfgJson(cfg, id), 5_000L)
                 if (sn?.optBoolean("inTower", false) == true || sn?.optBoolean("inDungeon", false) == true) {
                     sendVuotAiOp(id, "leaveInstances", JSONObject(), 8_000L)
                 }
@@ -6293,7 +6298,7 @@ class CoordinatorService : Service() {
             var stillStuck = false
             var lastSn: JSONObject? = null
             for (attempt in 1..3) {
-                sendVuotAiOp(id, "setCfg", cfgJson, 5_000L)
+                sendVuotAiOp(id, "setCfg", buildVuotAiCfgJson(cfg, id), 5_000L)
                 sendVuotAiOp(id, "leaveInstances", JSONObject(), 8_000L)
                 delay(1200L)
                 val sn = sendVuotAiOp(id, "snapshot", JSONObject(), 8_000L)
@@ -6381,12 +6386,11 @@ class CoordinatorService : Service() {
             if (isMemberReady(vuotAiSnapshots[id], code)) alreadyIn.add(id)
             else toJoin.add(id)
         }
-        val cfgJson = JSONObject().put("followLeader", cfg.followLeader).put("autoAntiReflect", cfg.autoAntiReflect).put("reflectSkillMode", cfg.reflectSkillMode).put("potHpPct", cfg.potHpPct.coerceAtMost(95))
         if (toJoin.isNotEmpty()) {
             vuotAiStepText = "Đang đưa ${toJoin.size} acc về Biện Kinh & nhập mã $code (bỏ qua ${alreadyIn.size} acc đã trong phòng)..."
             emitState()
             for (id in toJoin) {
-                sendVuotAiOp(id, "setCfg", cfgJson, 5_000L)
+                sendVuotAiOp(id, "setCfg", buildVuotAiCfgJson(cfg, id), 5_000L)
                 sendVuotAiOp(id, "leaveInstances", JSONObject(), 8_000L)
             }
             delay(800L)

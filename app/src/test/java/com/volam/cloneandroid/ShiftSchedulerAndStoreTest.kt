@@ -2330,4 +2330,27 @@ class ShiftSchedulerAndStoreTest {
         assertEquals(10, plan.waves[0].existing.size + plan.waves[0].pack.size)
         assertEquals(5, plan.waves[1].existing.size + plan.waves[1].pack.size)
     }
+
+    @Test
+    fun v2036_perMemberReflectSkillMode() {
+        val va = com.volam.cloneandroid.data.VuotAiSettings().mergePatch(
+            JSONObject()
+                .put("reflectSkillMode", "1x")
+                .put(
+                    "memberReflectSkillModes",
+                    JSONObject().put("a1", "150x").put("a2", "3x").put("bad", "hack")
+                )
+        )
+        assertEquals("150x", va.resolveReflectSkillMode("a1"))
+        assertEquals("3x", va.resolveReflectSkillMode("a2"))
+        assertEquals("1x", va.resolveReflectSkillMode("bad"))
+        assertEquals("1x", va.resolveReflectSkillMode("other"))
+        val roundTrip = com.volam.cloneandroid.data.VuotAiSettings.fromJson(va.toJson())
+        assertEquals("150x", roundTrip.resolveReflectSkillMode("a1"))
+
+        val coordKt = File("src/main/java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
+        assertTrue(coordKt.contains("buildVuotAiCfgJson(cfg, id)"))
+        val appJs = File("src/main/assets/ui/app.js").readText(Charsets.UTF_8)
+        assertTrue(appJs.contains("va-member-reflect-skill"))
+    }
 }

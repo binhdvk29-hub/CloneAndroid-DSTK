@@ -2380,15 +2380,27 @@ function renderVuotAiTab(body) {
     const label = a.charName || rt.charName || a.username;
     const sect = a.sectShort || rt.sectShort || '';
     const lvl = tel.level || sn.level || '';
+    const mMode = (vaCfg.memberReflectSkillModes && typeof vaCfg.memberReflectSkillModes === 'object')
+      ? String(vaCfg.memberReflectSkillModes[a.id] || '')
+      : '';
     return `
-      <label style="display:flex;flex-direction:column;gap:2px;padding:5px 6px;border:1px solid #e5e7eb;border-radius:4px;margin-bottom:4px;background:#fff;font-weight:normal;cursor:pointer;">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          <span><input type="checkbox" class="va-member-chk" value="${esc(a.id)}" ${checked}> <b>${esc(label)}</b>${sect ? ` (${esc(sect)})` : ''}${lvl ? ` Lv.${esc(lvl)}` : ''}</span>
-          <span data-va-badge="${esc(a.id)}" style="font-size:11px;white-space:nowrap;">${rp.badgeHtml}</span>
+      <div class="va-member-row" style="display:flex;flex-direction:column;gap:2px;padding:5px 6px;border:1px solid #e5e7eb;border-radius:4px;margin-bottom:4px;background:#fff;font-weight:normal;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+          <label style="cursor:pointer;margin:0;"><input type="checkbox" class="va-member-chk" value="${esc(a.id)}" ${checked}> <b>${esc(label)}</b>${sect ? ` (${esc(sect)})` : ''}${lvl ? ` Lv.${esc(lvl)}` : ''}</label>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <select class="va-member-reflect-skill" data-acc-id="${esc(a.id)}" title="Chiêu riêng Ải 27 cho nhân vật này" style="font-size:11px;padding:1px 4px;">
+              <option value="" ${!['auto', '1x', '3x', '150x'].includes(mMode) ? 'selected' : ''}>Ải 27: Theo chung</option>
+              <option value="auto" ${mMode === 'auto' ? 'selected' : ''}>Ải 27: Tự động</option>
+              <option value="1x" ${mMode === '1x' ? 'selected' : ''}>Ải 27: Chiêu 1x</option>
+              <option value="3x" ${mMode === '3x' ? 'selected' : ''}>Ải 27: Chiêu 3x</option>
+              <option value="150x" ${mMode === '150x' ? 'selected' : ''}>Ải 27: Chiêu 150x</option>
+            </select>
+            <span data-va-badge="${esc(a.id)}" style="font-size:11px;white-space:nowrap;">${rp.badgeHtml}</span>
+          </div>
         </div>
         <div data-va-stats="${esc(a.id)}" class="note" style="margin:0 0 0 20px;">${esc(rp.statsText)}</div>
         <div data-va-err="${esc(a.id)}" class="note" style="margin:0 0 0 20px;color:#b91c1c;display:${rp.joinErrTxt ? 'block' : 'none'};">${esc(rp.joinErrTxt)}</div>
-      </label>
+      </div>
     `;
   }).join('') || '<div class="note">Chưa có tài khoản nào.</div>';
 
@@ -2482,6 +2494,12 @@ function renderVuotAiTab(body) {
 
   const saveVa = async ({ silent = false, skipReload = false } = {}) => {
     const members = [...body.querySelectorAll('.va-member-chk:checked')].map((el) => el.value).slice(0, 6);
+    const memberReflectSkillModes = {};
+    body.querySelectorAll('.va-member-reflect-skill').forEach((sel) => {
+      const aid = String(sel.dataset.accId || '').trim();
+      const val = String(sel.value || '').trim();
+      if (aid && ['auto', '1x', '3x', '150x'].includes(val)) memberReflectSkillModes[aid] = val;
+    });
     const payload = {
       enabled: Boolean(document.getElementById('vaEnabled')?.checked),
       scheduleMode: document.getElementById('vaSchedMode')?.value || 'TIME',
@@ -2494,6 +2512,7 @@ function renderVuotAiTab(body) {
       followLeader: Boolean(document.getElementById('vaFollowLeader')?.checked),
       autoAntiReflect: Boolean(document.getElementById('vaAutoAntiReflect')?.checked),
       reflectSkillMode: ['auto', '1x', '3x', '150x'].includes(document.getElementById('vaReflectSkillMode')?.value) ? document.getElementById('vaReflectSkillMode').value : 'auto',
+      memberReflectSkillModes,
       autoClaimXpAndMail: Boolean(document.getElementById('vaAutoClaim')?.checked),
       autoOpenChests: Boolean(document.getElementById('vaAutoChest')?.checked),
       autoUnlockAndFunnel: Boolean(document.getElementById('vaAutoUnlockFunnel')?.checked),
@@ -2514,6 +2533,11 @@ function renderVuotAiTab(body) {
         toast('Tối đa 6 thành viên Vượt Ải', true);
         return;
       }
+      saveVa({ silent: true, skipReload: true }).catch((e) => toast(e.message, true));
+    });
+  });
+  body.querySelectorAll('.va-member-reflect-skill').forEach((sel) => {
+    sel.addEventListener('change', () => {
       saveVa({ silent: true, skipReload: true }).catch((e) => toast(e.message, true));
     });
   });

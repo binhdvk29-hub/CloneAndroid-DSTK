@@ -868,6 +868,7 @@ data class VuotAiSettings(
     val followLeader: Boolean = true,
     val autoAntiReflect: Boolean = true,
     val reflectSkillMode: String = "auto",
+    val memberReflectSkillModes: Map<String, String> = emptyMap(),
     val autoClaimXpAndMail: Boolean = true,
     val autoOpenChests: Boolean = false,
     val autoUnlockAndFunnel: Boolean = true,
@@ -876,6 +877,11 @@ data class VuotAiSettings(
     val paidBlockedTodayDate: String = "",
     val lastRunDate: String = ""
 ) {
+    fun resolveReflectSkillMode(accountId: String): String {
+        val m = memberReflectSkillModes[accountId]
+        return if (m != null && m in setOf("auto", "1x", "3x", "150x")) m else reflectSkillMode
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("enabled", enabled)
         put("scheduleMode", scheduleMode)
@@ -888,6 +894,11 @@ data class VuotAiSettings(
         put("followLeader", followLeader)
         put("autoAntiReflect", autoAntiReflect)
         put("reflectSkillMode", reflectSkillMode)
+        put("memberReflectSkillModes", JSONObject().apply {
+            memberReflectSkillModes.forEach { (k, v) ->
+                if (k.isNotBlank() && v in setOf("auto", "1x", "3x", "150x")) put(k, v)
+            }
+        })
         put("autoClaimXpAndMail", autoClaimXpAndMail)
         put("autoOpenChests", autoOpenChests)
         put("autoUnlockAndFunnel", autoUnlockAndFunnel)
@@ -906,6 +917,19 @@ data class VuotAiSettings(
             if (arr != null) (0 until arr.length()).mapNotNull { arr.optString(it, "").trim().ifEmpty { null } }.distinct().take(6)
             else memberAccountIds
         } else memberAccountIds
+        val nextMemberModes = if (patch.has("memberReflectSkillModes")) {
+            val obj = patch.optJSONObject("memberReflectSkillModes")
+            if (obj != null) {
+                val map = LinkedHashMap<String, String>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next().trim()
+                    val v = obj.optString(k, "").trim()
+                    if (k.isNotEmpty() && v in setOf("auto", "1x", "3x", "150x")) map[k] = v
+                }
+                map
+            } else memberReflectSkillModes
+        } else memberReflectSkillModes
         return copy(
             enabled = if (patch.has("enabled")) patch.optBoolean("enabled", enabled) else enabled,
             scheduleMode = if (rawMode == "MANUAL") "MANUAL" else "TIME",
@@ -921,6 +945,7 @@ data class VuotAiSettings(
                 val m = patch.optString("reflectSkillMode", reflectSkillMode)
                 if (m in setOf("auto", "1x", "3x", "150x")) m else "auto"
             } else reflectSkillMode,
+            memberReflectSkillModes = nextMemberModes,
             autoClaimXpAndMail = if (patch.has("autoClaimXpAndMail")) patch.optBoolean("autoClaimXpAndMail", autoClaimXpAndMail) else autoClaimXpAndMail,
             autoOpenChests = if (patch.has("autoOpenChests")) patch.optBoolean("autoOpenChests", autoOpenChests) else autoOpenChests,
             autoUnlockAndFunnel = if (patch.has("autoUnlockAndFunnel")) patch.optBoolean("autoUnlockAndFunnel", autoUnlockAndFunnel) else autoUnlockAndFunnel,
