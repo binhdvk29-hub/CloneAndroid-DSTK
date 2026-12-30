@@ -4869,7 +4869,8 @@
         var tMax = (live && typeof live.towerMax === 'number') ? live.towerMax : 0;
 
         var xmasCache = window.__VLM_CHRISTMAS_CACHE__ || null;
-        var vaRunsCache = (window.__VLM_VA_RUNS__ && window.__VLM_VA_RUNS__.vnDate === vnDay()) ? window.__VLM_VA_RUNS__ : null;
+        var vaRunsVnDay = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+        var vaRunsCache = (window.__VLM_VA_RUNS__ && window.__VLM_VA_RUNS__.vnDate === vaRunsVnDay) ? window.__VLM_VA_RUNS__ : null;
         var ghWinStatus = window.__VLM_GH_STATUS__ || null;
         window.__pcEmitHost('telemetry', {
           vaRuns: vaRunsCache,
