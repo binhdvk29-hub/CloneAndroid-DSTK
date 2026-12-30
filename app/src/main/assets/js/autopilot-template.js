@@ -1035,6 +1035,7 @@
       lastActionText: state.lastActionText,
       expPerHour: state.expPerHour || 0,
       goldPerMin: state.goldPerMin || 0,
+      towerToday: typeof state.lastTowerToday === 'number' ? state.lastTowerToday : -1,
       towerStuckUntil: state.towerStuckUntil || 0,
       benchZone: state.farmBench && state.farmBench.phase === 'done' ? state.farmBench.winnerZone : null
     };
@@ -1611,8 +1612,11 @@
         todayCount = paidToday + Math.max(0, effectiveBest - anchorBest);
       }
     }
+    const hasServerPaid = paidToday >= 0 && paidLimit > 0;
     const serverCapCount = Math.max(Number(live?.towerDailyCapCount) || 0, cfgSrvCap, paidCapped ? paidLimit : 0);
-    const serverCapped = Boolean(live?.towerDailyCapped === true || paidCapped || (ap && ap._towerServerCappedDate === vnDayKey));
+    const serverCapped = hasServerPaid
+      ? paidCapped
+      : Boolean(live?.towerDailyCapped === true || paidCapped || (ap && ap._towerServerCappedDate === vnDayKey));
     const effectiveTodayCount = (paidToday >= 0)
       ? todayCount
       : (serverCapped ? Math.max(todayCount, serverCapCount || limit || 500) : todayCount);
@@ -4571,12 +4575,9 @@
           towerCurFloor: tCur,
           towerFloor: tFloor,
           towerMax: tMax,
-          towerToday: (() => {
-            try {
-              const _tdTel = evalTowerDailyLimit(live, (st && st.cfg) || null);
-              return _tdTel && typeof _tdTel.todayCount === 'number' ? _tdTel.todayCount : -1;
-            } catch (_) { return -1; }
-          })(),
+          towerToday: (st && typeof st.towerToday === 'number' && st.towerToday >= 0)
+            ? st.towerToday
+            : ((live && typeof live.towerPaidToday === 'number' && Number.isFinite(live.towerPaidToday) && live.towerPaidToday >= 0) ? Math.floor(live.towerPaidToday) : -1),
           towerPaidToday: (live && typeof live.towerPaidToday === 'number' && Number.isFinite(live.towerPaidToday)) ? live.towerPaidToday : -1,
           towerPaidLimit: (live && Number(live.towerPaidLimit)) || 0,
           towerServerConfirmed: Boolean(live && typeof live.towerPaidToday === 'number' && Number.isFinite(live.towerPaidToday) && live.towerPaidToday >= 0),

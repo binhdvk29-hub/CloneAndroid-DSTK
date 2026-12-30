@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p73"
+    private const val PATCHER_CACHE_VER = "p74"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -1373,6 +1373,22 @@ window.__VLM_GAME_STATE__ = {
       towerDailyCapped: Boolean((() => {
         const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
         const __cid = String((typeof o !== "undefined" && o && (o.characterId || o.name)) || "default");
+        let __tp = window.__VLM_TOWER_PAID__;
+        if (!__tp || __tp.day !== __day || __tp.cid !== __cid) {
+          try {
+            const __tr = localStorage.getItem("vlm_tower_paid_v1_" + __cid);
+            if (__tr) {
+              const __p = JSON.parse(__tr);
+              if (__p && __p.day === __day && __p.cid === __cid && Number.isSafeInteger(__p.paidToday) && __p.paidToday >= 0) {
+                __tp = __p;
+                window.__VLM_TOWER_PAID__ = __p;
+              }
+            }
+          } catch {}
+        }
+        if (__tp && __tp.day === __day && __tp.cid === __cid && Number.isSafeInteger(__tp.paidLimit) && __tp.paidLimit > 0 && Number.isSafeInteger(__tp.paidToday) && __tp.paidToday >= 0) {
+          return __tp.paidToday >= __tp.paidLimit;
+        }
         if (window.__VLM_TOWER_DAILY_CAPPED__ && window.__VLM_TOWER_DAILY_CAPPED__.day === __day &&
             (!window.__VLM_TOWER_DAILY_CAPPED__.cid || window.__VLM_TOWER_DAILY_CAPPED__.cid === __cid)) return true;
         try {
@@ -1382,8 +1398,6 @@ window.__VLM_GAME_STATE__ = {
             if (__p && __p.day === __day) { window.__VLM_TOWER_DAILY_CAPPED__ = __p; return true; }
           }
         } catch {}
-        const __tp = window.__VLM_TOWER_PAID__;
-        if (__tp && __tp.day === __day && __tp.cid === __cid && Number.isSafeInteger(__tp.paidLimit) && __tp.paidLimit > 0 && Number.isSafeInteger(__tp.paidToday) && __tp.paidToday >= __tp.paidLimit) return true;
         return false;
       })()),
       towerDailyCapCount: Number((() => {
@@ -3737,6 +3751,11 @@ window.__VLM_SAVE_TOWER_PAID__ = function (paidToday, paidLimit, bestNow) {
       const __capRec = { cid: __cid, count: __lim, day: __day, at: Date.now() };
       window.__VLM_TOWER_DAILY_CAPPED__ = __capRec;
       localStorage.setItem("vlm_tower_srv_cap_v1_" + __cid, JSON.stringify(__capRec));
+    } else if (__lim > 0 && paidToday >= 0 && paidToday < __lim) {
+      if (window.__VLM_TOWER_DAILY_CAPPED__ && (!window.__VLM_TOWER_DAILY_CAPPED__.cid || window.__VLM_TOWER_DAILY_CAPPED__.cid === __cid)) {
+        window.__VLM_TOWER_DAILY_CAPPED__ = null;
+      }
+      try { localStorage.removeItem("vlm_tower_srv_cap_v1_" + __cid); } catch {}
     }
     return __rec;
   } catch { return null; }

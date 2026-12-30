@@ -1564,18 +1564,22 @@ class CoordinatorService : Service() {
             rt.towerLastInTowerFloor = 0
         }
 
-        if (serverConfirmed && rawToday in 0 until effectiveCap) {
-            if (acc != null && acc.dailyProgress.towerDoneDate == vnDate) {
+        val paidTodaySrv = if (tel.has("towerPaidToday") && !tel.isNull("towerPaidToday")) tel.optInt("towerPaidToday", -1) else -1
+        val effectiveServerToday = if (rawToday >= 0) rawToday else paidTodaySrv
+        val serverExplicitlyUnderLimit = serverConfirmed && paidTodaySrv >= 0 && paidLimit > 0 && paidTodaySrv < paidLimit
+        if (serverConfirmed && effectiveServerToday in 0 until effectiveCap) {
+            if (acc != null && (acc.dailyProgress.towerDoneDate == vnDate || acc.dailyProgress.towerServerCappedDate == vnDate)) {
                 store.clearAccountTowerDone(
                     accId = accountId,
-                    floorToday = rawToday,
+                    floorToday = effectiveServerToday,
                     absFloor = if (rawAbs > 0) rawAbs else null
                 )
-                logMsg(accountId, "🔧 [${acc.username}] Đồng bộ lại bộ đếm Tháp từ server: $rawToday/$effectiveCap tầng (gỡ trạng thái xong ảo)!", "warn")
+                logMsg(accountId, "🔧 [${acc.username}] Đồng bộ lại bộ đếm Tháp từ server: $effectiveServerToday/$effectiveCap tầng (gỡ trạng thái đủ/khóa Tháp ảo)!", "warn")
+                pushAutoConfigToRunning(accountId, immediate = true)
             }
         }
 
-        if (tel.optBoolean("towerDailyCapped", false)) {
+        if (tel.optBoolean("towerDailyCapped", false) && !serverExplicitlyUnderLimit) {
             val rawCap = tel.optInt("towerDailyCapCount", 0)
             val capCnt = if (rawCap > 0) rawCap else if (paidLimit > 0) paidLimit else 500
             if (acc == null || acc.dailyProgress.towerServerCappedDate != vnDate || acc.dailyProgress.towerServerCapCount < capCnt) {

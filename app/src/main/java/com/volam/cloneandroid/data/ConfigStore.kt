@@ -681,6 +681,10 @@ class ConfigStore(private val dataDir: File) {
             cur = cur.copy(towerDoneDate = "")
             changed = true
         }
+        if (cur.towerServerCappedDate.isNotEmpty() || cur.towerServerCapCount != 0) {
+            cur = cur.copy(towerServerCappedDate = "", towerServerCapCount = 0)
+            changed = true
+        }
         if (acc.autoConfig.thapNeDon && cur.farmDoneDate.isNotEmpty()) {
             cur = cur.copy(farmDoneDate = "")
             changed = true
