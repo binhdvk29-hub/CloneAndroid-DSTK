@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p75"
+    private const val PATCHER_CACHE_VER = "p76"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -3623,6 +3623,7 @@ window.__VLM_DAILY_REPORT__ = {
       let mailEntries = [];
       let teStatus = null;
       let wbStatus = null;
+      let vaState = null;
       if (hasAuth) {
         const results = await Promise.allSettled([
           self._fetchHistoryToday(slot, "kim", vnStartMs, vnEndMs),
@@ -3632,12 +3633,16 @@ window.__VLM_DAILY_REPORT__ = {
             : Promise.resolve(null),
           (typeof localTradeApi === "function")
             ? localTradeApi("/api/world-boss/native/status?" + new URLSearchParams({ slot: String(slot), characterId: String(o.characterId) }))
+            : Promise.resolve(null),
+          (typeof localTradeApi === "function")
+            ? localTradeApi("/api/vuot-ai/state?" + new URLSearchParams({ slot: String(slot) }))
             : Promise.resolve(null)
         ]);
         if (results[0].status === "fulfilled" && Array.isArray(results[0].value)) kimEntries = results[0].value;
         if (results[1].status === "fulfilled" && Array.isArray(results[1].value)) mailEntries = results[1].value;
         if (results[2].status === "fulfilled") teStatus = results[2].value;
         if (results[3].status === "fulfilled") wbStatus = results[3].value;
+        if (results[4].status === "fulfilled") vaState = results[4].value;
       }
 
       for (const e of kimEntries) {
@@ -3712,6 +3717,17 @@ window.__VLM_DAILY_REPORT__ = {
       const earnedItems = Object.keys(earnedMap).map((k) => ({ source: k, amount: earnedMap[k] })).sort((a, b) => b.amount - a.amount);
       const shardItems = Object.keys(shardMap).map((k) => shardMap[k]).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
       const shardTotal = shardItems.reduce((s, it) => s + (Number(it.count) || 0), 0);
+      const vaRunsObj = (vaState && vaState.runs)
+        ? {
+            free: Math.max(0, Number(vaState.runs.free) || 0),
+            freeLimit: Math.max(0, Number(vaState.runs.freeLimit ?? 2) || 2),
+            paid: Math.max(0, Number(vaState.runs.paid) || 0),
+            paidLimit: Math.max(0, Number(vaState.runs.paidLimit ?? 2) || 2),
+            paidKim: Math.max(0, Number(vaState.runs.paidKim ?? 100) || 100),
+            vnDate: vnDate
+          }
+        : (window.__VLM_VA_RUNS__ && window.__VLM_VA_RUNS__.vnDate === vnDate ? window.__VLM_VA_RUNS__ : null);
+      if (vaRunsObj) window.__VLM_VA_RUNS__ = vaRunsObj;
       const out = {
         ok: true,
         vnDate: vnDate,
@@ -3722,6 +3738,7 @@ window.__VLM_DAILY_REPORT__ = {
         tower: { today: towerToday, limit: towerLimit, best: best },
         shards: { total: shardTotal, items: shardItems },
         worldBoss: wbMap,
+        vaRuns: vaRunsObj,
         fetchedAt: Date.now()
       };
       self._cache = out;
@@ -4073,6 +4090,17 @@ window.__VLM_VUOT_AI__ = {
       } catch {}
       const room = (srv && srv.room) || meta.room || null;
       const runs = (srv && srv.runs) || null;
+      if (runs) {
+        const vnDateNow = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+        window.__VLM_VA_RUNS__ = {
+          free: Math.max(0, Number(runs.free) || 0),
+          freeLimit: Math.max(0, Number(runs.freeLimit ?? 2) || 2),
+          paid: Math.max(0, Number(runs.paid) || 0),
+          paidLimit: Math.max(0, Number(runs.paidLimit ?? 2) || 2),
+          paidKim: Math.max(0, Number(runs.paidKim ?? 100) || 100),
+          vnDate: vnDateNow
+        };
+      }
       const freeLeft = runs
         ? Math.max(0, (Number(runs.freeLimit ?? 2) || 2) - (Number(runs.free) || 0))
         : (srv && typeof srv.freeLeft === "number" ? srv.freeLeft : null);
@@ -5487,6 +5515,99 @@ window.__VLM_CHRISTMAS__ = {
       };
     } finally {
       window.__vlmChristmasActionBusy = false;
+    }
+  }
+};
+
+window.__VLM_GOLDEN_HARVEST__ = {
+  getContext: function () {
+    const auth = window.localGameAuth;
+    const storage = window.localGameStorage;
+    if (!auth || !auth.user || auth.user.id == null || !storage || typeof o === "undefined" || !o || !o.characterId || typeof m0 !== "number") {
+      return { ok: false, reason: "not_ready" };
+    }
+    if (typeof localTradeApi !== "function" || typeof localTradePost !== "function") {
+      return { ok: false, reason: "no_api" };
+    }
+    const modal = document.getElementById("modal");
+    const panelOpen = Boolean(document.getElementById("goldenHarvestPanel") && modal && !modal.classList.contains("hidden"));
+    const rewardBusy = Boolean(
+      (typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+      (typeof localRewardPending === "function" && localRewardPending()) ||
+      storage.frozen
+    );
+    return {
+      ok: true,
+      slot: m0,
+      accountId: auth.user.id,
+      generation: storage.generation,
+      characterId: o.characterId,
+      charName: String(o.name || ""),
+      knb: Math.max(0, Math.trunc(Number(o.knb) || 0)),
+      panelOpen: panelOpen,
+      rewardBusy: rewardBusy
+    };
+  },
+  fetchState: async function () {
+    const ctx = this.getContext();
+    if (!ctx.ok) return ctx;
+    try {
+      const data = await localTradeApi("/api/events/golden-harvest/state");
+      if (!data || typeof data.phase !== "string" || !Number.isSafeInteger(data.serverNow)) {
+        return { ok: false, reason: "invalid_state" };
+      }
+      return { ok: true, state: data, slot: ctx.slot, characterId: ctx.characterId, knb: ctx.knb, receivedAt: Date.now() };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  runAction: async function (action, fields, seasonId) {
+    const ctx = this.getContext();
+    if (!ctx.ok) return ctx;
+    if (ctx.panelOpen) return { ok: false, reason: "panel_open" };
+    if (window.__vlmGhActionBusy) return { ok: false, reason: "busy" };
+    window.__vlmGhActionBusy = true;
+    try {
+      const done = await localTradePost("/api/events/golden-harvest/action", {
+        seasonId: seasonId,
+        accountId: ctx.accountId,
+        generation: ctx.generation,
+        slot: ctx.slot,
+        characterId: ctx.characterId,
+        action: action,
+        ...(fields || {})
+      });
+      return { ok: true, state: done && done.state ? done.state : null, result: done && done.result ? done.result : null };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    } finally {
+      window.__vlmGhActionBusy = false;
+    }
+  },
+  runSynced: async function (subUrl, fields, seasonId) {
+    const ctx = this.getContext();
+    if (!ctx.ok) return ctx;
+    if (ctx.panelOpen) return { ok: false, reason: "panel_open" };
+    if (ctx.rewardBusy || typeof localRewardAction !== "function") return { ok: false, reason: "reward_busy" };
+    if (window.__vlmGhActionBusy) return { ok: false, reason: "busy" };
+    window.__vlmGhActionBusy = true;
+    try {
+      localRewardAction.lastError = "";
+      const done = await localRewardAction("/api/events/golden-harvest/" + subUrl, {
+        seasonId: seasonId,
+        slot: ctx.slot,
+        characterId: ctx.characterId,
+        action: subUrl,
+        ...(fields || {})
+      });
+      if (!done) {
+        return { ok: false, error: String(localRewardAction.lastError || "synced_failed") };
+      }
+      return { ok: true, state: done.state || null, result: done.result || null };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    } finally {
+      window.__vlmGhActionBusy = false;
     }
   }
 };

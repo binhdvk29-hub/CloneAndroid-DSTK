@@ -100,6 +100,16 @@ data class AutoConfig(
     val evChristmasContribute: Boolean = false,
     val evChristmasContributeTarget: Int = 0,
     val evSeasonalExchange: Boolean = false,
+    val evGhHarvestEnabled: Boolean = false,
+    val evGhHarvestMode: String = "free",
+    val evGhFreeWaitFull: Boolean = false,
+    val evGhKnbTiers: List<Int> = emptyList(),
+    val evGhKnbShard: String = "",
+    val evGhKnbFallbackFree: Boolean = true,
+    val evGhAutoTasks: Boolean = false,
+    val evGhAutoUpgrade: Boolean = false,
+    val evGhUpgradeUseRare: Boolean = false,
+    val evGhGateUnlocked: Boolean = false,
     val afterDailyMode: String = "farm",
     val farmZone: Int = 0,
     val farmAlt: Int = 0,
@@ -209,6 +219,16 @@ data class AutoConfig(
         put("evChristmasContribute", evChristmasContribute)
         put("evChristmasContributeTarget", evChristmasContributeTarget)
         put("evSeasonalExchange", evSeasonalExchange)
+        put("evGhHarvestEnabled", evGhHarvestEnabled)
+        put("evGhHarvestMode", evGhHarvestMode)
+        put("evGhFreeWaitFull", evGhFreeWaitFull)
+        put("evGhKnbTiers", JSONArray(evGhKnbTiers))
+        put("evGhKnbShard", evGhKnbShard)
+        put("evGhKnbFallbackFree", evGhKnbFallbackFree)
+        put("evGhAutoTasks", evGhAutoTasks)
+        put("evGhAutoUpgrade", evGhAutoUpgrade)
+        put("evGhUpgradeUseRare", evGhUpgradeUseRare)
+        put("evGhGateUnlocked", evGhGateUnlocked)
         put("afterDailyMode", afterDailyMode)
         put("farmZone", farmZone)
         put("farmAlt", farmAlt)
@@ -380,6 +400,21 @@ data class AutoConfig(
             evChristmasContribute = if (patch.has("evChristmasContribute")) patch.optBoolean("evChristmasContribute", evChristmasContribute) else evChristmasContribute,
             evChristmasContributeTarget = (if (patch.has("evChristmasContributeTarget")) patch.optInt("evChristmasContributeTarget", evChristmasContributeTarget) else evChristmasContributeTarget).coerceIn(0, 770),
             evSeasonalExchange = if (patch.has("evSeasonalExchange")) patch.optBoolean("evSeasonalExchange", evSeasonalExchange) else evSeasonalExchange,
+            evGhHarvestEnabled = if (patch.has("evGhHarvestEnabled")) patch.optBoolean("evGhHarvestEnabled", evGhHarvestEnabled) else evGhHarvestEnabled,
+            evGhHarvestMode = if (patch.has("evGhHarvestMode")) {
+                if (patch.optString("evGhHarvestMode", evGhHarvestMode) == "knb") "knb" else "free"
+            } else evGhHarvestMode,
+            evGhFreeWaitFull = if (patch.has("evGhFreeWaitFull")) patch.optBoolean("evGhFreeWaitFull", evGhFreeWaitFull) else evGhFreeWaitFull,
+            evGhKnbTiers = if (patch.has("evGhKnbTiers")) {
+                val arr = patch.optJSONArray("evGhKnbTiers")
+                if (arr != null) (0 until arr.length()).mapNotNull { arr.optInt(it, 0).takeIf { v -> v > 0 } }.distinct() else evGhKnbTiers
+            } else evGhKnbTiers,
+            evGhKnbShard = if (patch.has("evGhKnbShard")) patch.optString("evGhKnbShard", evGhKnbShard).trim() else evGhKnbShard,
+            evGhKnbFallbackFree = if (patch.has("evGhKnbFallbackFree")) patch.optBoolean("evGhKnbFallbackFree", evGhKnbFallbackFree) else evGhKnbFallbackFree,
+            evGhAutoTasks = if (patch.has("evGhAutoTasks")) patch.optBoolean("evGhAutoTasks", evGhAutoTasks) else evGhAutoTasks,
+            evGhAutoUpgrade = if (patch.has("evGhAutoUpgrade")) patch.optBoolean("evGhAutoUpgrade", evGhAutoUpgrade) else evGhAutoUpgrade,
+            evGhUpgradeUseRare = if (patch.has("evGhUpgradeUseRare")) patch.optBoolean("evGhUpgradeUseRare", evGhUpgradeUseRare) else evGhUpgradeUseRare,
+            evGhGateUnlocked = if (patch.has("evGhGateUnlocked")) patch.optBoolean("evGhGateUnlocked", evGhGateUnlocked) else evGhGateUnlocked,
             afterDailyMode = nextAfterDailyMode,
             farmZone = if (patch.has("farmZone")) patch.optInt("farmZone", farmZone).coerceAtLeast(0) else farmZone,
             farmAlt = if (patch.has("farmAlt")) patch.optInt("farmAlt", farmAlt).coerceAtLeast(0) else farmAlt,

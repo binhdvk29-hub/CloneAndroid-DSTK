@@ -604,6 +604,12 @@ class LocalDashboardServer(
             sendJson(out, 200, r)
             return
         }
+        if (method == "POST" && p == "/api/ev/unlock-gate") {
+            val r = runBlocking { coordinator.unlockEvSeedGate(body.optString("accountId", "")) }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, 200, r)
+            return
+        }
         if (method == "POST" && p == "/api/vuotai/open-chests") {
             val r = runBlocking { coordinator.openVuotAiChests(body.optInt("count", 1)) }
             broadcastSse("state", coordinator.getDashboardSnapshot().toString())

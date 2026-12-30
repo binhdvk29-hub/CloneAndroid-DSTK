@@ -535,6 +535,8 @@ class CoordinatorService : Service() {
     private var horseShareBusy: Boolean = false
     private var hkmpShardReport: JSONObject? = null
     @Volatile
+    private var latestGhMeta: JSONObject? = null
+    @Volatile
     private var hkmpShardBusy: Boolean = false
     @Volatile
     private var interAccountTransferBusy: Boolean = false
@@ -1519,6 +1521,23 @@ class CoordinatorService : Service() {
             "telemetry" -> {
                 val d = msg.optJSONObject("data") ?: return
                 rt.telemetry = d
+                d.optJSONObject("ghSummary")?.let { gs ->
+                    val sp = gs.optJSONArray("specials")
+                    val sh = gs.optJSONArray("choicesShards")
+                    if ((sp != null && sp.length() > 0) || (sh != null && sh.length() > 0)) {
+                        latestGhMeta = JSONObject().apply {
+                            put("specials", sp ?: JSONArray())
+                            put("choicesShards", sh ?: JSONArray())
+                            put("phase", gs.optString("phase", ""))
+                        }
+                    }
+                }
+                if (d.optBoolean("ghGateUnlocked", false)) {
+                    val curGateAcc = store.getAccount(accountId)
+                    if (curGateAcc != null && !curGateAcc.autoConfig.evGhGateUnlocked) {
+                        store.upsertAccount(JSONObject().put("id", accountId).put("autoConfig", JSONObject().put("evGhGateUnlocked", true)))
+                    }
+                }
                 if (d.has("expPerHour") && !d.isNull("expPerHour")) {
                     rt.expPerHour = d.optLong("expPerHour", 0L).coerceAtLeast(0L)
                 }
@@ -5360,6 +5379,7 @@ class CoordinatorService : Service() {
             put("rareLootHistory", rareArr)
             put("vuotAi", getVuotAiPublicState())
             if (hkmpShardReport != null) put("hkmpShards", hkmpShardReport)
+            put("latestGhMeta", latestGhMeta ?: JSONObject().put("specials", JSONArray()).put("choicesShards", JSONArray()))
             put("vuotAiHistory", vaHistArr)
             put("queueSummary", JSONObject().apply {
                 put("vnDate", vnClock.vnDate)
@@ -5664,6 +5684,23 @@ class CoordinatorService : Service() {
     private fun isMemberReady(sn: JSONObject?, code: String = ""): Boolean =
         isMemberInRoom(sn, code) && !sn!!.optBoolean("inTower", false) && !sn.optBoolean("inDungeon", false)
 
+    suspend fun unlockEvSeedGate(accountId: String = ""): JSONObject {
+        val targets = if (accountId.isNotBlank()) {
+            listOfNotNull(store.getAccount(accountId))
+        } else {
+            store.listAccounts()
+        }
+        for (acc in targets) {
+            store.upsertAccount(JSONObject().put("id", acc.id).put("autoConfig", JSONObject().put("evGhGateUnlocked", true)))
+            val rt = workers[acc.id]
+            val tel = rt?.telemetry
+            if (tel != null) tel.put("evGateLocked", false)
+            pushAutoConfigToRunning(acc.id, true)
+            logMsg(acc.id, "🔓 Đã mở khóa thủ công EV Hái Quả Hoàng Kim (bỏ qua chờ 8h Gieo cây).", "info")
+        }
+        return JSONObject().put("ok", true).put("count", targets.size)
+    }
+
     suspend fun getDailyReport(accountId: String = "ALL", force: Boolean = false): JSONObject {
         val vnDate = getVnClock().vnDate
         val allAccs = store.listAccounts()
@@ -5696,6 +5733,11 @@ class CoordinatorService : Service() {
         var towerToday = 0L
         var towerLimit = 0L
         var towerBest = 0L
+        var vaFree = 0L
+        var vaFreeLimit = 0L
+        var vaPaid = 0L
+        var vaPaidLimit = 0L
+        var vaRunsCount = 0
         val bossEntries = JSONArray()
         var onlineCnt = 0
         val accArr = JSONArray()
@@ -5703,6 +5745,13 @@ class CoordinatorService : Service() {
             accArr.put(r)
             if (!r.optBoolean("ok", false)) continue
             onlineCnt++
+            r.optJSONObject("vaRuns")?.let { vr ->
+                vaFree += vr.optLong("free", 0L)
+                vaFreeLimit += vr.optLong("freeLimit", 0L)
+                vaPaid += vr.optLong("paid", 0L)
+                vaPaidLimit += vr.optLong("paidLimit", 0L)
+                vaRunsCount++
+            }
             val sp = r.optJSONObject("knbSpent")
             spentTotal += sp?.optLong("total", 0L) ?: 0L
             sp?.optJSONArray("items")?.let { arr ->
@@ -5762,6 +5811,9 @@ class CoordinatorService : Service() {
                 put("knbSpent", JSONObject().put("total", spentTotal).put("items", spentItems))
                 put("knbEarned", JSONObject().put("total", earnedTotal).put("items", earnedItems))
                 put("tower", JSONObject().put("today", towerToday).put("limit", if (towerLimit > 0L) towerLimit else 500L).put("best", towerBest))
+                if (vaRunsCount > 0) {
+                    put("vaRuns", JSONObject().put("free", vaFree).put("freeLimit", vaFreeLimit).put("paid", vaPaid).put("paidLimit", vaPaidLimit).put("count", vaRunsCount))
+                }
                 put("shards", JSONObject().put("total", shardTotal).put("items", shardItems))
                 put("worldBoss", bossEntries)
             })

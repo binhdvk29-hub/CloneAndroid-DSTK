@@ -78,6 +78,72 @@ let sseRenderPending = false;
 let lastRenderAt = 0;
 let lastProxyEditSig = '';
 
+const EV_GH_CUTOVER_MS = 1798736400000; // 2027-01-01T00:00:00+07:00
+const EV_GH_OPEN_MS = 1798765200000;    // 2027-01-01T08:00:00+07:00
+const EV_GH_GATE_END_MS = 1798822800000; // 2027-01-02T00:00:00+07:00
+let lastCutoverActive = Date.now() >= EV_GH_CUTOVER_MS;
+
+function isGhCutoverActive() {
+  return Date.now() >= EV_GH_CUTOVER_MS;
+}
+
+function renderEvSeedGateBanner() {
+  const el = document.getElementById('evSeedGateBanner');
+  if (!el) return;
+  const nowMs = Date.now();
+  if (nowMs < EV_GH_CUTOVER_MS || nowMs >= EV_GH_GATE_END_MS) {
+    el.style.display = 'none';
+    return;
+  }
+  const accounts = state.accounts || [];
+  const lockedAccs = accounts.filter((a) => a.enabled !== false && a.autoConfig?.evGhGateUnlocked !== true && a.runtime?.telemetry?.evGateLocked !== false);
+  const selAcc = getSelectedAccount();
+  const selLocked = Boolean(selAcc && selAcc.autoConfig?.evGhGateUnlocked !== true && selAcc.runtime?.telemetry?.evGateLocked !== false);
+  if (lockedAccs.length === 0 && !selLocked) {
+    el.style.display = 'none';
+    return;
+  }
+  const remMs = Math.max(0, EV_GH_OPEN_MS - nowMs);
+  const h = Math.floor(remMs / 3600000);
+  const m = Math.floor((remMs % 3600000) / 60000);
+  const statusTag = nowMs < EV_GH_OPEN_MS
+    ? `⏳ Còn ${h}h${String(m).padStart(2, '0')}p tới 08:00`
+    : '🌱 Đã qua 08:00 — Đang chờ bạn Gieo cây';
+  const targetId = selLocked ? selAcc.id : '';
+  el.style.display = 'flex';
+  el.innerHTML = `
+    <div style="font-weight:600;line-height:1.35;">
+      🔒 <b>${statusTag}</b> · Đợi 8h, sau khi bạn Gieo cây, các chức năng sẽ mở lại, để các bạn không bỏ lỡ nhiệm vụ EV
+      <span class="note" style="margin-left:6px;">(${lockedAccs.length} acc đang tạm khóa chỉ Luyện Công)</span>
+    </div>
+    <div style="display:flex;gap:6px;">
+      ${targetId ? `<button type="button" class="sm primary" data-unlock-gh="${esc(targetId)}">🔓 Mở khóa tab này</button>` : ''}
+      <button type="button" class="sm" data-unlock-gh="">🔓 Mở khóa tất cả</button>
+    </div>
+  `;
+  el.querySelectorAll('[data-unlock-gh]').forEach((btn) => {
+    btn.onclick = async () => {
+      const accountId = btn.getAttribute('data-unlock-gh') || '';
+      try {
+        await api('/api/ev/unlock-gate', 'POST', { accountId });
+        toast(accountId ? 'Đã mở khóa tab đang chọn' : 'Đã mở khóa toàn bộ tài khoản');
+      } catch (e) { toast('Lỗi mở khóa: ' + e.message); }
+    };
+  });
+}
+
+if (typeof setInterval === 'function') {
+  setInterval(() => {
+    const cur = isGhCutoverActive();
+    if (cur !== lastCutoverActive) {
+      lastCutoverActive = cur;
+      renderAll();
+    } else if (cur && Date.now() < EV_GH_GATE_END_MS) {
+      renderEvSeedGateBanner();
+    }
+  }, 15000);
+}
+
 function isUiClickProtected() {
   return pointerDownActive || activeRowDrag || activeAuditResize || (Date.now() - lastPointerUpAt < 320) || (Date.now() - lastScrollAt < 450);
 }
@@ -775,6 +841,7 @@ function renderTableAndSummary() {
   if (rightEl) {
     rightEl.innerHTML = `Hôm nay: <b>${fmtNum(knbToday)} KNB</b> (+${itemsToday} đồ) · Tổng: ${fmtNum(totalKnbSent)} · ${bossTxt}`;
   }
+  renderEvSeedGateBanner();
 }
 
 function captureActiveTabIntoDraft() {
@@ -846,6 +913,20 @@ function captureActiveTabIntoDraft() {
       if (silverBellEls.length > 0) {
         ac.evChristmasShopItems = Array.from(silverBellEls).filter((el) => el.checked).map((el) => el.value);
       }
+      ck('aEvGhHarvest', 'evGhHarvestEnabled');
+      const ghModeEl = document.getElementById('aEvGhHarvestMode');
+      if (ghModeEl) ac.evGhHarvestMode = ghModeEl.value === 'knb' ? 'knb' : 'free';
+      ck('aEvGhWaitFull', 'evGhFreeWaitFull');
+      ck('aEvGhFallbackFree', 'evGhKnbFallbackFree');
+      ck('aEvGhTasks', 'evGhAutoTasks');
+      ck('aEvGhUpgrade', 'evGhAutoUpgrade');
+      ck('aEvGhUpgradeRare', 'evGhUpgradeUseRare');
+      const ghTierEls = document.querySelectorAll('.aEvGhTierCk');
+      if (ghTierEls.length > 0) {
+        ac.evGhKnbTiers = Array.from(ghTierEls).filter((el) => el.checked).map((el) => Number(el.value)).filter((n) => n > 0);
+      }
+      const ghShardEl = document.getElementById('aEvGhShard');
+      if (ghShardEl) ac.evGhKnbShard = String(ghShardEl.value || '').trim();
       const slotEl = document.getElementById('aCharSlot');
       if (slotEl) ac.characterSlot = Math.max(0, Math.min(2, Number(slotEl.value || 0)));
       const useLdtQtyEl = document.getElementById('aUseLdtQty');
@@ -1134,7 +1215,7 @@ function renderAutoTab(body, acc) {
         </div>
       </fieldset>
 
-      <fieldset><legend>Sự kiện Giáng Sinh 2026, Chiến đấu &amp; Luyện công</legend>
+      <fieldset><legend>${isGhCutoverActive() ? '🌳 Sự kiện: Hái Quả Hoàng Kim' : 'Sự kiện Giáng Sinh 2026'}, Chiến đấu &amp; Luyện công</legend>
         <div class="form-row"><span class="lbl">Ô nhân vật (0–2):</span>
           <select id="aCharSlot" style="width:110px">
             <option value="0" ${(ac.characterSlot || 0) === 0 ? 'selected' : ''}>Ô 1 (Slot 0)</option>
@@ -1142,6 +1223,47 @@ function renderAutoTab(body, acc) {
             <option value="2" ${ac.characterSlot === 2 ? 'selected' : ''}>Ô 3 (Slot 2)</option>
           </select>
         </div>
+        ${isGhCutoverActive() ? (() => {
+          const gh = acc.runtime?.telemetry?.ghSummary || null;
+          const meta = state.latestGhMeta || {};
+          const specials = (gh && Array.isArray(gh.specials) && gh.specials.length > 0) ? gh.specials : (Array.isArray(meta.specials) ? meta.specials : []);
+          const shards = (gh && Array.isArray(gh.choicesShards) && gh.choicesShards.length > 0) ? gh.choicesShards : (Array.isArray(meta.choicesShards) ? meta.choicesShards : []);
+          const tickedTiers = new Set(Array.isArray(ac.evGhKnbTiers) ? ac.evGhKnbTiers.map(Number) : []);
+          const ghMode = ac.evGhHarvestMode === 'knb' ? 'knb' : 'free';
+          const statusLine = gh && gh.hasTree
+            ? `Cây cấp <b>${gh.treeLevel}</b> · Chín <b>${gh.cycles}/${gh.maxCycles}</b> đợt · NV: <b>${gh.tasksClaimed}/${gh.tasksPerDay}</b>`
+            : (gh ? `Trạng thái: <b>${esc(gh.phase || 'chờ')}</b> (chưa gieo cây)` : 'Sẽ tự đồng bộ trạng thái EV khi acc vào game.');
+          return `
+            <div class="note" style="margin:2px 0 6px;padding:4px 6px;background:#fffbeb;border:1px solid #fde68a;border-radius:3px;">🌳 ${statusLine}</div>
+            <label class="ck"><input type="checkbox" id="aEvGhHarvest" ${ac.evGhHarvestEnabled ? 'checked' : ''} /> 🍎 Tự động hái quả</label>
+            <div class="form-row" style="margin-left:14px;">
+              <span class="lbl">Chế độ hái:</span>
+              <select id="aEvGhHarvestMode" style="width:180px">
+                <option value="free" ${ghMode === 'free' ? 'selected' : ''}>Hái Thường (Miễn phí)</option>
+                <option value="knb" ${ghMode === 'knb' ? 'selected' : ''}>Thu hoạch đặc biệt (KNB)</option>
+              </select>
+            </div>
+            <label class="ck" style="margin-left:14px;"><input type="checkbox" id="aEvGhWaitFull" ${ac.evGhFreeWaitFull ? 'checked' : ''} /> Chờ đủ tối đa đợt mới hái (khi dùng Hái Thường)</label>
+            <div style="margin:4px 0 4px 14px;padding:5px;border:1px dashed #d9d9d9;border-radius:3px;">
+              <div style="font-weight:600;margin-bottom:3px;font-size:11px;">Mốc KNB thu hoạch đặc biệt (mỗi mốc 1 lần/ngày):</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px;">
+                ${specials.length > 0 ? specials.map((t) => `<label class="ck" style="margin:0;font-size:11px;"><input type="checkbox" class="aEvGhTierCk" value="${t.kim}" ${tickedTiers.has(Number(t.kim)) ? 'checked' : ''} /> ${fmtNum(t.kim)} KNB <span class="note" style="margin:0">(${t.shard}% mảnh)</span></label>`).join('') : '<span class="note" style="margin:0;">Đang chờ server trả danh sách mốc KNB...</span>'}
+              </div>
+              <div class="form-row" style="margin:2px 0;">
+                <span class="lbl" style="min-width:95px;">Món HKMP trúng:</span>
+                <select id="aEvGhShard" style="flex:1;min-width:140px;">
+                  <option value="">-- Chọn món HKMP --</option>
+                  ${shards.map((nm) => `<option value="${esc(nm)}" ${ac.evGhKnbShard === nm ? 'selected' : ''}>${esc(nm)}</option>`).join('')}
+                  ${(ac.evGhKnbShard && !shards.includes(ac.evGhKnbShard)) ? `<option value="${esc(ac.evGhKnbShard)}" selected>${esc(ac.evGhKnbShard)}</option>` : ''}
+                </select>
+              </div>
+              <label class="ck" style="margin:2px 0 0;"><input type="checkbox" id="aEvGhFallbackFree" ${ac.evGhKnbFallbackFree !== false ? 'checked' : ''} /> Tự chuyển Hái Free khi hết mốc KNB đã tích</label>
+            </div>
+            <label class="ck"><input type="checkbox" id="aEvGhTasks" ${ac.evGhAutoTasks ? 'checked' : ''} /> 📜 Tự nhận Nhiệm vụ ngày (Giang Hồ Lệnh)</label>
+            <label class="ck"><input type="checkbox" id="aEvGhUpgrade" ${ac.evGhAutoUpgrade ? 'checked' : ''} /> 🌱 Tự nâng cấp cây khi đủ Quả &amp; Linh Thạch</label>
+            <label class="ck" style="margin-left:14px;"><input type="checkbox" id="aEvGhUpgradeRare" ${ac.evGhUpgradeUseRare ? 'checked' : ''} /> Cho phép dùng Tử Tinh / Huyết Long thay Hoàng Kim khi thiếu</label>
+          `;
+        })() : `
         <label class="ck"><input type="checkbox" id="aEvXmasCheckin" ${ac.evChristmasCheckIn !== false ? 'checked' : ''} /> 🎄 Điểm danh &amp; mốc 3/7/11 ngày</label>
         <label class="ck"><input type="checkbox" id="aEvXmasEscort" ${ac.evChristmasEscort !== false ? 'checked' : ''} /> 🛷 Hộ tống nhận Chuông (3/ngày, tối đa 33)</label>
         <label class="ck"><input type="checkbox" id="aEvXmasBoss" ${ac.evChristmasBoss !== false ? 'checked' : ''} /> ⛄ Boss Tuyết Ma (12h &amp; 20h VN)</label>
@@ -1179,7 +1301,7 @@ function renderAutoTab(body, acc) {
             <input type="number" id="aEvXmasContributeTarget" min="0" max="770" value="${ac.evChristmasContributeTarget || 0}" style="width:54px" />
             <span class="note" style="margin:0">(0 = hết)</span>
           </div>
-        </div>
+        </div>`}
         <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
           <div class="form-row">
             <label class="ck" style="margin:0"><input type="checkbox" id="aAntiLag" ${ac.antiLagCorner !== false ? 'checked' : ''} /> Chống kẹt góc lag sau:</label>
@@ -2094,11 +2216,16 @@ function renderDailyReportBoxHtml() {
   const towerTxt = isSingle
     ? `<b>${fmtNum(agg.tower?.today || 0)}/${fmtNum(agg.tower?.limit || 500)}</b> tầng · Kỷ lục: <b>${fmtNum(agg.tower?.best || 0)}</b>`
     : `Tổng <b>+${fmtNum(agg.tower?.today || 0)}</b> tầng (${agg.onlineCount} acc) · Kỷ lục cao nhất: <b>${fmtNum(agg.tower?.best || 0)}</b>`;
+  const vaR = agg.vaRuns;
+  const vaRunsTxt = vaR
+    ? `Free <b>${fmtNum(vaR.free)}/${fmtNum(vaR.freeLimit)}</b> · KNB <b>${fmtNum(vaR.paid)}/${fmtNum(vaR.paidLimit)}</b>`
+    : '<span class="note" style="margin:0;">chưa có dữ liệu</span>';
   return `
     <div style="display:grid;gap:3px;font-size:12px;line-height:1.4;">
       <div>💸 KNB sử dụng: <b class="st-r">${fmtNum(agg.knbSpent?.total || 0)}</b> <span class="note" style="margin:0;">(${formatKnbBreakdown(agg.knbSpent?.items)})</span></div>
       <div>💰 KNB kiếm được: <b class="st-g">${fmtNum(agg.knbEarned?.total || 0)}</b> <span class="note" style="margin:0;">(${formatKnbBreakdown(agg.knbEarned?.items)})</span></div>
       <div>🗼 Số tầng Tháp đã leo / kỷ lục: ${towerTxt}</div>
+      <div>⛩️ Vượt Ải hôm nay: ${vaRunsTxt}</div>
       <div>🧩 Mảnh HKMP kiếm được: <b>${fmtNum(agg.shards?.total || 0)} mảnh</b> <span class="note" style="margin:0;">— ${shardTxt}</span></div>
       <div>🐉 Boss HK đã ăn: ${wbHtml}</div>
     </div>
@@ -2268,6 +2395,10 @@ function computeVuotAiViewData() {
     const knb = typeof sn.knb === 'number' ? sn.knb : Number(rt.knb || 0);
     const freeTxt = typeof sn.freeLeft === 'number' ? sn.freeLeft : '?';
     const paidTxt = typeof sn.paidLeft === 'number' ? sn.paidLeft : '?';
+    const vaRunsObj = (sn.serverState && sn.serverState.runs) || tel.vaRuns || null;
+    const vaRunsBadge = vaRunsObj
+      ? `VA: Free ${Number(vaRunsObj.free) || 0}/${Number(vaRunsObj.freeLimit ?? 2) || 2} | KNB ${Number(vaRunsObj.paid) || 0}/${Number(vaRunsObj.paidLimit ?? 2) || 2}`
+      : `MP:${freeTxt} Mua:${paidTxt}`;
     const vac = typeof sn.chests === 'number' ? sn.chests : (Number(tel.vuotAiChests) || 0);
     const vak = typeof sn.keys === 'number' ? sn.keys : (Number(tel.vuotAiKeys) || 0);
     const ttch = typeof sn.souls === 'number' ? sn.souls : (Number(tel.vuotAiSouls) || 0);
@@ -2300,7 +2431,7 @@ function computeVuotAiViewData() {
     return {
       acc: a,
       badgeHtml: `${statusBadge} · ${locBadge}`,
-      statsText: `❤️ ${hpTxt} · ${goldV.toLocaleString('vi-VN')}v · ${knb.toLocaleString('vi-VN')} KNB · MP:${freeTxt} Mua:${paidTxt} · Rương:${vac} Chìa:${vak} Hồn:${ttch}`,
+      statsText: `❤️ ${hpTxt} · ${goldV.toLocaleString('vi-VN')}v · ${knb.toLocaleString('vi-VN')} KNB · ${vaRunsBadge} · Rương:${vac} Chìa:${vak} Hồn:${ttch}`,
       joinErrTxt
     };
   });
