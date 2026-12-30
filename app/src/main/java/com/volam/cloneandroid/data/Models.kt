@@ -269,6 +269,17 @@ data class AutoConfig(
         val nextDtSchedTime = if (Regex("^([01]\\d|2[0-3]):([0-5]\\d)$").matches(rawDtSchedTime)) rawDtSchedTime else "08:00"
         val nextDoQuestHelper = if (rawDtSchedEn) false else (if (patch.has("doQuestHelper")) patch.optBoolean("doQuestHelper", doQuestHelper) else doQuestHelper)
         val nextDt = if (rawDtSchedEn) false else (if (patch.has("dt")) patch.optBoolean("dt", dt) else dt)
+        val patchAfterMode = if (patch.has("afterDailyMode")) patch.optString("afterDailyMode", afterDailyMode) else afterDailyMode
+        val patchThap = if (patch.has("thap")) patch.optBoolean("thap", thap) else thap
+        val explicitFarmSwitch = patch.has("afterDailyMode") && patch.optString("afterDailyMode") == "farm" && !(patch.has("thap") && patch.optBoolean("thap", false))
+        val wantTowerMode = !explicitFarmSwitch && (
+            (patch.has("afterDailyMode") && patch.optString("afterDailyMode") == "tower") ||
+            patchAfterMode == "tower" ||
+            patchThap
+        )
+        val nextAfterDailyMode = if (wantTowerMode) "tower" else "farm"
+        val nextThap = wantTowerMode
+        val nextAfterDailyFarm = !wantTowerMode
         return copy(
             on = if (patch.has("on")) patch.optBoolean("on", on) else on,
             theGiaoDich = nextTgd,
@@ -290,9 +301,9 @@ data class AutoConfig(
             pb = if (patch.has("pb")) patch.optBoolean("pb", pb) else pb,
             wb = if (patch.has("wb")) patch.optBoolean("wb", wb) else wb,
             afterDailyEnabled = if (patch.has("afterDailyEnabled")) patch.optBoolean("afterDailyEnabled", afterDailyEnabled) else afterDailyEnabled,
-            afterDailyFarm = if (patch.has("afterDailyFarm")) patch.optBoolean("afterDailyFarm", afterDailyFarm) else afterDailyFarm,
+            afterDailyFarm = nextAfterDailyFarm,
             farmMap = nextFarmMap,
-            thap = if (patch.has("thap")) patch.optBoolean("thap", thap) else thap,
+            thap = nextThap,
             thapAfterMode = normalizeTowerMode(if (patch.has("thapAfterMode")) patch.optString("thapAfterMode", thapAfterMode) else thapAfterMode),
             thapNeDon = if (patch.has("thapNeDon")) patch.optBoolean("thapNeDon", thapNeDon) else thapNeDon,
             thapNeDonStyle = if (patch.has("thapNeDonStyle")) patch.optString("thapNeDonStyle", thapNeDonStyle) else thapNeDonStyle,
@@ -369,7 +380,7 @@ data class AutoConfig(
             evChristmasContribute = if (patch.has("evChristmasContribute")) patch.optBoolean("evChristmasContribute", evChristmasContribute) else evChristmasContribute,
             evChristmasContributeTarget = (if (patch.has("evChristmasContributeTarget")) patch.optInt("evChristmasContributeTarget", evChristmasContributeTarget) else evChristmasContributeTarget).coerceIn(0, 770),
             evSeasonalExchange = if (patch.has("evSeasonalExchange")) patch.optBoolean("evSeasonalExchange", evSeasonalExchange) else evSeasonalExchange,
-            afterDailyMode = if (patch.has("afterDailyMode")) patch.optString("afterDailyMode", afterDailyMode) else afterDailyMode,
+            afterDailyMode = nextAfterDailyMode,
             farmZone = if (patch.has("farmZone")) patch.optInt("farmZone", farmZone).coerceAtLeast(0) else farmZone,
             farmAlt = if (patch.has("farmAlt")) patch.optInt("farmAlt", farmAlt).coerceAtLeast(0) else farmAlt,
             mainSkillName = if (patch.has("mainSkillName")) patch.optString("mainSkillName", mainSkillName).trim() else mainSkillName,

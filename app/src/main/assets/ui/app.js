@@ -547,7 +547,7 @@ function buildActivitySummary(acc) {
   const tel = rt.telemetry || {};
   const vnDate = state.queueSummary?.vnDate || '';
   const isDoneToday = Boolean(vnDate && acc.dailyProgress?.farmDoneDate === vnDate);
-  const wantsTower = Boolean(acc.autoConfig?.thapNeDon || (acc.autoConfig?.afterDailyEnabled && acc.autoConfig?.thap && !acc.autoConfig?.afterDailyFarm));
+  const wantsTower = Boolean(acc.autoConfig?.thapNeDon || acc.autoConfig?.afterDailyMode === 'tower' || (acc.autoConfig?.afterDailyEnabled && acc.autoConfig?.thap && !acc.autoConfig?.afterDailyFarm));
 
   const tags = [];
   if (rt.proxyDead) tags.push(`<span class="badge-mini err">🚫 Proxy</span>`);

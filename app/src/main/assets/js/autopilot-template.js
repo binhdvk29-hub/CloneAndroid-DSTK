@@ -408,6 +408,7 @@
     towerStuckUntil: 0,
     towerStuckLvl: 0,
     towerStuckReason: '',
+    gbUnknownSince: 0,
     farmBench: null,
     lastMapCheckAt: 0,
     lastLeaveTownAt: 0,
@@ -1057,10 +1058,29 @@
   }
 
   function wantHuntFieldGoldBoss(live, ap) {
-    if (!ap || ap.doFieldGoldBoss === false) return false;
-    if ((Number(live?.lvl) || 0) < 90) return false;
+    if (!ap || ap.doFieldGoldBoss === false || (Number(live?.lvl) || 0) < 90) {
+      state.gbUnknownSince = 0;
+      return false;
+    }
     const gb = live?.goldBoss;
-    if (gb && (gb.done || gb.wait === 'new' || gb.wait === 'weak')) return false;
+    if (gb && (gb.done || gb.wait === 'new' || gb.wait === 'weak')) {
+      state.gbUnknownSince = 0;
+      return false;
+    }
+    if (gb && gb.known) {
+      state.gbUnknownSince = 0;
+      return true;
+    }
+    if (state.gbUnknownSince > 0 && Date.now() - state.gbUnknownSince >= 45000) {
+      return false;
+    }
+    const onFieldNow = Boolean(
+      live && !live.town && !live.inTower && !live.inDg && !live.inSat &&
+      !live.dead && !live.inWorldBossArena && !live.inVuotAi && !live.inBattlefield
+    );
+    if (onFieldNow && !state.gbUnknownSince) {
+      state.gbUnknownSince = Date.now();
+    }
     return true;
   }
 
@@ -3108,7 +3128,7 @@
           !live?.town &&
           !isInCombatInstance(live) &&
           !isGameTxBusy() &&
-          !overlayBusy &&
+          (now - (state.lastHumanAt || 0)) >= 4000 &&
           now - (state.lastQuestExtraActAt || 0) >= 4000;
         if (live.lb > 0 && live.lbOk && typeof actions?.startAssassin === 'function') {
           if (canDirectExtra) {
@@ -3283,6 +3303,8 @@
               const etRes = actionsTower.enterTower();
               if (etRes && etRes.ok) {
                 setAction('Chuyển chế độ: Leo Tháp');
+              } else if (etRes && !etRes.ok) {
+                setAction(`Chờ vào Tháp (${etRes.reason || 'busy'})`);
               }
             } else if (!overlayBusy) {
               state.lastModeSwitchAt = now;
@@ -3439,7 +3461,8 @@
           return;
         }
         const isSmartMap = Boolean(ap.farmSmartMap) || ap.farmMap === '__SMART__';
-        const isAutoLevel = !isSmartMap && (Boolean(ap.farmAutoByLevel) || ap.farmMap === '__AUTO__');
+        const forceGbMapFix = Boolean(ap.doFieldGoldBoss !== false && live?.goldBoss?.wait === 'map');
+        const isAutoLevel = !isSmartMap && (Boolean(ap.farmAutoByLevel) || ap.farmMap === '__AUTO__' || forceGbMapFix);
         const curLvl = Math.max(1, Number(live?.lvl) || Number(save?.lvl) || 1);
         const baseZone = Math.min(19, Math.floor(curLvl / 10));
         const isDeadNow = Boolean(live?.dead);
@@ -3492,7 +3515,10 @@
                 state.lastMapCheckAt = now;
                 const actions = window.__VLM_GAME_ACTIONS__;
                 if (actions && typeof actions.selectZone === 'function') {
-                  actions.selectZone(curBenchZ, 0, false);
+                  const szRes = actions.selectZone(curBenchZ, 0, false);
+                  if (szRes && szRes.ok === false) {
+                    b.dead[b.idx] = true;
+                  }
                 } else if (!overlayBusy) {
                   await withStealth(() => selectFarmMap(curBenchZ, 0)).catch(() => {});
                 }
@@ -3609,7 +3635,7 @@
           (Number(live.alt) || 0) === wantAlt;
         if (alreadyOnMap) {
           state.lastMapCheckAt = now;
-          setAction(`Đang Luyện công (${mapLabel})`);
+          setAction(`Đang Luyện công (${mapLabel})${cdSuffix}`);
         } else if (now - state.lastMapCheckAt > 60 * 1000) {
           state.lastMapCheckAt = now;
           const actions = window.__VLM_GAME_ACTIONS__;
@@ -3618,14 +3644,14 @@
             const res = actions.selectZone(wantZone, wantAlt, false);
             if (res && res.ok) {
               switched = true;
-              setAction(`Đang Luyện công (${mapLabel})`);
+              setAction(`Đang Luyện công (${mapLabel})${cdSuffix}`);
             }
           }
           if (!switched && !overlayBusy) {
             await withStealth(() => selectFarmMap(wantZone, wantAlt));
           }
         } else {
-          setAction(`Đang Luyện công (${mapLabel})`);
+          setAction(`Đang Luyện công (${mapLabel})${cdSuffix}`);
         }
       }
     } catch (err) {
@@ -4457,8 +4483,10 @@
     }
     if (typeof c.autoRewards === 'boolean') out.autoRewards = c.autoRewards;
     else if (typeof c.dungDaiHongBao === 'boolean') out.autoRewards = c.dungDaiHongBao;
-    if (typeof c.afterDailyMode === 'string' && (c.afterDailyMode === 'farm' || c.afterDailyMode === 'tower')) {
-      out.afterDailyMode = c.afterDailyMode;
+    if (c.afterDailyMode === 'tower' || (c.thap === true && c.afterDailyFarm !== true)) {
+      out.afterDailyMode = 'tower';
+    } else if (c.afterDailyMode === 'farm') {
+      out.afterDailyMode = 'farm';
     } else if (c.thap === true) {
       out.afterDailyMode = 'tower';
     } else {

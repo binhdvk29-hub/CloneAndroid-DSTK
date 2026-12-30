@@ -29,7 +29,7 @@ const val TOWER_SLOW_COOLDOWN_MS = 10 * 60_000L
 
 fun accountWantsTower(account: AccountRecord?): Boolean {
     val ac = account?.autoConfig ?: return false
-    return ac.thapNeDon || (ac.afterDailyEnabled && ac.thap && !ac.afterDailyFarm)
+    return ac.thapNeDon || ac.afterDailyMode == "tower" || (ac.afterDailyEnabled && ac.thap && !ac.afterDailyFarm)
 }
 
 fun accountNeedsPhase1Daily(account: AccountRecord?, vnDate: String): Boolean {
@@ -484,7 +484,7 @@ fun evaluateAccountFarmDone(
 ): FarmDoneEval {
     val wantsTower = accountWantsTower(account)
     val onlyTower = account.autoConfig.thapNeDon
-    val afterTower = !onlyTower && account.autoConfig.afterDailyEnabled && account.autoConfig.thap && !account.autoConfig.afterDailyFarm
+    val afterTower = !onlyTower && (account.autoConfig.afterDailyMode == "tower" || (account.autoConfig.afterDailyEnabled && account.autoConfig.thap && !account.autoConfig.afterDailyFarm))
     val towerDonePersisted = account.dailyProgress.towerDoneDate == vnDate
 
     if (account.dailyProgress.farmDoneDate.isNotEmpty() && account.dailyProgress.farmDoneDate == vnDate) {
