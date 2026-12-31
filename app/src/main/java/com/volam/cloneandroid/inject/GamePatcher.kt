@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p77"
+    private const val PATCHER_CACHE_VER = "p78"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -4192,6 +4192,24 @@ window.__VLM_VUOT_AI__ = {
   _enterRoom: async function (url, baseBody, pay) {
     this.leaveInstances();
     window.__VLM_VA_HOLD_UNTIL__ = Date.now() + 180000;
+    const isTxBlocked = () => Boolean(
+      (typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+      (typeof localRewardPending === "function" && localRewardPending()) ||
+      (typeof window !== "undefined" && window.localGameStorage && window.localGameStorage.frozen) ||
+      (typeof document !== "undefined" && document.getElementById && document.getElementById("localRewardRetry"))
+    );
+    if (isTxBlocked()) {
+      if (typeof setTimeout === "function") {
+        const deadline = Date.now() + 6000;
+        while (Date.now() < deadline && isTxBlocked()) {
+          if (typeof document !== "undefined" && document.getElementById && document.getElementById("localRewardRetry")) break;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+      if (isTxBlocked()) {
+        return { ok: false, code: "REWARD_BUSY", error: "reward_busy" };
+      }
+    }
     if (!pay) {
       return this._post(url, baseBody, false);
     }

@@ -6257,9 +6257,16 @@ class CoordinatorService : Service() {
         for (id in others) {
             var joined = false
             var lastErr = "unknown"
-            for (attempt in 1..3) {
-                delay(if (attempt == 1) 450L + kotlin.random.Random.nextLong(350L) else 900L)
-                val jr = sendVuotAiOp(id, "joinRoom", JSONObject().put("code", code).put("pay", pay), 35_000L)
+            for (attempt in 1..2) {
+                if (attempt > 1) {
+                    val preSnap = try { sendVuotAiOp(id, "snapshot", JSONObject(), 6_000L) } catch (_: Throwable) { null }
+                    if (isMemberInRoom(preSnap, code)) {
+                        joined = true
+                        break
+                    }
+                }
+                delay(if (attempt == 1) 1200L + kotlin.random.Random.nextLong(300L) else 1500L)
+                val jr = sendVuotAiOp(id, "joinRoom", JSONObject().put("code", code).put("pay", pay), 18_000L)
                 val errStr = jr.optString("error", jr.optJSONObject("data")?.optString("error", "") ?: "")
                 if (jr.optBoolean("ok", false) || Regex("already|đã ở trong phòng|already_in_room", RegexOption.IGNORE_CASE).containsMatchIn(errStr)) {
                     if (jr.optBoolean("usedPay", false)) anyUsedPay = true
