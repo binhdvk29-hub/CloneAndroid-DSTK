@@ -203,6 +203,7 @@ open class BaseSlotWorkerService : Service() {
                                 mainHandler.post {
                                     if (session.isActive) {
                                         session.webView?.let { wv -> applyRendererPriority(session, wv) }
+                                        applyRenderMode(session, session.activeVisible, session.fpsMs, session.lightCanvas, 0)
                                     }
                                 }
                             }
@@ -331,7 +332,27 @@ open class BaseSlotWorkerService : Service() {
                 sess.autoInstalled = false
                 sess.loadingSince = now
                 sess.lastReloadAt = now
-                sess.webView?.reload()
+                val wv = sess.webView
+                if (wv != null) {
+                    val reloaded = java.util.concurrent.atomic.AtomicBoolean(false)
+                    val doReload = Runnable {
+                        if (reloaded.compareAndSet(false, true) && sess.isActive && sess.webView === wv) {
+                            try { wv.reload() } catch (_: Throwable) {}
+                        }
+                    }
+                    mainHandler.postDelayed(doReload, 450L)
+                    try {
+                        wv.evaluateJavascript(
+                            "(function(){try{var b=document.getElementById('localRewardRetry')||((document.body&&document.body.innerText)||'').indexOf('Giao dịch chưa xác nhận')>=0||(window.localGameStorage&&window.localGameStorage.frozen);if(b){var ks=[];for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&(k.indexOf('vltk_reward_pending:')===0||k.indexOf('vltk_christmas_pending:')===0))ks.push(k);}for(var j=0;j<ks.length;j++)localStorage.removeItem(ks[j]);}}catch(e){}return 1;})();"
+                        ) {
+                            mainHandler.removeCallbacks(doReload)
+                            doReload.run()
+                        }
+                    } catch (_: Throwable) {
+                        mainHandler.removeCallbacks(doReload)
+                        doReload.run()
+                    }
+                }
                 sendBridgeLog(sess, "🔄 [${sess.username}] Đã tải lại tab theo yêu cầu")
             }
             SlotProtocol.CMD_SEND_GOLD_MAIL -> {
@@ -1576,8 +1597,9 @@ open class BaseSlotWorkerService : Service() {
         try {
             applyRendererPriority(sess, wv)
             if (activeVisible) wv.onResume()
+            val effectiveFpsMs = if (!activeVisible && sess.isProtectedBattle()) minOf(sess.fpsMs, 100) else sess.fpsMs
             wv.evaluateJavascript(
-                "try{window.__pcSetRenderMode&&window.__pcSetRenderMode($activeVisible,${sess.fpsMs},$lightCanvas,$paneWidthDp);}catch(e){}",
+                "try{window.__pcSetRenderMode&&window.__pcSetRenderMode($activeVisible,$effectiveFpsMs,$lightCanvas,$paneWidthDp);}catch(e){}",
                 null
             )
         } catch (_: Throwable) {}

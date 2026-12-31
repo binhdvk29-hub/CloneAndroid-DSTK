@@ -5995,13 +5995,18 @@ class CoordinatorService : Service() {
             var sawLobby = vuotAiPhase == "lobby"
             var sawActive = vuotAiPhase == "active"
             var peakStage = 0
+            var consecutiveIdle = 0
             while (vuotAiRunning) {
                 delay(3500L)
                 if (!vuotAiRunning) break
                 val st = try { refreshVuotAiState() } catch (_: Exception) { null }
                 val ph = st?.optString("phase", "idle") ?: "idle"
+                val anyTelInVa = vuotAiMemberIds.any { id ->
+                    workers[id]?.telemetry?.optBoolean("inVuotAi", false) == true
+                }
                 if (ph == "lobby") {
                     sawLobby = true
+                    consecutiveIdle = 0
                     val codeNow = vuotAiCode
                     if (codeNow.isNotEmpty()) {
                         val nowRejoin = System.currentTimeMillis()
@@ -6020,11 +6025,14 @@ class CoordinatorService : Service() {
                             } catch (_: Throwable) {}
                         }
                     }
-                } else if (ph == "active") {
+                } else if (ph == "active" || anyTelInVa) {
                     sawActive = true
+                    consecutiveIdle = 0
                     peakStage = maxOf(peakStage, st?.optInt("stage", 0) ?: 0)
+                } else {
+                    consecutiveIdle++
                 }
-                if (!sawActive && sawLobby && ph == "idle") {
+                if (!sawActive && sawLobby && ph == "idle" && !anyTelInVa && consecutiveIdle >= 4) {
                     val oldMemberIds = vuotAiMemberIds
                     for (id in oldMemberIds) sendVuotAiOp(id, "clearHold", JSONObject(), 5_000L)
                     vuotAiRunning = false
@@ -6041,7 +6049,7 @@ class CoordinatorService : Service() {
                     emitState()
                     break
                 }
-                if ((sawActive && ph == "idle") || System.currentTimeMillis() - startedAt > 18 * 60_000L) {
+                if ((sawActive && ph == "idle" && !anyTelInVa && consecutiveIdle >= 4) || System.currentTimeMillis() - startedAt > 18 * 60_000L) {
                     finishVuotAiRun(peakStage)
                     break
                 }

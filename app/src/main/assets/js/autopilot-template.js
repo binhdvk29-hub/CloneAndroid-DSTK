@@ -1424,9 +1424,20 @@
     };
 
     if (blocker.isDeadlock) {
-      if (protectedBattle) {
+      if (protectedBattle && (state.rewardRetryClicks < 3 || elapsed < 20000)) {
         state.rewardBlockerWarn = 'Đang trong VA/Boss HK — tạm hoãn reload khóa giao dịch';
         setAction(state.rewardBlockerWarn);
+      } else if (protectedBattle) {
+        if (!(await checkServerHealthy())) {
+          state.rewardBlockerWarn = 'Máy chủ đang 502/bảo trì — giữ tab chờ kết nối lại...';
+          setAction(state.rewardBlockerWarn);
+          return true;
+        }
+        clearStaleRewardPendingKeys();
+        recordReload();
+        setAction('Khóa giao dịch kẹt sau 3/3 lần thử trong VA — tự dọn & tải lại tab...');
+        try { location.reload(); } catch (_) {}
+        return true;
       } else {
         const backoffMs = cnt === 0 ? 6000 : (cnt === 1 ? 15000 : 30000);
         const sinceLastRel = lastRelAt ? (now - lastRelAt) : backoffMs;

@@ -2376,5 +2376,11 @@ class ShiftSchedulerAndStoreTest {
         val coordKt = File("src/main/java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
         assertTrue(coordKt.contains("lastErrorRecoveryAt"))
         assertTrue(coordKt.contains("vaLastAutoRejoinAt"))
+        assertTrue(coordKt.contains("consecutiveIdle >= 4"))
+        assertTrue(coordKt.contains("vltk_reward_pending:") || workerKt.contains("vltk_reward_pending:"))
+        assertTrue(workerKt.contains("minOf(sess.fpsMs, 100)"))
+
+        val apTpl = File("src/main/assets/js/autopilot-template.js").readText(Charsets.UTF_8)
+        assertTrue(apTpl.contains("if (protectedBattle && (state.rewardRetryClicks < 3 || elapsed < 20000))"))
     }
 }
