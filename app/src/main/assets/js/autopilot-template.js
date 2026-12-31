@@ -1690,13 +1690,20 @@
         }
         const br = await bridge.buy();
         if (!br || !br.ok) {
-          state.towerEaseNextAt = now + (br && br.reason === 'busy' ? 10000 : 10 * 60000);
+          const reason = (br && br.reason) || 'không rõ';
+          if (reason === 'busy') {
+            state.towerEaseNextAt = now + 10000;
+          } else {
+            state.towerEaseNextAt = now + 60000;
+            log(`⚠️ Mua LB Hồi Tháp chưa thành công (${reason}), thử lại sau 60s`);
+          }
           return false;
         }
         log(`🎫 Đã mua 1 Lệnh Bài Hồi Tháp (-${st.kim} KNB)`);
         await sleep(350);
         st = await bridge.getStatus(true);
         if (!st || !st.ok || st.tokens <= 0) {
+          log(`⚠️ Chưa thấy LB Hồi Tháp trong túi sau khi mua, thử lại sau 60s`);
           state.towerEaseNextAt = now + 60000;
           return false;
         }
@@ -1725,10 +1732,17 @@
           setAction(`Đã dùng LB Hồi Tháp (${ur.from}–${ur.to})`);
           return true;
         }
-        state.towerEaseNextAt = now + (ur && ur.reason === 'busy' ? 10000 : 60000);
+        const urReason = (ur && ur.reason) || 'không rõ';
+        if (urReason === 'busy') {
+          state.towerEaseNextAt = now + 10000;
+        } else {
+          state.towerEaseNextAt = now + 60000;
+          log(`⚠️ Dùng LB Hồi Tháp chưa thành công (${urReason}), thử lại sau 60s`);
+        }
       }
       return false;
-    } catch (_) {
+    } catch (e) {
+      log(`⚠️ Lỗi xử lý LB Hồi Tháp: ${(e && e.message) || e}`);
       state.towerEaseNextAt = now + 60000;
       return false;
     } finally {

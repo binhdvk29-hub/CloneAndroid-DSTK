@@ -1201,7 +1201,7 @@ class ShiftSchedulerAndStoreTest {
             File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt")
         ).first { it.exists() }.readText(Charsets.UTF_8)
         assertTrue(gpFile.contains("const recentlyHit = safe(") && gpFile.contains("recentlyHit: recentlyHit"))
-        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p76\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
+        assertTrue(gpFile.contains("PATCHER_CACHE_VER = \"p77\"") && gpFile.contains("I[o.fac].key || I[o.fac].n") && gpFile.contains("T[ms.id].n || T[ms.id].name") && gpFile.contains("name: charName") && gpFile.contains("lvl: Number(o.lvl) || 0"))
         assertTrue(tpl.contains("live?.inWorldBossArena") && tpl.contains("live?.inBattlefield") && tpl.contains("inBossDom") && tpl.contains("if (live?.recentlyHit)"))
         assertTrue(tpl.contains("st && st.mainSkillName") && !tpl.contains("state.config.autopilot.mainSkillName"))
         assertTrue(uiJs.contains("function isBogusSectCharName(") && uiJs.contains("phai|giao|bang|mon"))
@@ -1469,14 +1469,14 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(workerSrc.contains("if (protectedBattle || telemetryFresh)"))
             assertTrue(workerSrc.contains("session.vaPreparing = d.optBoolean(\"vaPreparing\", false)"))
             assertTrue(workerSrc.contains("session.inWorldBossArena = d.optBoolean(\"inWorldBossArena\", false)"))
-            assertTrue(workerSrc.contains("if (sess.activeVisible || sess.isProtectedBattle())"))
+            assertTrue(workerSrc.contains("if (sess.activeVisible || sess.isProtectedBattle() || sess.currentStatus == \"RUNNING\")"))
             assertTrue(workerSrc.contains("if (op == \"openRoom\" || op == \"joinRoom\") 32_000L else 25_000L"))
 
             val gpSrc = listOf(
                 File("app/src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt"),
                 File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt")
             ).first { it.exists() }.readText(Charsets.UTF_8)
-            assertTrue(gpSrc.contains("PATCHER_CACHE_VER = \"p76\""))
+            assertTrue(gpSrc.contains("PATCHER_CACHE_VER = \"p77\""))
             assertTrue(gpSrc.contains("localTownCombatTokens.has(itemKey)"))
             assertTrue(gpSrc.contains("localEquipmentJobs.size > 0"))
             assertTrue(gpSrc.contains("document.getElementById(\"bBack\")"))
@@ -1618,7 +1618,7 @@ class ShiftSchedulerAndStoreTest {
             assertTrue(gpKtSrc.contains("function __vlmVuotAiCombatStep"))
             assertTrue(gpKtSrc.contains("function __vlmPickSafeReflectSkill"))
             assertTrue(gpKtSrc.contains("window.__VLM_VUOT_AI__"))
-            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p76\""))
+            assertTrue(gpKtSrc.contains("PATCHER_CACHE_VER = \"p77\""))
             assertTrue(gpKtSrc.contains("__VLM_VA_JUST_RESTORED__") && gpKtSrc.contains("__VLM_TOWN_RUNNER__") && gpKtSrc.contains("claimAllMail: async function"))
             assertTrue(gpKtSrc.contains("canAutoDismount") && gpKtSrc.contains("Ka(false, true)"))
             assertFalse(gpKtSrc.contains("if (!meta.inLobby) window.__VLM_VA_HOLD_UNTIL__ = 0;"))
@@ -1981,7 +1981,7 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(protoKt.contains("CMD_COMMIT_INPUT") && protoKt.contains("KEY_INPUT_TEXT"))
         assertTrue(workerKt.contains("wv.layout(0, 0, 360, 640)") && workerKt.contains("fun commitInputText("))
         assertTrue(jsKt.contains("clientWidth === 0") && jsKt.contains("emitToHost('inputFocus'"))
-        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p76\"") && gpKt.contains("level: Number(o.lvl || o.lv || 0)"))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p77\"") && gpKt.contains("level: Number(o.lvl || o.lv || 0)"))
         assertTrue(mainKt.contains("WindowInsetsCompat.Type.ime()") && mainKt.contains("showNativeInputDialog"))
     }
 
@@ -2046,7 +2046,7 @@ class ShiftSchedulerAndStoreTest {
         val workerKt = File(base, "java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
         val coordKt = File(base, "java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
 
-        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p76\""))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p77\""))
         assertTrue(tplJs.contains("const runTownTx = async") && tplJs.contains("trip.leavingSince"))
         assertTrue(gpKt.contains("rg(\"farm\")") && gpKt.contains("savedPrev: null") && gpKt.contains("releaseTownHold: async function"))
         assertTrue(gpKt.contains("__VLM_TOWN_HOLD_UNTIL__"))
@@ -2153,7 +2153,7 @@ class ShiftSchedulerAndStoreTest {
         val bad = com.volam.cloneandroid.data.VuotAiSettings().mergePatch(JSONObject().put("reflectSkillMode", "999x"))
         assertEquals("auto", bad.reflectSkillMode)
         val gpKt = File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt").readText(Charsets.UTF_8)
-        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p76\""))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p77\""))
         assertTrue(gpKt.contains("window.__VLM_TOWER_EASE__"))
         assertTrue(gpKt.contains("window.__VLM_DAILY_REPORT__") && gpKt.contains("vlm_daily_shards_v1_"))
         val srvKt = File("src/main/java/com/volam/cloneandroid/server/LocalDashboardServer.kt").readText(Charsets.UTF_8)
@@ -2178,7 +2178,7 @@ class ShiftSchedulerAndStoreTest {
     @Test
     fun v2025_vuotAiTxSafetyGuards() {
         val gpKt = File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt").readText(Charsets.UTF_8)
-        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p76\""))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p77\""))
         assertTrue(gpKt.contains("(va && (va.inVa || va.vaPreparing))"))
         assertTrue(gpKt.contains("window.localGameStorage.flush"))
         assertTrue(gpKt.contains("retryPending()"))
@@ -2233,7 +2233,7 @@ class ShiftSchedulerAndStoreTest {
     @Test
     fun v2029_horseSystemTxSafetyAndPolicyGuards() {
         val gpKt = File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt").readText(Charsets.UTF_8)
-        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p76\""))
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p77\""))
         assertTrue(gpKt.contains("_waitHorseTxIdle: async function"))
         assertTrue(gpKt.contains("localEquipmentAutoStable"))
         assertTrue(gpKt.contains("Math.max(0, beforeCnt - afterCnt)"))
@@ -2352,5 +2352,29 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(coordKt.contains("buildVuotAiCfgJson(cfg, id)"))
         val appJs = File("src/main/assets/ui/app.js").readText(Charsets.UTF_8)
         assertTrue(appJs.contains("va-member-reflect-skill"))
+    }
+
+    @Test
+    fun v2039_stabilitySoloRoomAndTowerEaseGuards() {
+        val gpKt = File("src/main/java/com/volam/cloneandroid/inject/GamePatcher.kt").readText(Charsets.UTF_8)
+        assertTrue(gpKt.contains("PATCHER_CACHE_VER = \"p77\""))
+        assertTrue(gpKt.contains("const room = (_rawRoom && _rawRoom.solo !== true) ? _rawRoom : null;"))
+        assertTrue(gpKt.contains("setTimeout(r, 500)"))
+        assertTrue(gpKt.contains("await towerEase.load(true)"))
+        assertTrue(gpKt.contains("rebirthAura = c => {\\n    if (window.__VLM_SKIP_DRAW__) return;"))
+        assertTrue(gpKt.contains("!window.__VLM_SKIP_DRAW__ && rebirthAura(n);"))
+
+        val workerKt = File("src/main/java/com/volam/cloneandroid/worker/BaseSlotWorkerService.kt").readText(Charsets.UTF_8)
+        assertTrue(workerKt.contains("sess.currentStatus == \"RUNNING\""))
+        assertTrue(workerKt.contains("RENDERER_PRIORITY_IMPORTANT"))
+        assertTrue(workerKt.contains("protectedUntil"))
+
+        val appKt = File("src/main/java/com/volam/cloneandroid/CloneAndroidApp.kt").readText(Charsets.UTF_8)
+        assertTrue(appKt.contains("setDefaultUncaughtExceptionHandler"))
+        assertTrue(appKt.contains("crash.log"))
+
+        val coordKt = File("src/main/java/com/volam/cloneandroid/core/CoordinatorService.kt").readText(Charsets.UTF_8)
+        assertTrue(coordKt.contains("lastErrorRecoveryAt"))
+        assertTrue(coordKt.contains("vaLastAutoRejoinAt"))
     }
 }

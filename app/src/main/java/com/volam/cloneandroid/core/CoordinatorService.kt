@@ -558,6 +558,11 @@ class CoordinatorService : Service() {
 
     private val staggerLastByGroup = ConcurrentHashMap<String, Long>()
     private val recipientLastMailAt = ConcurrentHashMap<String, Pair<Long, Long>>()
+    private val errorRetryCount = ConcurrentHashMap<String, Int>()
+    private val errorNextRetryAt = ConcurrentHashMap<String, Long>()
+    private val runningSinceAt = ConcurrentHashMap<String, Long>()
+    private val vaLastAutoRejoinAt = ConcurrentHashMap<String, Long>()
+    private var lastErrorRecoveryAt: Long = 0L
     private var lastGlobalStaggerAt: Long = 0L
     private val staggerMutex = Any()
 
@@ -2719,7 +2724,12 @@ class CoordinatorService : Service() {
                         putString(SlotProtocol.KEY_ACCOUNT_ID, acc.id)
                     }
                 }
-                messenger.send(m)
+                try {
+                    messenger.send(m)
+                } catch (_: Throwable) {
+                    pendingReplies.remove(reqId)
+                    return JSONObject().put("charName", acc.charName).put("synced", false)
+                }
                 val res = withTimeoutOrNull(11_000L) { def.await() }
                 val found = res?.getString(SlotProtocol.KEY_CHAR_NAME, "") ?: ""
                 if (found.isNotEmpty()) {
@@ -3124,6 +3134,42 @@ class CoordinatorService : Service() {
                         logMsg(rt.accountId, "⚠️ Màn hình Xem bị hệ thống đóng khi ẩn app → tự động khôi phục chế độ ngầm!", "warn")
                         onInspectClosed(rt.accountId, null, rt.wasRunningBeforeInspect)
                     }
+                }
+            }
+            // Persistent 15s recovery watchdog for enabled accounts stuck in ERROR / SLOT_ERROR
+            if (now - lastErrorRecoveryAt >= 15_000L) {
+                lastErrorRecoveryAt = now
+                var restartedThisTick = 0
+                for (acc in store.listAccounts()) {
+                    if (!acc.enabled) continue
+                    val rt = workers[acc.id] ?: continue
+                    if (rt.status == "RUNNING") {
+                        val rSince = runningSinceAt.getOrPut(acc.id) { now }
+                        if (now - rSince > 60_000L) {
+                            errorRetryCount.remove(acc.id)
+                            errorNextRetryAt.remove(acc.id)
+                        }
+                        continue
+                    }
+                    runningSinceAt.remove(acc.id)
+                    if (rt.status != "ERROR") continue
+                    if (rt.manualPaused || manualPausedIds.contains(acc.id) || rt.finishingOut) continue
+                    if (restartedThisTick >= 2) continue
+                    val nextAt = errorNextRetryAt[acc.id] ?: 0L
+                    if (now < nextAt) continue
+                    val attempt = (errorRetryCount[acc.id] ?: 0) + 1
+                    val backoffMs = when {
+                        attempt <= 1 -> 10_000L
+                        attempt == 2 -> 20_000L
+                        else -> 40_000L
+                    }
+                    errorRetryCount[acc.id] = attempt
+                    errorNextRetryAt[acc.id] = now + backoffMs
+                    restartedThisTick++
+                    logMsg(acc.id, "🔄 Watchdog tự phục hồi acc lỗi (${rt.phase}, lần $attempt, backoff ${backoffMs / 1000}s)...", "warn")
+                    try {
+                        startAccount(acc.id, bypassStagger = true)
+                    } catch (_: Throwable) {}
                 }
             }
             for (acc in store.listAccounts()) {
@@ -5956,6 +6002,24 @@ class CoordinatorService : Service() {
                 val ph = st?.optString("phase", "idle") ?: "idle"
                 if (ph == "lobby") {
                     sawLobby = true
+                    val codeNow = vuotAiCode
+                    if (codeNow.isNotEmpty()) {
+                        val nowRejoin = System.currentTimeMillis()
+                        val payNow = vuotAiPay
+                        for (id in vuotAiMemberIds) {
+                            val rt = workers[id] ?: continue
+                            if (rt.status != "RUNNING") continue
+                            val sn = vuotAiSnapshots[id]
+                            if (isMemberInRoom(sn, codeNow)) continue
+                            val lastAt = vaLastAutoRejoinAt[id] ?: 0L
+                            if (nowRejoin - lastAt < 12_000L) continue
+                            vaLastAutoRejoinAt[id] = nowRejoin
+                            logMsg(id, "🔁 Tự gọi lại vào phòng VA #$codeNow sau khi phục hồi kết nối...", "info")
+                            try {
+                                sendVuotAiOp(id, "joinRoom", JSONObject().put("code", codeNow).put("pay", payNow), 20_000L)
+                            } catch (_: Throwable) {}
+                        }
+                    }
                 } else if (ph == "active") {
                     sawActive = true
                     peakStage = maxOf(peakStage, st?.optInt("stage", 0) ?: 0)

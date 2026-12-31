@@ -145,6 +145,8 @@ open class BaseSlotWorkerService : Service() {
         var isActive: Boolean = false
         var pollBusy: Boolean = false
         var transferBusy: Boolean = false
+        @Volatile
+        var protectedUntil: Long = 0L
 
         fun isInBossHkWindow(nowMs: Long = System.currentTimeMillis()): Boolean {
             val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Ho_Chi_Minh"))
@@ -156,7 +158,7 @@ open class BaseSlotWorkerService : Service() {
         }
 
         fun isProtectedBattle(nowMs: Long = System.currentTimeMillis()): Boolean =
-            inVuotAi || vaPreparing || inWorldBossArena || isInBossHkWindow(nowMs)
+            inVuotAi || vaPreparing || inWorldBossArena || nowMs < protectedUntil || isInBossHkWindow(nowMs)
 
         val pollRunnable: Runnable = object : Runnable {
             override fun run() {
@@ -495,7 +497,7 @@ open class BaseSlotWorkerService : Service() {
     private fun applyRendererPriority(sess: AccountSession, wv: WebView) {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             try {
-                if (sess.activeVisible || sess.isProtectedBattle()) {
+                if (sess.activeVisible || sess.isProtectedBattle() || sess.currentStatus == "RUNNING") {
                     wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                 } else {
                     wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false)
@@ -760,11 +762,14 @@ open class BaseSlotWorkerService : Service() {
                 sess.autoInstalled = false
                 try { view?.destroy() } catch (_: Throwable) {}
                 if (!sess.isActive) return true
+                // Preserve protectedUntil across renderer crash recovery so recreated WebView stays high priority
+                val preservedProtect = sess.protectedUntil
                 sess.renderCrashAttempts++
                 val delayMs = (1500L + (sess.renderCrashAttempts - 1) * 1200L + sess.tabIndex * 350L).coerceAtMost(10_000L)
                 sendBridgeLog(sess, "⚠️ [${sess.username}] Renderer bị thu hồi RAM (lần ${sess.renderCrashAttempts}) — tự phục hồi tab sau ${delayMs / 1000.0}s...")
                 mainHandler.postDelayed({
                     if (sess.isActive && sess.webView == null) {
+                        sess.protectedUntil = maxOf(sess.protectedUntil, preservedProtect)
                         createAndLoadWebView(sess)
                     }
                 }, delayMs)
@@ -1331,6 +1336,10 @@ open class BaseSlotWorkerService : Service() {
                 putString(SlotProtocol.KEY_PAYLOAD, """{"ok":false,"error":"offline"}""")
             })
             return
+        }
+        if (op in setOf("openRoom", "joinRoom", "leaveInstances", "setCfg")) {
+            sess.protectedUntil = maxOf(sess.protectedUntil, System.currentTimeMillis() + 5 * 60_000L)
+            sess.webView?.let { applyRendererPriority(sess, it) }
         }
         val payloadObj = try { JSONObject(rawPayload) } catch (_: Exception) { JSONObject() }
         val jsExpr = when (op) {

@@ -14,7 +14,7 @@ object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 90_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p76"
+    private const val PATCHER_CACHE_VER = "p77"
 
     private class CachedEntry(
         val bytes: ByteArray,
@@ -1013,7 +1013,8 @@ window.__VLM_GAME_STATE__ = {
       (window.localGameLoading && window.localGameLoading.active)
     );
     const isInVaNow = safe(function () {
-      const room = (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") ? vuotAi.room() : null;
+      const _rawRoom = (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") ? vuotAi.room() : null;
+      const room = (_rawRoom && _rawRoom.solo !== true) ? _rawRoom : null;
       if (room && room.phase === "active") return true;
       const b = (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.battle === "function")
         ? worldBossNativeClient.battle() : null;
@@ -1037,7 +1038,8 @@ window.__VLM_GAME_STATE__ = {
       return z ? MapsEngine.isMapAvailable(z.id) !== false : true;
     }, true);
     const vaLive = safe(function () {
-      const room = (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") ? vuotAi.room() : null;
+      const _rawRoom = (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") ? vuotAi.room() : null;
+      const room = (_rawRoom && _rawRoom.solo !== true) ? _rawRoom : null;
       const b = (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.battle === "function")
         ? worldBossNativeClient.battle() : null;
       const wbObj = (b && b.worldBoss) ? b.worldBoss : ((typeof l !== "undefined" && l && l.worldBoss) ? l.worldBoss : null);
@@ -2229,7 +2231,7 @@ window.__VLM_GAME_ACTIONS__ = {
       const lvlOk = o.lvl >= 20 || (typeof Q === "function" && Q().stat && Q().stat.reborn > 0);
       const tpBlocked = Boolean(typeof l !== "undefined" && l && l.town && (l.tpCd || 0) > 0);
       const inBf = Boolean(typeof l !== "undefined" && l && (l.battlefield || l.sat));
-      const inVaNow = Boolean((typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function" && (() => { const rm = vuotAi.room(); return rm && rm.phase === "active"; })()) || (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.battle === "function" && (() => { const b = worldBossNativeClient.battle(); return b && String((b.worldBoss && b.worldBoss.eventId) || "").startsWith("vuotai-"); })()));
+      const inVaNow = Boolean((typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function" && (() => { const rm = vuotAi.room(); return rm && rm.phase === "active" && rm.solo !== true; })()) || (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.battle === "function" && (() => { const b = worldBossNativeClient.battle(); return b && String((b.worldBoss && b.worldBoss.eventId) || "").startsWith("vuotai-"); })()));
       const rwBusy = Boolean(typeof localRewardBusy !== "undefined" && localRewardBusy);
       if (!d2() && !tpBlocked && !inBf && !inVaNow && !rwBusy && lvlOk && r && (r.wbTries | 0) < cap) {
         wu();
@@ -2510,7 +2512,7 @@ window.__VLM_WORLD_BOSS__ = {
       }
     }
     const isVaClient = Boolean(
-      (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function" && (() => { const r = vuotAi.room(); return r && r.phase === "active"; })()) ||
+      (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function" && (() => { const r = vuotAi.room(); return r && r.phase === "active" && r.solo !== true; })()) ||
       (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.battle === "function" && (() => { const b = worldBossNativeClient.battle(); return b && String((b.worldBoss && b.worldBoss.eventId) || "").startsWith("vuotai-"); })()) ||
       (() => { const h = document.getElementById("vuotAiHud"); return h && !h.hidden && h.offsetParent !== null; })()
     );
@@ -2698,7 +2700,8 @@ window.__VLM_WORLD_BOSS__ = {
 
 function __vlmVuotAiMeta() {
   try {
-    const room = (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") ? vuotAi.room() : null;
+    const _rawRoom = (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") ? vuotAi.room() : null;
+    const room = (_rawRoom && _rawRoom.solo !== true) ? _rawRoom : null;
     const b = (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.battle === "function")
       ? worldBossNativeClient.battle() : null;
     const wbObj = (b && b.worldBoss) ? b.worldBoss : ((typeof l !== "undefined" && l && l.worldBoss) ? l.worldBoss : null);
@@ -3879,6 +3882,7 @@ window.__VLM_TOWER_EASE__ = {
     const slot = typeof m0 === "number" ? m0 : (window.localGameSlot | 0);
     try {
       await rwFn("/api/tower-ease/buy", { slot: slot });
+      await new Promise(function (r) { setTimeout(r, 500); });
       const after = await this.getStatus(true);
       const bought = Boolean(after.ok && (after.boughtToday || after.tokens > st.tokens));
       return { ok: bought, reason: bought ? "" : "buy_failed", status: after };
@@ -3918,7 +3922,8 @@ window.__VLM_TOWER_EASE__ = {
       if (!res || res.ok !== true || !Number.isSafeInteger(res.from) || !Number.isSafeInteger(res.to)) {
         return { ok: false, reason: String((res && (res.error || res.message)) || "use_failed") };
       }
-      const after = await this.getStatus(true);
+      try { if (typeof towerEase !== "undefined" && towerEase && typeof towerEase.load === "function") await towerEase.load(true); } catch {}
+      const after = await this.getStatus(false);
       return { ok: true, from: res.from, to: res.to, floors: Number(res.floors) || 500, status: after };
     } catch (e) {
       return { ok: false, reason: String((e && e.message) || e) };
@@ -4088,7 +4093,8 @@ window.__VLM_VUOT_AI__ = {
           if (r.ok) srv = await r.json().catch(() => null);
         }
       } catch {}
-      const room = (srv && srv.room) || meta.room || null;
+      const _rawRoom = (srv && srv.room) || meta.room || null;
+      const room = (_rawRoom && _rawRoom.solo !== true) ? _rawRoom : null;
       const runs = (srv && srv.runs) || null;
       if (runs) {
         const vnDateNow = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
@@ -5692,6 +5698,18 @@ var __vlmRestoreScrolls = function (saved) {
         val drawFnRepl = "var D_ = function (A) {\n  if (window.__VLM_SKIP_DRAW__) return;"
         if (patched.contains(drawFnAnchor)) {
             patched = patched.replace(drawFnAnchor, drawFnRepl)
+        }
+
+        val rebirthAuraDefAnchor = "rebirthAura = c => {"
+        val rebirthAuraDefRepl = "rebirthAura = c => {\n    if (window.__VLM_SKIP_DRAW__) return;"
+        if (patched.contains(rebirthAuraDefAnchor)) {
+            patched = patched.replace(rebirthAuraDefAnchor, rebirthAuraDefRepl)
+        }
+
+        val rebirthAuraCallAnchor = "typeof rebirthAura === \"function\" && rebirthAura(n);"
+        val rebirthAuraCallRepl = "typeof rebirthAura === \"function\" && !window.__VLM_SKIP_DRAW__ && rebirthAura(n);"
+        if (patched.contains(rebirthAuraCallAnchor)) {
+            patched = patched.replace(rebirthAuraCallAnchor, rebirthAuraCallRepl)
         }
 
         val sourceLootAnchor =
