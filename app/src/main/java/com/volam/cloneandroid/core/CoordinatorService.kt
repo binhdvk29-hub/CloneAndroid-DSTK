@@ -3430,7 +3430,7 @@ class CoordinatorService : Service() {
                 return JSONObject().put("ok", true).put("sent", 0).put("exchanged", 0).put("kim", 0).put("reason", "no_pieces")
             }
 
-            val priority = listOf("an_bang", "dong_sat", "dinh_quoc", "thien_hoang", "kim_phong")
+            val priority = listOf("an_bang", "hiep_cot", "nhu_tinh", "dong_sat", "dinh_quoc", "thien_hoang", "kim_phong")
             val namesBySet = mutableMapOf<String, MutableSet<String>>()
             val totalBySet = mutableMapOf<String, Int>()
             for (a in snaps) for (p in a.pieces) {

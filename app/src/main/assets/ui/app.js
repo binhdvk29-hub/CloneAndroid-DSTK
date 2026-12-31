@@ -84,7 +84,7 @@ const EV_GH_GATE_END_MS = 1798822800000; // 2027-01-02T00:00:00+07:00
 let lastCutoverActive = Date.now() >= EV_GH_CUTOVER_MS;
 
 function isGhCutoverActive() {
-  return Date.now() >= EV_GH_CUTOVER_MS;
+  return true;
 }
 
 function renderEvSeedGateBanner() {
@@ -876,6 +876,8 @@ function captureActiveTabIntoDraft() {
       ck('aLdtMua', 'autoBuyLdt'); ac.ldtMua = ac.autoBuyLdt;
       ck('aFinishStuckDt', 'autoFinishStuckDt');
       ck('aSt', 'doAssassinBoat'); ac.st = ac.doAssassinBoat;
+      const satLimEl = document.getElementById('aSatDailyLimit');
+      if (satLimEl) ac.satDailyLimit = Number(satLimEl.value) === 40 ? 40 : 20;
       ck('aPb', 'doDungeon'); ac.pb = ac.doDungeon;
       ck('aWb', 'doWeeklyBoss'); ac.wb = ac.doWeeklyBoss;
       ck('aWbHk', 'doWorldBossHk');
@@ -897,22 +899,9 @@ function captureActiveTabIntoDraft() {
         ac.autoCloseIdleSec = autoCloseCk.checked ? (secVal > 0 ? secVal : 300) : 0;
       }
       ck('aAntiLag', 'antiLagCorner');
-      ck('aEvXmasCheckin', 'evChristmasCheckIn');
-      ck('aEvXmasEscort', 'evChristmasEscort');
-      ck('aEvXmasBoss', 'evChristmasBoss');
-      ck('aEvXmasTree', 'evChristmasTree');
-      ck('aEvXmasTreeHonor', 'evChristmasTreeHonor');
-      ck('aEvXmasContribute', 'evChristmasContribute');
-      const contribTargetEl = document.getElementById('aEvXmasContributeTarget');
-      if (contribTargetEl) ac.evChristmasContributeTarget = Math.max(0, Math.min(770, Math.floor(Number(contribTargetEl.value || 0))));
-      const goldBellEls = document.querySelectorAll('.aGoldBellItem');
-      if (goldBellEls.length > 0) {
-        ac.doiNguyenLieu = Array.from(goldBellEls).filter((el) => el.checked).map((el) => el.value);
-      }
-      const silverBellEls = document.querySelectorAll('.aSilverBellItem');
-      if (silverBellEls.length > 0) {
-        ac.evChristmasShopItems = Array.from(silverBellEls).filter((el) => el.checked).map((el) => el.value);
-      }
+      ck('aEvDongSon', 'evDongSonEnabled');
+      const dsMaxEl = document.getElementById('aEvDongSonMaxBoxes');
+      if (dsMaxEl) ac.evDongSonMaxBoxes = Math.max(1, Math.min(8, Number(dsMaxEl.value) || 8));
       ck('aEvGhHarvest', 'evGhHarvestEnabled');
       const ghModeEl = document.getElementById('aEvGhHarvestMode');
       if (ghModeEl) ac.evGhHarvestMode = ghModeEl.value === 'knb' ? 'knb' : 'free';
@@ -991,10 +980,7 @@ function captureActiveTabIntoDraft() {
       if (exGoldEls.length > 0) {
         ac.exchangeGoldSets = Array.from(exGoldEls).filter((c) => c.checked).map((c) => c.value);
       }
-      const sellGoldEls = document.querySelectorAll('.aSellSharedGoldSet');
-      if (sellGoldEls.length > 0) {
-        ac.sellSharedGoldSets = Array.from(sellGoldEls).filter((c) => c.checked).map((c) => c.value);
-      }
+      ac.sellSharedGoldSets = [];
       if (!draftSettings) resetDraftSettings();
       if (draftSettings) {
         const gOn = el('setGoldRebalOn');
@@ -1200,6 +1186,13 @@ function renderAutoTab(body, acc) {
           <span class="note" style="margin:0">(0=Max)</span>
         </div>
         <label class="ck"><input type="checkbox" id="aSt" ${ac.doAssassinBoat !== false ? 'checked' : ''} /> Sát Thủ &amp; Thuyền Phong Lăng Độ</label>
+        <div class="form-row" style="margin-left:14px;">
+          <span class="lbl">Giới hạn Sát Thủ:</span>
+          <select id="aSatDailyLimit" style="width:195px">
+            <option value="20" ${Number(ac.satDailyLimit) !== 40 ? 'selected' : ''}>20 lượt/ngày (100% phần thưởng)</option>
+            <option value="40" ${Number(ac.satDailyLimit) === 40 ? 'selected' : ''}>40 lượt/ngày (21–40 thưởng 50%)</option>
+          </select>
+        </div>
         <label class="ck"><input type="checkbox" id="aPb" ${ac.doDungeon !== false ? 'checked' : ''} /> Phó Bản hằng ngày</label>
         <label class="ck"><input type="checkbox" id="aWb" ${ac.doWeeklyBoss ? 'checked' : ''} /> 🐉 Boss Tuần</label>
         <label class="ck"><input type="checkbox" id="aWbHk" ${ac.doWorldBossHk !== false ? 'checked' : ''} /> ⚔️ Boss Hoàng Kim Thế Giới (12:00 &amp; 22:00)</label>
@@ -1262,46 +1255,25 @@ function renderAutoTab(body, acc) {
             <label class="ck"><input type="checkbox" id="aEvGhTasks" ${ac.evGhAutoTasks ? 'checked' : ''} /> 📜 Tự nhận Nhiệm vụ ngày (Giang Hồ Lệnh)</label>
             <label class="ck"><input type="checkbox" id="aEvGhUpgrade" ${ac.evGhAutoUpgrade ? 'checked' : ''} /> 🌱 Tự nâng cấp cây khi đủ Quả &amp; Linh Thạch</label>
             <label class="ck" style="margin-left:14px;"><input type="checkbox" id="aEvGhUpgradeRare" ${ac.evGhUpgradeUseRare ? 'checked' : ''} /> Cho phép dùng Tử Tinh / Huyết Long thay Hoàng Kim khi thiếu</label>
+            <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
+              <div style="font-weight:600;margin-bottom:3px;">🪙 Sự kiện: Hộp Đông Sơn <span class="note" style="margin:0">(Đang có: <b>${acc.runtime?.telemetry?.tokens ?? '—'}</b> xu · Đã mở: <b>${acc.runtime?.telemetry?.dongSonOpened ?? 0}/${acc.runtime?.telemetry?.dongSonTotal ?? 8}</b>)</span></div>
+              <label class="ck"><input type="checkbox" id="aEvDongSon" ${ac.evDongSonEnabled ? 'checked' : ''} /> Tự mở Hộp Đông Sơn hằng ngày</label>
+              <div class="form-row" style="margin-left:14px;">
+                <span class="lbl">Số hộp tối đa/ngày:</span>
+                <select id="aEvDongSonMaxBoxes" style="width:205px">
+                  <option value="8" ${Number(ac.evDongSonMaxBoxes || 8) === 8 ? 'selected' : ''}>8 hộp (1.425 xu · Ô 8 ≥ 100 KNB)</option>
+                  <option value="7" ${Number(ac.evDongSonMaxBoxes) === 7 ? 'selected' : ''}>7 hộp (Tổng 1.025 xu)</option>
+                  <option value="6" ${Number(ac.evDongSonMaxBoxes) === 6 ? 'selected' : ''}>6 hộp (Tổng 625 xu)</option>
+                  <option value="5" ${Number(ac.evDongSonMaxBoxes) === 5 ? 'selected' : ''}>5 hộp (Tổng 325 xu)</option>
+                  <option value="4" ${Number(ac.evDongSonMaxBoxes) === 4 ? 'selected' : ''}>4 hộp (Tổng 175 xu)</option>
+                  <option value="3" ${Number(ac.evDongSonMaxBoxes) === 3 ? 'selected' : ''}>3 hộp (Tổng 95 xu)</option>
+                  <option value="2" ${Number(ac.evDongSonMaxBoxes) === 2 ? 'selected' : ''}>2 hộp (Tổng 45 xu)</option>
+                  <option value="1" ${Number(ac.evDongSonMaxBoxes) === 1 ? 'selected' : ''}>1 hộp (10 xu)</option>
+                </select>
+              </div>
+            </div>
           `;
-        })() : `
-        <label class="ck"><input type="checkbox" id="aEvXmasCheckin" ${ac.evChristmasCheckIn !== false ? 'checked' : ''} /> 🎄 Điểm danh &amp; mốc 3/7/11 ngày</label>
-        <label class="ck"><input type="checkbox" id="aEvXmasEscort" ${ac.evChristmasEscort !== false ? 'checked' : ''} /> 🛷 Hộ tống nhận Chuông (3/ngày, tối đa 33)</label>
-        <label class="ck"><input type="checkbox" id="aEvXmasBoss" ${ac.evChristmasBoss !== false ? 'checked' : ''} /> ⛄ Boss Tuyết Ma (12h &amp; 20h VN)</label>
-        <label class="ck"><input type="checkbox" id="aEvXmasTree" ${ac.evChristmasTree !== false ? 'checked' : ''} /> 🎁 Nhận quà mốc Cây Thông</label>
-        <label class="ck"><input type="checkbox" id="aEvXmasTreeHonor" ${ac.evChristmasTreeHonor !== false ? 'checked' : ''} /> 🏅 Nhận Tâm Nghĩa Hiệp (Vinh Dự + tự nhận Thư)</label>
-        <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
-          <div style="font-weight:600;margin-bottom:3px;">🔔 Đổi Chuông Vàng <span class="note" style="margin:0">(Đang có: <b>${acc.runtime?.telemetry?.tokens ?? '—'}</b> Chuông)</span></div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;margin-bottom:5px;">
-            ${[
-              { key: 'qht', label: 'Quế Hoa Tửu', cost: 10 },
-              { key: 'ldt', label: 'Lệnh Bài Dã Tẩu', cost: 35 },
-              { key: 'hb', label: 'Hồng Bao', cost: 50 },
-              { key: 'rngua', label: 'Rương Ngựa', cost: 80 },
-              { key: 'ttsp', label: 'TTL Đặc Biệt', cost: 150 },
-              { key: 'dhb', label: 'Đại Hồng Bao', cost: 300 },
-              { key: 'vlmt', label: 'Võ Lâm Mật Tịch', cost: 400 },
-              { key: 'ttk', label: 'Tẩy Tủy Kinh', cost: 400 }
-            ].map((it) => {
-              const selList = Array.isArray(ac.doiNguyenLieu) ? ac.doiNguyenLieu : [];
-              const checked = selList.some((x) => String(x || '').toLowerCase() === it.key || String(x || '').toLowerCase() === it.label.toLowerCase());
-              return `<label class="ck" style="margin:0;font-size:11px;"><input type="checkbox" class="aGoldBellItem" value="${it.key}" ${checked ? 'checked' : ''} /> ${esc(it.label)} <span class="note" style="margin:0">(${it.cost})</span></label>`;
-            }).join('')}
-          </div>
-          <div style="font-weight:600;margin-bottom:3px;">❄️ Đổi Chuông Bạc <span class="note" style="margin:0">(Đang có: <b>${acc.runtime?.telemetry?.silverBells ?? '—'}</b> Chuông)</span></div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;margin-bottom:4px;">
-            ${(() => {
-              const shopList = Array.isArray(acc.runtime?.telemetry?.christmasShop) ? acc.runtime.telemetry.christmasShop : [];
-              if (shopList.length === 0) return '<div class="note" style="grid-column:1/-1;margin:0;">Sẽ tự nạp danh sách quà Chuông Bạc ngay khi acc vào game.</div>';
-              const selShop = new Set(Array.isArray(ac.evChristmasShopItems) ? ac.evChristmasShopItems : []);
-              return shopList.map((it) => `<label class="ck" style="margin:0;font-size:11px;"><input type="checkbox" class="aSilverBellItem" value="${esc(it.key)}" ${selShop.has(it.key) ? 'checked' : ''} /> ${esc(it.name)} <span class="note" style="margin:0">(${it.cost} · ${it.used}/${it.limit})</span></label>`).join('');
-            })()}
-          </div>
-          <div class="form-row" style="margin-bottom:4px;">
-            <label class="ck" style="margin:0"><input type="checkbox" id="aEvXmasContribute" ${ac.evChristmasContribute ? 'checked' : ''} /> 🎄 Góp Chuông vào Cây Thông</label>
-            <input type="number" id="aEvXmasContributeTarget" min="0" max="770" value="${ac.evChristmasContributeTarget || 0}" style="width:54px" />
-            <span class="note" style="margin:0">(0 = hết)</span>
-          </div>
-        </div>`}
+        })() : ''}
         <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
           <div class="form-row">
             <label class="ck" style="margin:0"><input type="checkbox" id="aAntiLag" ${ac.antiLagCorner !== false ? 'checked' : ''} /> Chống kẹt góc lag sau:</label>
@@ -1428,20 +1400,12 @@ function renderMailTab(body, acc) {
         ['thien_hoang', 'Thiên Hoàng (30K)'],
         ['dinh_quoc', 'Định Quốc (30K)'],
         ['dong_sat', 'Động Sát (35K)'],
+        ['hiep_cot', 'Hiệp Cốt (40K)'],
+        ['nhu_tinh', 'Nhu Tình (40K)'],
         ['an_bang', 'An Bang (50K)']
       ];
-      const sellOpts = [
-        ['kim_phong', 'Kim Phong'],
-        ['dinh_quoc', 'Định Quốc'],
-        ['thien_hoang', 'Thiên Hoàng'],
-        ['nhu_tinh', 'Nhu Tình'],
-        ['hiep_cot', 'Hiệp Cốt'],
-        ['an_bang', 'An Bang'],
-        ['dong_sat', 'Động Sát'],
-        ['hong_anh', 'Hồng Ảnh']
-      ];
       return `
-      <fieldset style="margin-top:8px;"><legend>🟡 Bộ Hoàng Kim chung (HKC): Thu Hồi Sứ lấy KNB &amp; Tự bán món thừa</legend>
+      <fieldset style="margin-top:8px;"><legend>🟡 Bộ Hoàng Kim chung (HKC): Thu Hồi Sứ lấy KNB</legend>
         <label class="ck"><input type="checkbox" id="aAutoExchangeGoldSets" ${exOn ? 'checked' : ''} /> <b>Tự gom &amp; đổi đủ bộ tại Hoàng Kim Thu Hồi Sứ lấy KNB qua Thư</b> (tối đa 10 bộ/ngày; đủ 10/10 vẫn giữ 1 bộ phôi cho hôm sau)</label>
         <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin:4px 0 6px 20px;">
           ${exOpts.map(([id, lbl]) => `<label class="ck" style="margin:0;"><input type="checkbox" class="aExchangeGoldSet" value="${id}" ${exList.has(id) ? 'checked' : ''} /> ${lbl}</label>`).join('')}
@@ -1449,14 +1413,9 @@ function renderMailTab(body, acc) {
         <div class="form-row" style="margin-bottom:6px;gap:6px;flex-wrap:wrap;">
           <button type="button" class="sm" id="btnExchangeGoldSetsNow">⚡ Đổi bộ HKC ngay</button>
           <button type="button" class="sm" id="btnRunGoldSetShare">🔄 Ghép bộ HKC 6 acc ngay</button>
-          <span class="note" style="margin:0;">Kim tự gửi qua Thư · bỏ qua đồ khóa, đã cường hóa (+1 trở lên) và đồ Giftcode/GM.</span>
+          <span class="note" style="margin:0;">Kim tự gửi qua Thư · bỏ qua đồ khóa, đã cường hóa (+1 trở lên) và đồ Giftcode/GM. (Đã gỡ tự bán HKC lấy Bạc).</span>
         </div>
         <label class="ck" style="margin:2px 0 6px;"><input type="checkbox" id="setGoldSetShareOn" ${s.goldSetShareEnabled ? 'checked' : ''} /> 🤝 Tự ghép bộ HKC thiếu liên tài khoản qua Thư rồi đổi Kim (tối đa 10 bộ/acc/ngày)</label>
-        <div style="font-weight:600;margin:6px 0 3px;">Tự bán trang bị Bộ Hoàng Kim chung lấy Bạc:</div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-left:4px;">
-          ${sellOpts.map(([id, lbl]) => `<label class="ck" style="margin:0;"><input type="checkbox" class="aSellSharedGoldSet" value="${id}" ${sellList.has(id) ? 'checked' : ''} /> ${lbl}</label>`).join('')}
-        </div>
-        <div class="note" style="margin-top:4px;">Chỉ bán đồ chưa khóa, +0 trong Hành trang. <b>Luôn giữ lại 1 bản hợp lệ mỗi món</b> của các bộ đang bật đổi Kim (chỉ bán món trùng dư &amp; bộ không đổi). Không bán đồ đang mặc, đồ khóa, HK Môn Phái, Bạch Kim hay đồ trong Kho.</div>
       </fieldset>`;
     })()}
   `;
