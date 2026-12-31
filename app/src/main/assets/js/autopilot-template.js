@@ -2040,6 +2040,20 @@
           await waitTxIdle(4000);
           await sleep(250);
         }
+        if (ap.evDongSonEnabled && typeof actions.openDongSonBox === 'function') {
+          let dsCount = 0;
+          for (let dsTry = 0; dsTry < 8; dsTry++) {
+            const lvDs = readLiveGameState(null);
+            if (!wantDongSonOpen(lvDs, ap)) break;
+            state.txCooldownUntil = 0;
+            await waitTxIdle(4000);
+            const dsRes = await actions.openDongSonBox(Number(lvDs.dongSonOpened) || 0).catch(() => null);
+            if (!dsRes || !dsRes.ok) break;
+            dsCount++;
+            await sleep(250);
+          }
+          if (dsCount > 0) trip.notes.push(`mở ${dsCount} Hộp Đông Sơn`);
+        }
         if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.runTownChores === 'function') {
           state.txCooldownUntil = 0;
           await waitTxIdle(4000);
@@ -2810,15 +2824,22 @@
         return;
       }
 
-      // 0b. Tự mở Hộp Đông Sơn (Đông Sơn Kim Tiền) nếu đã bật
-      if (ap.evDongSonEnabled && now - (state.dongSonNextCheckAt || 0) >= 15000 && !overlayBusy) {
-        const maxBoxes = Math.max(1, Math.min(8, Number(ap.evDongSonMaxBoxes) || 8));
+      // 0b. Tự mở Hộp Đông Sơn (Đông Sơn Kim Tiền) khi đã ở Biện Kinh hoặc khi không bị khóa thành
+      const wantDongSonOpen = (lv, cfg) => {
+        if (!lv || !cfg || !cfg.evDongSonEnabled) return false;
+        const maxBoxes = Math.max(1, Math.min(8, Number(cfg.evDongSonMaxBoxes) || 8));
+        const opened = Number(lv.dongSonOpened) || 0;
+        const total = Number(lv.dongSonTotal) || 8;
+        const cost = Number(lv.dongSonNextCost) || 0;
+        const tokens = Number(lv.tokens) || 0;
+        return opened < Math.min(maxBoxes, total) && cost > 0 && tokens >= cost;
+      };
+      // ap.evDongSonMaxBoxes checked in wantDongSonOpen(live, ap)
+      if (ap.evDongSonEnabled && !isTownOnlyBlocked() && now - (state.dongSonNextCheckAt || 0) >= 15000 && !overlayBusy) {
         const opened = Number(live?.dongSonOpened) || 0;
-        const total = Number(live?.dongSonTotal) || 8;
         const cost = Number(live?.dongSonNextCost) || 0;
-        const tokens = Number(live?.tokens) || 0;
         const act = window.__VLM_GAME_ACTIONS__;
-        if (opened < Math.min(maxBoxes, total) && cost > 0 && tokens >= cost && act && typeof act.openDongSonBox === 'function') {
+        if (wantDongSonOpen(live, ap) && act && typeof act.openDongSonBox === 'function') {
           state.dongSonNextCheckAt = now;
           const dsRes = await runWithTxLock(() => act.openDongSonBox(opened).catch(() => null), 4000);
           if (dsRes && dsRes.ok) {
@@ -2872,8 +2893,9 @@
           const wantPend = typeof actionsGold?.hasTownPending === 'function' && actionsGold.hasTownPending();
           const wantBuffTown = Boolean(state.buffNeedsTown);
           const wantRwTown = Boolean(ap.autoRewards && state.rewardsNeedsTown);
-          if (wantExSet || wantSellHkc || wantPend || wantBuffTown || wantRwTown) {
-            const rs = wantExSet ? 'Đổi bộ HKC' : (wantSellHkc ? 'Bán HKC thừa' : (wantBuffTown ? 'Dùng/mua Buff' : (wantRwTown ? 'Mở thưởng' : 'Cất ngựa / Ghép đồ')));
+          const wantDongSon = wantDongSonOpen(live, ap);
+          if (wantExSet || wantSellHkc || wantPend || wantBuffTown || wantRwTown || wantDongSon) {
+            const rs = wantExSet ? 'Đổi bộ HKC' : (wantSellHkc ? 'Bán HKC thừa' : (wantDongSon ? 'Mở Hộp Đông Sơn' : (wantBuffTown ? 'Dùng/mua Buff' : (wantRwTown ? 'Mở thưởng' : 'Cất ngựa / Ghép đồ'))));
             startTownTrip(live, currentMode, rs);
             return;
           }
