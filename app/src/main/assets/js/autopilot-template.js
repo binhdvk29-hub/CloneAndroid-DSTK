@@ -2633,11 +2633,30 @@
       // 0-EV. Khóa tạm thời ngày 01/01/2027 chờ 8h Gieo cây (chỉ khóa 1 lần đầu trong đợt EV)
       if (isEvSeedGateActive(ap)) {
         window.__VLM_BLOCK_DATAU__ = true;
+        if (live?.inTower && !live?.dead && now - (state.lastModeSwitchAt || 0) > 4000) {
+          state.lastModeSwitchAt = now;
+          try { window.__VLM_GAME_ACTIONS__?.exitTowerForWb?.(); } catch (_) {}
+          setAction('⏳ Đợi 8h Gieo cây — đang rút khỏi Tháp về Luyện Công (giữ lượt NV EV 300 tầng)');
+          return;
+        }
         if (currentMode !== 'farm' && !live?.inTower && !live?.inDg && !live?.inSat && !live?.inVuotAi && !live?.inWorldBossArena && !overlayBusy) {
           if (now - (state.lastModeSwitchAt || 0) > 4000) {
             state.lastModeSwitchAt = now;
             await withStealth(() => switchMode('farm'));
           }
+        }
+        if (ap.doFieldGoldBoss !== false && live?.goldBoss?.active &&
+            !live.town && !live.inTower && !live.inDg && !live.inSat && !live.inVuotAi && !live.inWorldBossArena && !live.dead) {
+          try { window.__VLM_GAME_ACTIONS__?.focusFieldGoldBoss?.(); } catch (_) {}
+          if (ap.ensureAutoCombat !== false) {
+            const ctrlEl = document.getElementById('ctrlBtn');
+            if (ctrlEl && !ctrlEl.classList.contains('on') && /bật|chạy|tự động/i.test(ctrlEl.textContent || '')) {
+              try { safeClick(ctrlEl); } catch (_) {}
+            }
+          }
+          resetAntiLagTracker();
+          setAction(formatGoldBossHud(live.goldBoss));
+          return;
         }
         setAction('⏳ Đợi 8h Gieo cây — tạm khóa hoạt động, chỉ Luyện Công (Farm)');
         return;
