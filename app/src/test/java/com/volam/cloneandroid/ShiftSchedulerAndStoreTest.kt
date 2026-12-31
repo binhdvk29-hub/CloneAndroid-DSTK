@@ -2381,7 +2381,7 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(workerKt.contains("minOf(sess.fpsMs, 100)"))
 
         val apTpl = File("src/main/assets/js/autopilot-template.js").readText(Charsets.UTF_8)
-        assertTrue(apTpl.contains("if (protectedBattle && (state.rewardRetryClicks < 3 || elapsed < 20000))"))
+        assertTrue(apTpl.contains("if (protectedBattle && state.rewardRetryClicks >= 3 && elapsed >= 25000"))
         assertTrue(gpKt.contains("REWARD_BUSY"))
         assertTrue(coordKt.contains("18_000L"))
         assertTrue(coordKt.contains("preSnap"))
