@@ -1238,6 +1238,9 @@ class MainActivity : Activity() {
         container.addView(bar)
 
         val surfaceWrap = FrameLayout(this).apply {
+            clipChildren = true
+            clipToPadding = true
+            setBackgroundColor(Color.parseColor("#0d1117"))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
@@ -1253,6 +1256,37 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
+        }
+        surfaceWrap.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val paneW = v.width
+            val paneH = v.height
+            if (paneW <= 0 || paneH <= 0) return@addOnLayoutChangeListener
+            val vw: Int
+            val vh: Int
+            val scale: Float
+            val tx: Float
+            if (viewMode == 1) {
+                vw = paneW
+                vh = paneH
+                scale = 1f
+                tx = 0f
+            } else {
+                val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                scale = minOf(1f, paneW.toFloat() / (385f * density), paneH.toFloat() / (650f * density)).coerceIn(0.28f, 1f)
+                val maxGameWpx = kotlin.math.round(520f * density).toInt()
+                vw = kotlin.math.round(paneW / scale).toInt().coerceAtMost(maxOf(paneW, maxGameWpx)).coerceAtLeast(paneW)
+                vh = kotlin.math.round(paneH / scale).toInt().coerceAtLeast(paneH)
+                tx = ((paneW - vw * scale) / 2f).coerceAtLeast(0f)
+            }
+            sv.pivotX = 0f
+            sv.pivotY = 0f
+            sv.scaleX = scale
+            sv.scaleY = scale
+            sv.translationX = tx
+            val lp = sv.layoutParams
+            if (lp.width != vw || lp.height != vh) {
+                sv.layoutParams = FrameLayout.LayoutParams(vw, vh)
+            }
         }
         surfaceWrap.addView(sv)
 

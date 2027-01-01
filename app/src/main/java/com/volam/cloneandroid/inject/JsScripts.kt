@@ -443,7 +443,7 @@ object JsScripts {
     var lastRealNow = origPerfNow();
     var virtualNow = lastRealNow;
     var loopRunning = false;
-    window.__pcSetRenderMode = function (activeVisible, fpsMs, lightCanvas, paneWidthDp) {
+    window.__pcSetRenderMode = function (activeVisible, fpsMs, lightCanvas, paneWidthDp, zoomScale) {
       try {
         var vis = Boolean(activeVisible);
         var nextMs = Number(fpsMs);
@@ -467,6 +467,7 @@ object JsScripts {
         if (!vis && window.__pcTrimDom) {
           try { window.__pcTrimDom(); } catch (eTd) {}
         }
+        try { if (document.documentElement) document.documentElement.style.zoom = ''; } catch (eZm0) {}
         if (vis) {
           try {
             var head = document.head || document.documentElement;

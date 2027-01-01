@@ -103,8 +103,9 @@ open class BaseSlotWorkerService : Service() {
         var profile: Profile? = null
         var activeVisible: Boolean = false
         var surfaceHost: Any? = null
-        var surfaceContainer: android.widget.FrameLayout? = null
         var surfaceHostToken: IBinder? = null
+        var surfacePackageDelivered: Boolean = false
+        var zoomScale: Float = 1f
         var lastAttachedSurface: Bundle? = null
         var lastSurfaceW: Int = 0
         var lastSurfaceH: Int = 0
@@ -1589,10 +1590,11 @@ open class BaseSlotWorkerService : Service() {
         })
     }
 
-    private fun applyRenderMode(sess: AccountSession, activeVisible: Boolean, fpsMs: Int, lightCanvas: Boolean, paneWidthDp: Int = 0) {
+    private fun applyRenderMode(sess: AccountSession, activeVisible: Boolean, fpsMs: Int, lightCanvas: Boolean, paneWidthDp: Int = 0, zoomScale: Float = sess.zoomScale) {
         sess.activeVisible = activeVisible
         sess.fpsMs = fpsMs.coerceIn(16, 500)
         sess.lightCanvas = lightCanvas
+        sess.zoomScale = zoomScale.coerceIn(0.25f, 1f)
         val wv = sess.webView ?: return
         (wv as? KeepAliveWebView)?.keepAliveInBackground = !activeVisible
         try {
@@ -1600,7 +1602,7 @@ open class BaseSlotWorkerService : Service() {
             if (activeVisible) wv.onResume()
             val effectiveFpsMs = if (!activeVisible && sess.isProtectedBattle()) minOf(sess.fpsMs, 100) else sess.fpsMs
             wv.evaluateJavascript(
-                "try{window.__pcSetRenderMode&&window.__pcSetRenderMode($activeVisible,$effectiveFpsMs,$lightCanvas,$paneWidthDp);}catch(e){}",
+                "try{window.__pcSetRenderMode&&window.__pcSetRenderMode($activeVisible,$effectiveFpsMs,$lightCanvas,$paneWidthDp,${sess.zoomScale});}catch(e){}",
                 null
             )
         } catch (_: Throwable) {}
@@ -1626,43 +1628,31 @@ open class BaseSlotWorkerService : Service() {
         }
         try {
             val density = resources.displayMetrics.density.coerceAtLeast(1f)
-            val scale = if (viewMode == 1) {
-                1f
-            } else {
-                val minWpx = 390f * density
-                val minHpx = 660f * density
-                minOf(1f, w.toFloat() / minWpx, h.toFloat() / minHpx).coerceIn(0.28f, 1f)
-            }
-            val maxGameWpx = kotlin.math.round(520f * density).toInt()
-            val vw = if (scale >= 0.999f) w else kotlin.math.round(w / scale).toInt().coerceAtMost(maxOf(w, maxGameWpx)).coerceAtLeast(180)
-            val vh = if (scale >= 0.999f) h else kotlin.math.round(h / scale).toInt().coerceAtLeast(h)
-            val tx = if (scale >= 0.999f) 0f else ((w - vw * scale) / 2f).coerceAtLeast(0f)
+            val paneWdp = kotlin.math.round(w.toFloat() / density).toInt()
 
             val existingHost = sess.surfaceHost as? android.view.SurfaceControlViewHost
-            val existingContainer = sess.surfaceContainer
-            if (existingHost != null && existingContainer != null && sess.surfaceHostToken === hostToken && surfaceGen > 0 && sess.lastSurfaceGen == surfaceGen) {
-                wv.pivotX = 0f
-                wv.pivotY = 0f
-                wv.scaleX = scale
-                wv.scaleY = scale
-                wv.translationX = tx
-                if (sess.lastSurfaceW != w || sess.lastSurfaceH != h || wv.width != vw || wv.height != vh) {
-                    existingContainer.layoutParams = android.widget.FrameLayout.LayoutParams(w, h)
-                    wv.layoutParams = android.widget.FrameLayout.LayoutParams(vw, vh)
+            if (existingHost != null && sess.surfaceHostToken === hostToken && surfaceGen > 0 && sess.lastSurfaceGen == surfaceGen) {
+                val sizeChanged = sess.lastSurfaceW != w || sess.lastSurfaceH != h
+                if (sizeChanged) {
+                    wv.layoutParams = android.widget.FrameLayout.LayoutParams(w, h)
                     existingHost.relayout(w, h)
-                    existingContainer.requestLayout()
                     wv.requestLayout()
                     sess.lastSurfaceW = w
                     sess.lastSurfaceH = h
+                    sess.surfacePackageDelivered = false
                 }
-                applyRenderMode(sess, true, fpsMs, lightCanvas, paneWidthDp)
-                val pkg = existingHost.surfacePackage ?: return
-                sendEvent(SlotProtocol.EVT_SURFACE_PACKAGE, Bundle().apply {
-                    putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
-                    putParcelable(SlotProtocol.KEY_SURFACE_PACKAGE, pkg)
-                    putInt(SlotProtocol.KEY_WIDTH, w)
-                    putInt(SlotProtocol.KEY_HEIGHT, h)
-                })
+                wv.setInitialScale(0)
+                applyRenderMode(sess, true, fpsMs, lightCanvas, paneWdp, 1f)
+                if (!sess.surfacePackageDelivered) {
+                    val pkg = existingHost.surfacePackage ?: return
+                    sess.surfacePackageDelivered = true
+                    sendEvent(SlotProtocol.EVT_SURFACE_PACKAGE, Bundle().apply {
+                        putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
+                        putParcelable(SlotProtocol.KEY_SURFACE_PACKAGE, pkg)
+                        putInt(SlotProtocol.KEY_WIDTH, w)
+                        putInt(SlotProtocol.KEY_HEIGHT, h)
+                    })
+                }
                 return
             }
 
@@ -1670,8 +1660,8 @@ open class BaseSlotWorkerService : Service() {
             (wv.parent as? android.view.ViewGroup)?.removeView(wv)
             existingHost?.release()
             sess.surfaceHost = null
-            sess.surfaceContainer = null
             sess.surfaceHostToken = null
+            sess.surfacePackageDelivered = false
 
             val dm = getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
             val display = dm.getDisplay(displayId) ?: dm.getDisplay(android.view.Display.DEFAULT_DISPLAY) ?: return
@@ -1680,34 +1670,26 @@ open class BaseSlotWorkerService : Service() {
                 com.volam.cloneandroid.R.style.Theme_CloneAndroid
             )
             val host = android.view.SurfaceControlViewHost(hostCtx, display, hostToken)
-            val container = android.widget.FrameLayout(hostCtx).apply {
-                clipChildren = true
-                clipToPadding = true
-                setBackgroundColor(android.graphics.Color.parseColor("#0d1117"))
-                layoutParams = android.widget.FrameLayout.LayoutParams(w, h)
-            }
-            wv.pivotX = 0f
-            wv.pivotY = 0f
-            wv.scaleX = scale
-            wv.scaleY = scale
-            wv.translationX = tx
-            wv.layoutParams = android.widget.FrameLayout.LayoutParams(vw, vh)
-            container.addView(wv)
-            container.measure(
+            wv.scaleX = 1f
+            wv.scaleY = 1f
+            wv.translationX = 0f
+            wv.layoutParams = android.widget.FrameLayout.LayoutParams(w, h)
+            wv.measure(
                 View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
             )
-            container.layout(0, 0, w, h)
-            host.setView(container, w, h)
+            wv.layout(0, 0, w, h)
+            host.setView(wv, w, h)
             sess.surfaceHost = host
-            sess.surfaceContainer = container
             sess.surfaceHostToken = hostToken
             sess.lastSurfaceW = w
             sess.lastSurfaceH = h
             sess.lastSurfaceGen = surfaceGen
             sess.pendingSurface = null
-            applyRenderMode(sess, true, fpsMs, lightCanvas, paneWidthDp)
+            wv.setInitialScale(0)
+            applyRenderMode(sess, true, fpsMs, lightCanvas, paneWdp, 1f)
             val pkg = host.surfacePackage ?: return
+            sess.surfacePackageDelivered = true
             sendEvent(SlotProtocol.EVT_SURFACE_PACKAGE, Bundle().apply {
                 putString(SlotProtocol.KEY_ACCOUNT_ID, sess.accountId)
                 putParcelable(SlotProtocol.KEY_SURFACE_PACKAGE, pkg)
@@ -1732,7 +1714,7 @@ open class BaseSlotWorkerService : Service() {
         }
         if (ev == null) return
         try {
-            (sess?.surfaceContainer ?: sess?.webView)?.dispatchTouchEvent(ev)
+            sess?.webView?.dispatchTouchEvent(ev)
         } catch (_: Throwable) {
         } finally {
             try { ev.recycle() } catch (_: Throwable) {}
@@ -1791,8 +1773,9 @@ open class BaseSlotWorkerService : Service() {
             }
         } catch (_: Throwable) {}
         sess.surfaceHost = null
-        sess.surfaceContainer = null
         sess.surfaceHostToken = null
+        sess.surfacePackageDelivered = false
+        sess.zoomScale = 1f
         sess.lastSurfaceW = 0
         sess.lastSurfaceH = 0
         sess.lastSurfaceGen = 0
@@ -1809,7 +1792,7 @@ open class BaseSlotWorkerService : Service() {
                 }
             } catch (_: Throwable) {}
         }
-        applyRenderMode(sess, false, 450, true, 0)
+        applyRenderMode(sess, false, 450, true, 0, 1f)
     }
 
     private fun destroyWebView(sess: AccountSession) {
