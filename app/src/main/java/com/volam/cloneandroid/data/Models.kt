@@ -114,6 +114,12 @@ data class AutoConfig(
     val evGhAutoUpgrade: Boolean = false,
     val evGhUpgradeUseRare: Boolean = false,
     val evGhGateUnlocked: Boolean = false,
+    val tkcEnabled: Boolean = false,
+    val tkcAutoEnter: Boolean = true,
+    val tkcAutoBuy: Boolean = false,
+    val tkcMaxTicketsPerDay: Int = 1,
+    val tkcMinKnbKeep: Int = 500,
+    val tkcStopAfterWeekGoal: Boolean = false,
     val afterDailyMode: String = "farm",
     val farmZone: Int = 0,
     val farmAlt: Int = 0,
@@ -237,6 +243,12 @@ data class AutoConfig(
         put("evGhAutoUpgrade", evGhAutoUpgrade)
         put("evGhUpgradeUseRare", evGhUpgradeUseRare)
         put("evGhGateUnlocked", evGhGateUnlocked)
+        put("tkcEnabled", tkcEnabled)
+        put("tkcAutoEnter", tkcAutoEnter)
+        put("tkcAutoBuy", tkcAutoBuy)
+        put("tkcMaxTicketsPerDay", tkcMaxTicketsPerDay.coerceIn(1, 10))
+        put("tkcMinKnbKeep", tkcMinKnbKeep.coerceIn(0, 1000000))
+        put("tkcStopAfterWeekGoal", tkcStopAfterWeekGoal)
         put("afterDailyMode", afterDailyMode)
         put("farmZone", farmZone)
         put("farmAlt", farmAlt)
@@ -423,6 +435,12 @@ data class AutoConfig(
             evGhAutoUpgrade = if (patch.has("evGhAutoUpgrade")) patch.optBoolean("evGhAutoUpgrade", evGhAutoUpgrade) else evGhAutoUpgrade,
             evGhUpgradeUseRare = if (patch.has("evGhUpgradeUseRare")) patch.optBoolean("evGhUpgradeUseRare", evGhUpgradeUseRare) else evGhUpgradeUseRare,
             evGhGateUnlocked = if (patch.has("evGhGateUnlocked")) patch.optBoolean("evGhGateUnlocked", evGhGateUnlocked) else evGhGateUnlocked,
+            tkcEnabled = if (patch.has("tkcEnabled")) patch.optBoolean("tkcEnabled", tkcEnabled) else tkcEnabled,
+            tkcAutoEnter = if (patch.has("tkcAutoEnter")) patch.optBoolean("tkcAutoEnter", tkcAutoEnter) else tkcAutoEnter,
+            tkcAutoBuy = if (patch.has("tkcAutoBuy")) patch.optBoolean("tkcAutoBuy", tkcAutoBuy) else tkcAutoBuy,
+            tkcMaxTicketsPerDay = (if (patch.has("tkcMaxTicketsPerDay")) patch.optInt("tkcMaxTicketsPerDay", tkcMaxTicketsPerDay) else tkcMaxTicketsPerDay).coerceIn(1, 10),
+            tkcMinKnbKeep = (if (patch.has("tkcMinKnbKeep")) patch.optInt("tkcMinKnbKeep", tkcMinKnbKeep) else tkcMinKnbKeep).coerceIn(0, 1000000),
+            tkcStopAfterWeekGoal = if (patch.has("tkcStopAfterWeekGoal")) patch.optBoolean("tkcStopAfterWeekGoal", tkcStopAfterWeekGoal) else tkcStopAfterWeekGoal,
             afterDailyMode = nextAfterDailyMode,
             farmZone = if (patch.has("farmZone")) patch.optInt("farmZone", farmZone).coerceAtLeast(0) else farmZone,
             farmAlt = if (patch.has("farmAlt")) patch.optInt("farmAlt", farmAlt).coerceAtLeast(0) else farmAlt,

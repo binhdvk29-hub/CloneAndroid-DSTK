@@ -1299,7 +1299,7 @@ window.__VLM_GAME_STATE__ = {
             }
           } catch (_) {}
           var liveEnt = (typeof l !== "undefined" && l && Array.isArray(l.enemies))
-            ? l.enemies.find(function (e) { return e && e.goldBoss && !e.dead && (Number(e.hp) || 0) > 0; })
+            ? l.enemies.find(function (e) { return e && e.goldBoss && e.n !== "Thủ Khố Sứ" && !e.dead && (Number(e.hp) || 0) > 0; })
             : null;
           var raw = window.__VLM_GOLD_BOSS_RAW__;
           var cid = String((typeof o !== "undefined" && o && (o.characterId || o.name)) || "");
@@ -1513,7 +1513,7 @@ window.__VLM_GAME_ACTIONS__ = {
   },
   focusFieldGoldBoss: function () {
     if (typeof l === "undefined" || !l || !Array.isArray(l.enemies)) return false;
-    const gb = l.enemies.find(function (e) { return e && e.goldBoss && !e.dead && (Number(e.hp) || 0) > 0; });
+    const gb = l.enemies.find(function (e) { return e && e.goldBoss && e.n !== "Thủ Khố Sứ" && !e.dead && (Number(e.hp) || 0) > 0; });
     if (!gb) return false;
     if (l.manTgt !== gb) l.manTgt = gb;
     return true;
@@ -5427,10 +5427,10 @@ window.__VLM_REWARDS__ = {
   },
   openDongSonBox: async function (turn) {
     try {
-      const t = Number(turn);
       const p = typeof Q === "function" ? Q() : null;
       const used = (typeof localEventDailyItems === "function" && p) ? localEventDailyItems(p) : [];
       const arr = typeof mc !== "undefined" && Array.isArray(mc) ? mc : [];
+      const t = (turn === undefined || turn === null) ? used.length : Number(turn);
       if (!Number.isInteger(t) || t < 0 || t >= arr.length || used.length !== t) {
         return { ok: false, reason: "bad_turn" };
       }
@@ -5444,7 +5444,9 @@ window.__VLM_REWARDS__ = {
       if (window.localGameStorage && window.localGameStorage.frozen) return { ok: false, reason: "frozen" };
       if (typeof localRewardAction === "function") {
         const r = await localRewardAction("/api/reward-wallet/event", { slot: m0, turn: t });
-        return { ok: Boolean(r), turn: t, cost: cost, result: r || null };
+        const pAfter = typeof Q === "function" ? Q() : null;
+        const usedAfter = (typeof localEventDailyItems === "function" && pAfter) ? localEventDailyItems(pAfter) : [];
+        return { ok: Boolean(r) || usedAfter.length > t, turn: t, cost: cost, result: r || null };
       }
       return { ok: false, reason: "no_fn" };
     } catch (err) {
@@ -5698,6 +5700,102 @@ window.__VLM_GOLDEN_HARVEST__ = {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     } finally {
       window.__vlmGhActionBusy = false;
+    }
+  }
+};
+
+window.__VLM_TANG_KIM_COC__ = {
+  isInside: function () {
+    return Boolean(typeof tangKimCoc !== "undefined" && tangKimCoc && typeof tangKimCoc.inside === "function" && tangKimCoc.inside());
+  },
+  getContext: function () {
+    const auth = window.localGameAuth;
+    const storage = window.localGameStorage;
+    if (!auth || !auth.user || auth.user.id == null || !storage || typeof o === "undefined" || !o || !o.characterId || typeof m0 !== "number") {
+      return { ok: false, reason: "not_ready" };
+    }
+    if (typeof localTradeApi !== "function") return { ok: false, reason: "no_api" };
+    const rewardBusy = Boolean(
+      (typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+      (typeof localRewardPending === "function" && localRewardPending()) ||
+      storage.frozen
+    );
+    return {
+      ok: true,
+      slot: m0,
+      accountId: auth.user.id,
+      generation: storage.generation,
+      characterId: o.characterId,
+      knb: Math.max(0, Math.trunc(Number(o.knb) || 0)),
+      lvl: Math.max(1, Math.trunc(Number(o.lvl) || 1)),
+      inside: this.isInside(),
+      rewardBusy: rewardBusy
+    };
+  },
+  getStatus: async function () {
+    const ctx = this.getContext();
+    if (!ctx.ok) return ctx;
+    try {
+      const res = await localTradeApi("/api/tang-kim-coc/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId: ctx.accountId, generation: ctx.generation, slot: ctx.slot })
+      });
+      if (!res || res.ok !== true) return { ok: false, reason: "status_failed" };
+      return { ok: true, status: res, knb: ctx.knb, lvl: ctx.lvl, inside: this.isInside() };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  buy: async function () {
+    const ctx = this.getContext();
+    if (!ctx.ok) return ctx;
+    if (ctx.rewardBusy) return { ok: false, reason: "tx_busy" };
+    if (typeof localRewardAction !== "function") return { ok: false, reason: "no_fn" };
+    try {
+      const r = await localRewardAction("/api/tang-kim-coc/buy", { slot: ctx.slot });
+      return { ok: Boolean(r), result: r || null };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  enter: async function () {
+    const ctx = this.getContext();
+    if (!ctx.ok) return ctx;
+    try {
+      const reqId = (window.crypto && typeof window.crypto.randomUUID === "function") ? window.crypto.randomUUID() : ("tkc-" + Date.now());
+      await localTradeApi("/api/tang-kim-coc/enter", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId: ctx.accountId, generation: ctx.generation, slot: ctx.slot, requestId: reqId })
+      });
+      if (typeof o !== "undefined" && o) o.autoMap = true;
+      const away = (typeof o !== "undefined" && o && (o.mode || "farm") !== "farm") || (typeof l !== "undefined" && l && l.town);
+      if (away && typeof On === "function" && typeof Ue === "function") {
+        o.mode = "farm";
+        await On(Ue(), "Tàng Kim Cốc");
+      } else if (typeof localEquipmentSourceCommand === "function") {
+        await localEquipmentSourceCommand("sync");
+      }
+      return { ok: true, inside: this.isInside() };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  leave: async function () {
+    const ctx = this.getContext();
+    if (!ctx.ok) return ctx;
+    try {
+      const reqId = (window.crypto && typeof window.crypto.randomUUID === "function") ? window.crypto.randomUUID() : ("tkc-" + Date.now());
+      await localTradeApi("/api/tang-kim-coc/leave", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId: ctx.accountId, generation: ctx.generation, slot: ctx.slot, requestId: reqId })
+      });
+      if (typeof localEquipmentSourceCommand === "function") await localEquipmentSourceCommand("sync");
+      return { ok: true, inside: this.isInside() };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
     }
   }
 };

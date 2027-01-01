@@ -888,6 +888,14 @@ function captureActiveTabIntoDraft() {
       ck('aEvDongSon', 'evDongSonEnabled');
       const dsMaxEl = document.getElementById('aEvDongSonMaxBoxes');
       if (dsMaxEl) ac.evDongSonMaxBoxes = Math.max(1, Math.min(8, Number(dsMaxEl.value) || 8));
+      ck('aTkcEnabled', 'tkcEnabled');
+      ck('aTkcAutoEnter', 'tkcAutoEnter');
+      ck('aTkcAutoBuy', 'tkcAutoBuy');
+      ck('aTkcStopWeek', 'tkcStopAfterWeekGoal');
+      const tkcMaxEl = document.getElementById('aTkcMaxTickets');
+      if (tkcMaxEl) ac.tkcMaxTicketsPerDay = Math.max(1, Math.min(10, Math.floor(Number(tkcMaxEl.value) || 1)));
+      const tkcKnbEl = document.getElementById('aTkcMinKnbKeep');
+      if (tkcKnbEl) ac.tkcMinKnbKeep = Math.max(0, Math.min(1000000, Math.floor(Number(tkcKnbEl.value) ?? 500)));
       ck('aEvGhHarvest', 'evGhHarvestEnabled');
       ck('aEvGhAutoPlant', 'evGhAutoPlant');
       const ghModeEl = document.getElementById('aEvGhHarvestMode');
@@ -1192,6 +1200,19 @@ function renderAutoTab(body, acc) {
           <div class="form-row"><label class="ck" style="margin:0;min-width:145px;"><input type="checkbox" id="aTtl" ${ac.autoUseTt !== false ? 'checked' : ''} /> Tiên Thảo Lộ</label><label class="ck" style="margin:0"><input type="checkbox" id="aTtlMua" ${ac.autoBuyTt ? 'checked' : ''} /> Mua KTC:</label><input type="number" id="aQtyTt" min="1" max="100" value="${ac.buyQtyTt || 1}" style="width:52px" /></div>
           <div class="form-row"><label class="ck" style="margin:0;min-width:145px;"><input type="checkbox" id="aTt2" ${ac.autoUseTtsp !== false ? 'checked' : ''} /> TTL Đặc Biệt</label><label class="ck" style="margin:0"><input type="checkbox" id="aTt2Mua" ${ac.autoBuyTtsp ? 'checked' : ''} /> Mua KTC:</label><input type="number" id="aQtyTt2" min="1" max="100" value="${ac.buyQtyTtsp || 1}" style="width:52px" /></div>
           <div class="form-row"><label class="ck" style="margin:0;min-width:145px;"><input type="checkbox" id="aQht" ${ac.autoUseQht ? 'checked' : ''} /> Quế Hoa Tửu</label><label class="ck" style="margin:0"><input type="checkbox" id="aQhtMua" ${ac.autoBuyQht ? 'checked' : ''} /> Mua KTC:</label><input type="number" id="aQtyQht" min="1" max="100" value="${ac.buyQtyQht || 1}" style="width:52px" /></div>
+        </div>
+        <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
+          <div style="font-weight:600;margin-bottom:3px;">💰 Tàng Kim Cốc (bãi luyện công vé Kim):</div>
+          <label class="ck"><input type="checkbox" id="aTkcEnabled" ${ac.tkcEnabled ? 'checked' : ''} /> Bật tự động Tàng Kim Cốc</label>
+          <label class="ck" style="margin-left:14px;"><input type="checkbox" id="aTkcAutoEnter" ${ac.tkcAutoEnter !== false ? 'checked' : ''} /> Tự vào lại hang khi rảnh Luyện công (bật autoMap)</label>
+          <label class="ck" style="margin-left:14px;"><input type="checkbox" id="aTkcAutoBuy" ${ac.tkcAutoBuy ? 'checked' : ''} /> Tự mua vé Kim khi hết giờ (tốn KNB)</label>
+          <div class="form-row" style="margin-left:14px;">
+            <span class="lbl">Mua tối đa/ngày:</span>
+            <input type="number" id="aTkcMaxTickets" min="1" max="10" value="${ac.tkcMaxTicketsPerDay ?? 1}" style="width:52px" />
+            <span class="note" style="margin:0">vé · Giữ KNB ≥</span>
+            <input type="number" id="aTkcMinKnbKeep" min="0" max="1000000" value="${ac.tkcMinKnbKeep ?? 500}" style="width:72px" />
+          </div>
+          <label class="ck" style="margin-left:14px;"><input type="checkbox" id="aTkcStopWeek" ${ac.tkcStopAfterWeekGoal ? 'checked' : ''} /> Dừng tự mua vé khi đã nhận Mốc tuần (1 mảnh HKMP)</label>
         </div>
       </fieldset>
 

@@ -310,6 +310,12 @@
         evGhAutoUpgrade: false,
         evGhUpgradeUseRare: false,
         evGhGateUnlocked: false,
+        tkcEnabled: false,
+        tkcAutoEnter: true,
+        tkcAutoBuy: false,
+        tkcMaxTicketsPerDay: 1,
+        tkcMinKnbKeep: 500,
+        tkcStopAfterWeekGoal: false,
         autoRewards: false,
         doAssassinBoat: true,
         satDailyLimit: 20,
@@ -335,6 +341,9 @@
     ghNextCheckAt: 0,
     ghLastTaskScanAt: 0,
     dongSonNextCheckAt: 0,
+    lastDongSonTripAt: 0,
+    tkcNextCheckAt: 0,
+    tkcSummary: null,
     ghTaskCooldown: {},
     ghServerOffsetMs: 0,
     ghHasTree: false,
@@ -2059,12 +2068,22 @@
           for (let dsTry = 0; dsTry < 8; dsTry++) {
             const lvDs = readLiveGameState(null);
             if (!wantDongSonOpen(lvDs, ap)) break;
-            state.txCooldownUntil = 0;
-            await waitTxIdle(4000);
-            const dsRes = await actions.openDongSonBox(Number(lvDs.dongSonOpened) || 0).catch(() => null);
+            let dsRes = null;
+            for (let retryDs = 0; retryDs < 3; retryDs++) {
+              state.txCooldownUntil = 0;
+              await waitTxIdle(4000);
+              dsRes = await actions.openDongSonBox(Number(lvDs.dongSonOpened) || 0).catch(() => null);
+              if (dsRes && dsRes.ok) break;
+              const rsn = String(dsRes?.reason || '');
+              if (rsn === 'equip_busy' || rsn === 'busy' || rsn === 'pending') {
+                await sleep(800);
+                continue;
+              }
+              break;
+            }
             if (!dsRes || !dsRes.ok) break;
             dsCount++;
-            await sleep(250);
+            await sleep(450);
           }
           if (dsCount > 0) trip.notes.push(`mở ${dsCount} Hộp Đông Sơn`);
         }
@@ -2917,13 +2936,17 @@
             startTownTrip(live, currentMode, 'Dùng/mua Buff');
             return;
           }
+          if (wantDongSonOpen(live, ap) && now - (state.lastDongSonTripAt || 0) >= 5 * 60000) {
+            state.lastDongSonTripAt = now;
+            startTownTrip(live, currentMode, 'Mở Hộp Đông Sơn');
+            return;
+          }
           if (now - (state.lastTownFullTripAt || 0) >= 30 * 60000) {
             const wantExSet = keepGoldSetIds.length > 0 && typeof actionsGold?.hasCompleteGoldSet === 'function' && actionsGold.hasCompleteGoldSet(keepGoldSetIds);
             const wantSellHkc = grpsMain.length > 0 && typeof actionsGold?.hasSellableSharedGold === 'function' && actionsGold.hasSellableSharedGold(grpsMain, keepGoldSetIds);
             const wantRwTown = Boolean(ap.autoRewards && state.rewardsNeedsTown);
-            const wantDongSon = wantDongSonOpen(live, ap);
-            if (wantExSet || wantSellHkc || wantRwTown || wantDongSon) {
-              const rs = wantExSet ? 'Đổi bộ HKC' : (wantSellHkc ? 'Bán HKC thừa' : (wantDongSon ? 'Mở Hộp Đông Sơn' : 'Mở thưởng'));
+            if (wantExSet || wantSellHkc || wantRwTown) {
+              const rs = wantExSet ? 'Đổi bộ HKC' : (wantSellHkc ? 'Bán HKC thừa' : 'Mở thưởng');
               startTownTrip(live, currentMode, rs);
               return;
             }
@@ -4199,6 +4222,75 @@
     } catch (_) {}
   }
 
+  // ==================== TÀNG KIM CỐC (BÃI LUYỆN CÔNG VÉ KIM) ====================
+  async function checkTangKimCoc() {
+    const ap = state.config.autopilot;
+    if (!ap || !ap.tkcEnabled || isManualPaused() || state.exitingGame || !isInGame()) return;
+    const nowWall = Date.now();
+    if (nowWall < (state.tkcNextCheckAt || 0)) return;
+    if (state.txBusy || nowWall < state.txCooldownUntil || isGameTxBusy()) return;
+    const lv = readLiveGameState(null);
+    if (!lv || lv.dead || lv.town || lv.inTower || lv.inDg || lv.inSat || lv.inBattlefield || lv.inVuotAi || lv.vaPreparing || lv.inWorldBossArena || state.inWeeklyBoss) return;
+    if (ap.doFieldGoldBoss !== false && lv.goldBoss?.active) return;
+
+    const tkc = window.__VLM_TANG_KIM_COC__;
+    if (!tkc || typeof tkc.getStatus !== 'function') return;
+    state.tkcNextCheckAt = nowWall + 60000;
+    try {
+      let res = await tkc.getStatus();
+      if (!res || !res.ok || !res.status) return;
+      let s = res.status;
+      const rules = s.rules || {};
+      const minLvl = Math.max(1, Number(rules.minLevel) || 90);
+      const dayMs = Math.max(1, Number(rules.dayMs) || 1);
+      const ticketPrice = Math.max(1, Number(rules.kim) || 100);
+      const ticketsPerDay = Math.max(1, Number(rules.ticketsPerDay) || 1);
+      state.tkcSummary = {
+        enabled: Boolean(s.enabled),
+        inside: Boolean(s.inside),
+        timeMs: Number(s.timeMs) || 0,
+        usedMs: Number(s.usedMs) || 0,
+        dayMs,
+        bought: Number(s.bought) || 0,
+        ticketsPerDay,
+        weekMs: Number(s.weekMs) || 0,
+        weekTargetMs: Number(rules.weekMs) || 0,
+        weekPaid: Boolean(s.weekPaid),
+        kim: ticketPrice,
+        minLevel: minLvl
+      };
+      if (!s.enabled || (Number(res.lvl) || 1) < minLvl) return;
+
+      const maxBuyToday = Math.min(ticketsPerDay, Math.max(1, Math.min(10, Number(ap.tkcMaxTicketsPerDay) || 1)));
+      const minKnbKeep = Math.max(0, Number(ap.tkcMinKnbKeep) ?? 500);
+      if (ap.tkcAutoBuy && (Number(s.timeMs) || 0) <= 0 &&
+          (Number(s.bought) || 0) < maxBuyToday &&
+          (Number(s.usedMs) || 0) < dayMs &&
+          !(ap.tkcStopAfterWeekGoal && s.weekPaid) &&
+          ((Number(res.knb) || 0) - ticketPrice) >= minKnbKeep &&
+          typeof tkc.buy === 'function') {
+        const buyRes = await runWithTxLock(() => tkc.buy().catch(() => null), 6000);
+        if (buyRes && buyRes.ok) {
+          log(`💰 Tự mua 1 vé Tàng Kim Cốc (-${ticketPrice} KNB)`);
+          const refreshed = await tkc.getStatus().catch(() => null);
+          if (refreshed && refreshed.ok && refreshed.status) s = refreshed.status;
+        } else {
+          return;
+        }
+      }
+
+      if (ap.tkcAutoEnter !== false && !s.inside && (Number(s.timeMs) || 0) > 0 &&
+          (Number(s.usedMs) || 0) < dayMs && (lv.mode === 'farm' || !lv.mode) && !lv.town &&
+          typeof tkc.enter === 'function') {
+        const entRes = await runWithTxLock(() => tkc.enter().catch(() => null), 6000);
+        if (entRes && entRes.ok) {
+          log('💰 Đã tự vào hang Tàng Kim Cốc');
+          setAction('💰 Vào Tàng Kim Cốc');
+        }
+      }
+    } catch (_) {}
+  }
+
   // ==================== TỰ MỞ HỒNG BAO / ĐẠI HỒNG BAO & NHẬN THÀNH TỰU (API PHẦN THƯỞNG) ====================
   async function checkRewardsAuto() {
     const ap = state.config.autopilot;
@@ -4445,6 +4537,7 @@
       // 4. Chạy tuần tự các tác vụ có tương tác server (tránh bắn song song trong cùng 1 nhịp 2s)
       await checkAutoUseBuffs().catch(() => {});
       await checkGoldenHarvestEvent().catch(() => {});
+      await checkTangKimCoc().catch(() => {});
       syncGhWindowStatus();
       await checkVaRunsPeriodic().catch(() => {});
       await checkRewardsAuto().catch(() => {});
@@ -4463,7 +4556,11 @@
       const prevAp = state.config.autopilot || {};
       const nextAp = nextCfg.autopilot || {};
       if (!prevAp.autoRewards && nextAp.autoRewards) state.rewardsNextAt = 0;
-      if (!prevAp.evDongSonEnabled && nextAp.evDongSonEnabled) state.dongSonNextCheckAt = 0;
+      if (!prevAp.evDongSonEnabled && nextAp.evDongSonEnabled) {
+        state.dongSonNextCheckAt = 0;
+        state.lastDongSonTripAt = 0;
+      }
+      if (!prevAp.tkcEnabled && nextAp.tkcEnabled) state.tkcNextCheckAt = 0;
       if (prevAp.autoClaimMail === false && nextAp.autoClaimMail !== false) state.mailClaimNextAt = 0;
       state.config = {
         ...state.config,
@@ -4633,6 +4730,12 @@
     if (typeof c.evGhAutoUpgrade === 'boolean') out.evGhAutoUpgrade = c.evGhAutoUpgrade;
     if (typeof c.evGhUpgradeUseRare === 'boolean') out.evGhUpgradeUseRare = c.evGhUpgradeUseRare;
     if (typeof c.evGhGateUnlocked === 'boolean') out.evGhGateUnlocked = c.evGhGateUnlocked;
+    if (typeof c.tkcEnabled === 'boolean') out.tkcEnabled = c.tkcEnabled;
+    if (typeof c.tkcAutoEnter === 'boolean') out.tkcAutoEnter = c.tkcAutoEnter;
+    if (typeof c.tkcAutoBuy === 'boolean') out.tkcAutoBuy = c.tkcAutoBuy;
+    if (c.tkcMaxTicketsPerDay !== undefined) out.tkcMaxTicketsPerDay = Math.max(1, Math.min(10, Math.floor(Number(c.tkcMaxTicketsPerDay) || 1)));
+    if (c.tkcMinKnbKeep !== undefined) out.tkcMinKnbKeep = Math.max(0, Math.min(1000000, Math.floor(Number(c.tkcMinKnbKeep) ?? 500)));
+    if (typeof c.tkcStopAfterWeekGoal === 'boolean') out.tkcStopAfterWeekGoal = c.tkcStopAfterWeekGoal;
     if (typeof c.humanMode === 'boolean') out.humanMode = c.humanMode;
     if (c.autoCloseIdleSec !== undefined) {
       var rawIdleClose = Number(c.autoCloseIdleSec);
