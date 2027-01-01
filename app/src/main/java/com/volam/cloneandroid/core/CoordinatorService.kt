@@ -607,7 +607,8 @@ class CoordinatorService : Service() {
                 val accId = intent.getStringExtra(InspectActivity.EXTRA_ACCOUNT_ID) ?: return
                 val localJson = intent.getStringExtra(InspectActivity.EXTRA_UPDATED_LOCAL_JSON)
                 val wasRunning = intent.getBooleanExtra(InspectActivity.EXTRA_WAS_RUNNING, false)
-                onInspectClosed(accId, localJson, wasRunning)
+                val nextAccId = intent.getStringExtra(InspectActivity.EXTRA_NEXT_ACCOUNT_ID).orEmpty()
+                onInspectClosed(accId, localJson, wasRunning, nextAccId)
             } else if (action == InspectActivity.ACTION_INSPECT_BRIDGE) {
                 val accId = intent.getStringExtra(InspectActivity.EXTRA_ACCOUNT_ID) ?: return
                 val payload = intent.getStringExtra(InspectActivity.EXTRA_BRIDGE_PAYLOAD) ?: return
@@ -659,6 +660,19 @@ class CoordinatorService : Service() {
         mainHandler.postDelayed(schedulerRunnable, 2500L)
         registerNetworkCallback()
         restoreRuntimeStateIfNeeded()
+        scope.launch(Dispatchers.IO) {
+            while (true) {
+                try {
+                    val gameUrl = store.getSettings().gameUrl
+                    com.volam.cloneandroid.inject.GamePatcher.prewarmGameJsCache(
+                        gameUrl = gameUrl,
+                        cacheDir = applicationContext.cacheDir,
+                        forceCheck = true
+                    )
+                } catch (_: Throwable) {}
+                delay(25 * 60_000L)
+            }
+        }
     }
 
     private fun registerNetworkCallback() {
@@ -2645,6 +2659,15 @@ class CoordinatorService : Service() {
                 putExtra(InspectActivity.EXTRA_TAB_INDEX, 0)
                 putExtra(InspectActivity.EXTRA_WAS_RUNNING, wasRunning)
                 putExtra(InspectActivity.EXTRA_DEVICE_SEED, settings.deviceIdSeed)
+                val switchList = JSONArray().apply {
+                    for (item in store.listAccounts()) {
+                        put(JSONObject().apply {
+                            put("id", item.id)
+                            put("label", item.charName.ifBlank { item.username })
+                        })
+                    }
+                }.toString()
+                putExtra(InspectActivity.EXTRA_SWITCH_ACCOUNTS_JSON, switchList)
             }
             if (hostAct != null) {
                 hostAct.runOnUiThread {
@@ -2684,34 +2707,45 @@ class CoordinatorService : Service() {
         }
     }
 
-    fun onInspectClosed(accountId: String, updatedLocalJson: String?, wasRunning: Boolean) {
+    fun onInspectClosed(accountId: String, updatedLocalJson: String?, wasRunning: Boolean, nextAccountId: String = "") {
         if (!updatedLocalJson.isNullOrBlank()) {
             try {
                 store.saveSessionSnapshot(accountId, JSONObject(updatedLocalJson))
             } catch (_: Exception) {}
         }
-        val rt = workers[accountId] ?: return
-        rt.inspectOpenedAt = 0L
-        rt.wasRunningBeforeInspect = false
-        if (rt.status == "PAUSED_VISIBLE") {
-            rt.status = "STOPPED"
-            rt.phase = "OFFLINE"
-            if (wasRunning) {
-                logMsg(accountId, "Đóng màn hình Xem -> tự động chạy lại chế độ ngầm")
-                emitState()
-                mainHandler.postDelayed({
-                    val cur = workers[accountId]
-                    if (cur != null && !manualPausedIds.contains(accountId) && cur.status == "STOPPED") {
-                        try {
-                            startAccount(accountId, bypassStagger = true)
-                        } catch (_: Exception) {}
-                    }
-                }, 900L)
-            } else {
-                rt.effectiveProxyGroupId = ""
-                logMsg(accountId, "Đã đóng màn hình Xem")
-                emitState()
+        val rt = workers[accountId]
+        if (rt != null) {
+            rt.inspectOpenedAt = 0L
+            rt.wasRunningBeforeInspect = false
+            if (rt.status == "PAUSED_VISIBLE") {
+                rt.status = "STOPPED"
+                rt.phase = "OFFLINE"
+                if (wasRunning) {
+                    logMsg(accountId, "Đóng màn hình Xem -> tự động chạy lại chế độ ngầm")
+                    emitState()
+                    mainHandler.postDelayed({
+                        val cur = workers[accountId]
+                        if (cur != null && !manualPausedIds.contains(accountId) && cur.status == "STOPPED") {
+                            try {
+                                startAccount(accountId, bypassStagger = true)
+                            } catch (_: Exception) {}
+                        }
+                    }, 900L)
+                } else {
+                    rt.effectiveProxyGroupId = ""
+                    logMsg(accountId, "Đã đóng màn hình Xem")
+                    emitState()
+                }
             }
+        }
+        if (nextAccountId.isNotBlank() && nextAccountId != accountId) {
+            mainHandler.postDelayed({
+                scope.launch {
+                    try {
+                        openVisibleInspector(nextAccountId)
+                    } catch (_: Throwable) {}
+                }
+            }, 900L)
         }
     }
 

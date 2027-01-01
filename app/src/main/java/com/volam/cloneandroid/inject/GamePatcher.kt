@@ -7,16 +7,41 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
+import java.nio.channels.FileLock
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
-    private const val FRESH_TTL_MS = 30 * 60_000L
+    private val GAME_JS_SRC_REGEX = Regex("""<script[^>]+src=["']([^"']*game\.js[^"']*)["']""", RegexOption.IGNORE_CASE)
+    private const val FRESH_TTL_MS = 60 * 60_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
     private const val PATCHER_CACHE_VER = "p81"
+
+    private inline fun <T> withCrossProcessLock(cacheDir: File?, block: () -> T): T {
+        if (cacheDir == null) return block()
+        val dir = File(cacheDir, "vlm_gamejs_cache")
+        try {
+            if (!dir.exists()) dir.mkdirs()
+        } catch (_: Throwable) {}
+        val lockFile = File(dir, "patch.lock")
+        var raf: RandomAccessFile? = null
+        var lock: FileLock? = null
+        try {
+            raf = RandomAccessFile(lockFile, "rw")
+            lock = raf.channel.lock()
+            return block()
+        } catch (_: Throwable) {
+            return block()
+        } finally {
+            try { lock?.release() } catch (_: Throwable) {}
+            try { raf?.close() } catch (_: Throwable) {}
+        }
+    }
 
     private class CachedEntry(
         val bytes: ByteArray? = null,
@@ -143,57 +168,138 @@ object GamePatcher {
         }
 
         return synchronized(fetchLock) {
-            readEntry(url, cacheDir, maxAgeMs = FRESH_TTL_MS)?.let { fresh ->
-                return@synchronized WebResourceResponse("application/javascript", "utf-8", entryStream(fresh))
+            withCrossProcessLock(cacheDir) {
+                readEntry(url, cacheDir, maxAgeMs = FRESH_TTL_MS)?.let { fresh ->
+                    return@withCrossProcessLock WebResourceResponse("application/javascript", "utf-8", entryStream(fresh))
+                }
+                val stale = readEntry(url, cacheDir, maxAgeMs = STALE_FALLBACK_TTL_MS)
+                for (attempt in 0..1) {
+                    var conn: HttpURLConnection? = null
+                    try {
+                        // Static public JS: never send account Cookie over direct socket (avoids real-IP/proxy session mismatch)
+                        conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 15000
+                            readTimeout = 45000
+                            instanceFollowRedirects = true
+                            requestMethod = "GET"
+                            val ua = userAgent ?: request.requestHeaders?.get("User-Agent")
+                            if (!ua.isNullOrBlank()) setRequestProperty("User-Agent", ua)
+                            if (stale != null) {
+                                if (stale.etag.isNotEmpty()) setRequestProperty("If-None-Match", stale.etag)
+                                if (stale.lastModified.isNotEmpty()) setRequestProperty("If-Modified-Since", stale.lastModified)
+                            }
+                            request.requestHeaders?.forEach { (k, v) ->
+                                if (!k.equals("Accept-Encoding", true) && !k.equals("Cookie", true) && !k.equals("Authorization", true)) {
+                                    setRequestProperty(k, v)
+                                }
+                            }
+                        }
+                        val code = conn.responseCode
+                        if (code == HttpURLConnection.HTTP_NOT_MODIFIED && stale != null) {
+                            touchEntry(url, stale, cacheDir)
+                            return@withCrossProcessLock WebResourceResponse("application/javascript", "utf-8", entryStream(stale))
+                        }
+                        if (code !in 200..299) {
+                            if (attempt == 0) continue
+                            return@withCrossProcessLock stale?.let {
+                                WebResourceResponse("application/javascript", "utf-8", entryStream(it))
+                            }
+                        }
+                        val etag = conn.getHeaderField("ETag").orEmpty().trim()
+                        val lastMod = conn.getHeaderField("Last-Modified").orEmpty().trim()
+                        val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        val patched = patchGameScriptSource(raw)
+                        val bytes = patched.toByteArray(Charsets.UTF_8)
+                        writeCachedPatchedBytes(url, bytes, cacheDir, etag = etag, lastModified = lastMod)
+                        return@withCrossProcessLock WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(bytes))
+                    } catch (_: Throwable) {
+                        if (attempt == 0) continue
+                    } finally {
+                        try { conn?.disconnect() } catch (_: Throwable) {}
+                    }
+                }
+                stale?.let {
+                    WebResourceResponse("application/javascript", "utf-8", entryStream(it))
+                }
             }
-            val stale = readEntry(url, cacheDir, maxAgeMs = STALE_FALLBACK_TTL_MS)
-            for (attempt in 0..1) {
+        }
+    }
+
+    /**
+     * Pre-downloads and patches game.js once in the coordinator process so worker processes
+     * (:slot1..8, :inspect) read the patched file directly from disk without heap spikes.
+     */
+    fun prewarmGameJsCache(gameUrl: String, cacheDir: File, forceCheck: Boolean = false): Boolean {
+        val baseUrl = gameUrl.trim().ifBlank { return false }
+        var resolvedJsUrl = ""
+        var htmlConn: HttpURLConnection? = null
+        try {
+            htmlConn = (URL(baseUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10000
+                readTimeout = 15000
+                instanceFollowRedirects = true
+                requestMethod = "GET"
+            }
+            if (htmlConn.responseCode in 200..299) {
+                val html = htmlConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val match = GAME_JS_SRC_REGEX.find(html)
+                val rawSrc = match?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                if (rawSrc.isNotEmpty()) {
+                    resolvedJsUrl = URI(baseUrl).resolve(rawSrc).toString()
+                }
+            }
+        } catch (_: Throwable) {
+        } finally {
+            try { htmlConn?.disconnect() } catch (_: Throwable) {}
+        }
+
+        if (resolvedJsUrl.isBlank()) {
+            resolvedJsUrl = try {
+                val u = URI(baseUrl)
+                val portPart = if (u.port > 0) ":${u.port}" else ""
+                "${u.scheme}://${u.host}$portPart/app/game.js?v=622"
+            } catch (_: Throwable) {
+                return false
+            }
+        }
+
+        return synchronized(fetchLock) {
+            withCrossProcessLock(cacheDir) {
+                if (!forceCheck && readEntry(resolvedJsUrl, cacheDir, maxAgeMs = FRESH_TTL_MS) != null) {
+                    return@withCrossProcessLock true
+                }
+                val stale = readEntry(resolvedJsUrl, cacheDir, maxAgeMs = STALE_FALLBACK_TTL_MS)
                 var conn: HttpURLConnection? = null
                 try {
-                    // Static public JS: never send account Cookie over direct socket (avoids real-IP/proxy session mismatch)
-                    conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    conn = (URL(resolvedJsUrl).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 15000
                         readTimeout = 45000
                         instanceFollowRedirects = true
                         requestMethod = "GET"
-                        val ua = userAgent ?: request.requestHeaders?.get("User-Agent")
-                        if (!ua.isNullOrBlank()) setRequestProperty("User-Agent", ua)
                         if (stale != null) {
                             if (stale.etag.isNotEmpty()) setRequestProperty("If-None-Match", stale.etag)
                             if (stale.lastModified.isNotEmpty()) setRequestProperty("If-Modified-Since", stale.lastModified)
                         }
-                        request.requestHeaders?.forEach { (k, v) ->
-                            if (!k.equals("Accept-Encoding", true) && !k.equals("Cookie", true) && !k.equals("Authorization", true)) {
-                                setRequestProperty(k, v)
-                            }
-                        }
                     }
                     val code = conn.responseCode
                     if (code == HttpURLConnection.HTTP_NOT_MODIFIED && stale != null) {
-                        touchEntry(url, stale, cacheDir)
-                        return@synchronized WebResourceResponse("application/javascript", "utf-8", entryStream(stale))
+                        touchEntry(resolvedJsUrl, stale, cacheDir)
+                        return@withCrossProcessLock true
                     }
-                    if (code !in 200..299) {
-                        if (attempt == 0) continue
-                        return@synchronized stale?.let {
-                            WebResourceResponse("application/javascript", "utf-8", entryStream(it))
-                        }
+                    if (code in 200..299) {
+                        val etag = conn.getHeaderField("ETag").orEmpty().trim()
+                        val lastMod = conn.getHeaderField("Last-Modified").orEmpty().trim()
+                        val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        val patched = patchGameScriptSource(raw)
+                        val bytes = patched.toByteArray(Charsets.UTF_8)
+                        writeCachedPatchedBytes(resolvedJsUrl, bytes, cacheDir, etag = etag, lastModified = lastMod)
+                        return@withCrossProcessLock true
                     }
-                    val etag = conn.getHeaderField("ETag").orEmpty().trim()
-                    val lastMod = conn.getHeaderField("Last-Modified").orEmpty().trim()
-                    val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    val patched = patchGameScriptSource(raw)
-                    val bytes = patched.toByteArray(Charsets.UTF_8)
-                    writeCachedPatchedBytes(url, bytes, cacheDir, etag = etag, lastModified = lastMod)
-                    return@synchronized WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(bytes))
                 } catch (_: Throwable) {
-                    if (attempt == 0) continue
                 } finally {
                     try { conn?.disconnect() } catch (_: Throwable) {}
                 }
-            }
-            stale?.let {
-                WebResourceResponse("application/javascript", "utf-8", entryStream(it))
+                stale != null
             }
         }
     }

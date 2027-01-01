@@ -74,6 +74,8 @@ class InspectActivity : Activity() {
         const val EXTRA_BRIDGE_PAYLOAD = "bridgePayload"
         const val EXTRA_DEVICE_SEED = "deviceSeed"
         const val EXTRA_DASHBOARD_PORT = "dashboardPort"
+        const val EXTRA_SWITCH_ACCOUNTS_JSON = "switchAccountsJson"
+        const val EXTRA_NEXT_ACCOUNT_ID = "nextAccountId"
 
         private val processKillHandler = Handler(Looper.getMainLooper())
         private var pendingKillRunnable: Runnable? = null
@@ -126,6 +128,8 @@ class InspectActivity : Activity() {
     private var lastInsetBottom: Int = 0
     private var lastInsetLeft: Int = 0
     private var lastInsetRight: Int = 0
+    private var switchAccountsJson: String = "[]"
+    private var pendingSwitchAccountId: String = ""
 
     private fun dp(v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
@@ -388,6 +392,7 @@ class InspectActivity : Activity() {
         val sessionJson = intent.getStringExtra(EXTRA_SESSION_JSON) ?: "{}"
         val deviceSeed = intent.getStringExtra(EXTRA_DEVICE_SEED) ?: ""
         dashboardPort = intent.getIntExtra(EXTRA_DASHBOARD_PORT, 8797).coerceIn(1024, 65535)
+        switchAccountsJson = intent.getStringExtra(EXTRA_SWITCH_ACCOUNTS_JSON) ?: "[]"
         val autoCfgStr = intent.getStringExtra(EXTRA_AUTO_CONFIG_JSON)
         baseAutoConfig = try {
             if (!autoCfgStr.isNullOrBlank()) AutoConfig.fromJson(JSONObject(autoCfgStr)) else AutoConfig()
@@ -460,9 +465,15 @@ class InspectActivity : Activity() {
         val fullBtn = makeCompactBarButton("⛶") { applyFullscreenBars(!isFullscreen) }
         fullBtnRef = fullBtn
 
+        val switchBtn = makeCompactBarButton("🔀 Đổi") { showQuickSwitchDialog() }.apply {
+            val count = try { org.json.JSONArray(switchAccountsJson).length() } catch (_: Throwable) { 0 }
+            visibility = if (count >= 2) View.VISIBLE else View.GONE
+        }
+
         val backBtn = makeCompactBarButton("⬅ Ẩn") { closeAndReturnToHeadless() }
 
         bar.addView(titleTv)
+        bar.addView(switchBtn)
         bar.addView(toggleBtn)
         bar.addView(settingsBtn)
         bar.addView(reloadBtn)
@@ -929,11 +940,43 @@ class InspectActivity : Activity() {
         }
     }
 
+    private fun showQuickSwitchDialog() {
+        val arr = try { org.json.JSONArray(switchAccountsJson) } catch (_: Throwable) { org.json.JSONArray() }
+        if (arr.length() < 2) return
+        val ids = mutableListOf<String>()
+        val labels = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id")
+            val label = o.optString("label").ifBlank { id }
+            if (id.isNotBlank()) {
+                ids.add(id)
+                labels.add(if (id == accountId) "✅ $label (đang xem)" else label)
+            }
+        }
+        if (ids.size < 2) return
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Chuyển nhanh tài khoản (tách Proxy)")
+            .setItems(labels.toTypedArray()) { _, which ->
+                val targetId = ids.getOrNull(which) ?: return@setItems
+                if (targetId == accountId) return@setItems
+                pendingSwitchAccountId = targetId
+                closeAndReturnToHeadless()
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
     private fun finishInspectClose(snap: String) {
         if (closeFinalized) return
         closeFinalized = true
         cleanupInspectStorage()
         notifyClosed(snap)
+        if (pendingSwitchAccountId.isNotBlank()) {
+            finish()
+            scheduleKillProcess(250L)
+            return
+        }
         // Kéo MainActivity lên foreground trước khi finish() để tránh ROM coi removeTask() là vuốt tắt app.
         try {
             startActivity(Intent(this, MainActivity::class.java).apply {
@@ -983,6 +1026,7 @@ class InspectActivity : Activity() {
             putExtra(EXTRA_ACCOUNT_ID, accountId)
             putExtra(EXTRA_UPDATED_LOCAL_JSON, localJson)
             putExtra(EXTRA_WAS_RUNNING, wasRunning)
+            putExtra(EXTRA_NEXT_ACCOUNT_ID, pendingSwitchAccountId)
         })
     }
 

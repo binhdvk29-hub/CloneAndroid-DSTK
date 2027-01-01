@@ -2386,4 +2386,24 @@ class ShiftSchedulerAndStoreTest {
         assertTrue(coordKt.contains("18_000L"))
         assertTrue(coordKt.contains("preSnap"))
     }
+
+    @Test
+    fun v2050_phase1PrewarmSleepWakeAndQuickSwitch() {
+        val cacheDir = tempFolder.newFolder("gp_cache")
+        val url = "https://volamidle.vn/app/game.js?v=622"
+        val sample = "console.log('ok');".toByteArray(Charsets.UTF_8)
+        com.volam.cloneandroid.inject.GamePatcher.writeCachedPatchedBytes(url, sample, cacheDir, etag = "\"e1\"", lastModified = "Wed, 01 Jan 2027 00:00:00 GMT")
+        val readBack = com.volam.cloneandroid.inject.GamePatcher.readCachedPatchedBytes(url, cacheDir)
+        assertNotNull(readBack)
+        assertEquals("console.log('ok');", readBack!!.toString(Charsets.UTF_8))
+
+        val effects = com.volam.cloneandroid.ui.SleepWakeController.buildWakeSuppressVisualEffects(
+            existingEffects = 0,
+            sdkInt = android.os.Build.VERSION_CODES.P
+        )
+        assertTrue(effects != 0)
+
+        assertEquals("switchAccountsJson", InspectActivity.EXTRA_SWITCH_ACCOUNTS_JSON)
+        assertEquals("nextAccountId", InspectActivity.EXTRA_NEXT_ACCOUNT_ID)
+    }
 }

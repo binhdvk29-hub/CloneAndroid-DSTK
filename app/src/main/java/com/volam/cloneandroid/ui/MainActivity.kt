@@ -133,7 +133,9 @@ class MainActivity : Activity() {
     private var oledOverlay: FrameLayout? = null
     private var oledClockTxt: TextView? = null
     private var oledStatusTxt: TextView? = null
+    private var oledDndStatusBtn: TextView? = null
     private var oledAutoBtn: Button? = null
+    private lateinit var sleepWakeController: SleepWakeController
     private var autoOledEnabled: Boolean = true
     private var lastUserTouchAt: Long = System.currentTimeMillis()
     private var hasAnyRunningAccount: Boolean = false
@@ -280,6 +282,8 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        sleepWakeController = SleepWakeController(applicationContext)
+        sleepWakeController.restoreIfOrphaned()
 
         ContextCompat.registerReceiver(
             this,
@@ -680,6 +684,22 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(22), 0, 0)
         }
+        val oDndBtn = TextView(this).apply {
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+            setOnClickListener {
+                if (!sleepWakeController.hasDndPolicyAccess()) {
+                    try {
+                        startActivity(SleepWakeController.dndPolicySettingsIntent())
+                    } catch (_: Throwable) {}
+                }
+            }
+        }
         val oAutoBtn = Button(this).apply {
             text = "🌙 Tự đen màn hình sau 3p: BẬT"
             textSize = 11f
@@ -706,11 +726,13 @@ class MainActivity : Activity() {
         }
         oledClockTxt = oClock
         oledStatusTxt = oStatus
+        oledDndStatusBtn = oDndBtn
         oledAutoBtn = oAutoBtn
         oledInner.addView(oClock)
         oledInner.addView(oSub)
         oledInner.addView(oStatus)
         oledInner.addView(oWake)
+        oledInner.addView(oDndBtn)
         oledInner.addView(oAutoBtn)
         oled.addView(oledInner)
         oledOverlay = oled
@@ -953,17 +975,39 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun updateOledDndStatus() {
+        val btn = oledDndStatusBtn ?: return
+        if (sleepWakeController.isNotificationWakeSuppressed()) {
+            btn.text = "🔕 Đã chặn tự sáng thông báo (tự khôi phục khi mở)"
+            btn.setTextColor(Color.parseColor("#58a6ff"))
+            btn.background = null
+            btn.isClickable = false
+        } else if (!sleepWakeController.hasDndPolicyAccess()) {
+            btn.text = "⚙️ Chưa chặn tự sáng thông báo · Chạm để cấp quyền"
+            btn.setTextColor(Color.parseColor("#6e7681"))
+            btn.background = roundedBg("#0d1117", "#30363d", 1, 6)
+            btn.isClickable = true
+        } else {
+            btn.text = ""
+            btn.background = null
+            btn.isClickable = false
+        }
+    }
+
     private fun setOledOverlayVisible(show: Boolean) {
         oledOpen = show
         oledOverlay?.visibility = if (show) View.VISIBLE else View.GONE
         oledAutoBtn?.text = if (autoOledEnabled) "🌙 Tự đen màn hình sau 3p: BẬT" else "🌙 Tự đen màn hình sau 3p: TẮT"
         applyScreenDim(show)
         if (show) {
+            sleepWakeController.pauseAutoScreenWake()
+            updateOledDndStatus()
             updateOledOverlayText()
             // Immediately pause GPU rendering of all live panes while OLED is on
             CoordinatorService.instance?.detachAllLiveTabSurfaces()
             panes.values.forEach { it.hasLivePackage = false }
         } else {
+            sleepWakeController.restoreAutoScreenWake()
             lastUserTouchAt = System.currentTimeMillis()
             scheduleSurfaceSync(immediate = true)
         }
@@ -1760,7 +1804,10 @@ class MainActivity : Activity() {
             if (it.onSurfacePackageReady != null) it.onSurfacePackageReady = null
             if (it.onInputFocusRequested != null) it.onInputFocusRequested = null
         }
-        if (oledOpen) applyScreenDim(false)
+        if (oledOpen) {
+            applyScreenDim(false)
+            sleepWakeController.restoreAutoScreenWake()
+        }
         try { unregisterReceiver(exitReceiver) } catch (_: Throwable) {}
         try { unregisterReceiver(screenWakeReceiver) } catch (_: Throwable) {}
         panes.clear()
