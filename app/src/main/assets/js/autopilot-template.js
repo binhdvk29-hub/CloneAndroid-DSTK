@@ -642,11 +642,17 @@
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  function setAction(text) {
-    if (state.lastActionText !== text && typeof window.__pcEmitHost === 'function') {
+  function setAction(text, silent = false) {
+    if (!silent && state.lastActionText !== text && typeof window.__pcEmitHost === 'function') {
       try { window.__pcEmitHost('gameLog', String(text || '')); } catch (_) {}
     }
     state.lastActionText = text;
+  }
+
+  function log(msg) {
+    if (typeof window.__pcEmitHost === 'function') {
+      try { window.__pcEmitHost('gameLog', String(msg || '')); } catch (_) {}
+    }
   }
 
   // ==================== STEALTH MODE & IDLE AUTO-CLOSE ====================
@@ -1070,7 +1076,7 @@
     try {
       if (typeof localRewardBusy !== 'undefined' && localRewardBusy) return true;
       if (typeof localRewardPending === 'function' && localRewardPending()) return true;
-      if (window.localGameStorage && window.localGameStorage.frozen) return true;
+      if (window.localGameStorage && (window.localGameStorage.frozen || window.localGameStorage.pending)) return true;
       if (typeof localEquipmentJobs !== 'undefined' && localEquipmentJobs && localEquipmentJobs.size > 0) return true;
       if (typeof localProgressionPointsQueue !== 'undefined' && localProgressionPointsQueue?.entries?.length > 0) return true;
     } catch (_) {
@@ -1861,6 +1867,23 @@
     return opened < Math.min(maxBoxes, total) && cost > 0 && tokens >= cost;
   }
 
+  function wantDongSonFullTrip(lv, cfg) {
+    if (!wantDongSonOpen(lv, cfg)) return false;
+    const maxBoxes = Math.max(1, Math.min(8, Number(cfg.evDongSonMaxBoxes) || 8));
+    const opened = Number(lv.dongSonOpened) || 0;
+    const total = Number(lv.dongSonTotal) || 8;
+    const target = Math.min(maxBoxes, total);
+    const prices = (Array.isArray(lv.dongSonPrices) && lv.dongSonPrices.length >= total)
+      ? lv.dongSonPrices
+      : [10, 35, 50, 80, 150, 300, 400, 400];
+    let need = 0;
+    for (let i = opened; i < target; i++) {
+      need += Math.max(0, Number(prices[i]) || 0);
+    }
+    const tokens = Number(lv.tokens) || 0;
+    return need > 0 && tokens >= need;
+  }
+
   function startTownTrip(live, currentMode, reason) {
     const actions = window.__VLM_GAME_ACTIONS__;
     if (!actions || typeof actions.goTown !== 'function') return false;
@@ -2063,29 +2086,39 @@
           await waitTxIdle(4000);
           await sleep(250);
         }
-        if (ap.evDongSonEnabled && typeof actions.openDongSonBox === 'function') {
+        const openDsFn = (actions && typeof actions.openDongSonBox === 'function')
+          ? actions.openDongSonBox.bind(actions)
+          : (window.__VLM_REWARDS__ && typeof window.__VLM_REWARDS__.openDongSonBox === 'function'
+            ? window.__VLM_REWARDS__.openDongSonBox.bind(window.__VLM_REWARDS__) : null);
+        if (ap.evDongSonEnabled && openDsFn) {
           let dsCount = 0;
+          let dsLastFail = '';
           for (let dsTry = 0; dsTry < 8; dsTry++) {
             const lvDs = readLiveGameState(null);
             if (!wantDongSonOpen(lvDs, ap)) break;
             let dsRes = null;
-            for (let retryDs = 0; retryDs < 3; retryDs++) {
+            for (let retryDs = 0; retryDs < 6; retryDs++) {
               state.txCooldownUntil = 0;
               await waitTxIdle(4000);
-              dsRes = await actions.openDongSonBox(Number(lvDs.dongSonOpened) || 0).catch(() => null);
+              dsRes = await openDsFn(Number(lvDs.dongSonOpened) || 0).catch(() => null);
               if (dsRes && dsRes.ok) break;
-              const rsn = String(dsRes?.reason || '');
-              if (rsn === 'equip_busy' || rsn === 'busy' || rsn === 'pending') {
-                await sleep(800);
+              const rsn = String(dsRes?.reason || dsRes?.error || '');
+              dsLastFail = rsn;
+              if (rsn === 'storage_pending' || rsn === 'tx_busy' || rsn === 'equip_busy' || rsn === 'busy' || rsn === 'pending' || rsn === 'need_town') {
+                await sleep(1000);
                 continue;
               }
               break;
             }
-            if (!dsRes || !dsRes.ok) break;
+            if (!dsRes || !dsRes.ok) {
+              if (dsLastFail) log(`⚠️ Mở Hộp Đông Sơn #${(Number(lvDs.dongSonOpened) || 0) + 1} thất bại: ${dsLastFail}`);
+              break;
+            }
             dsCount++;
-            await sleep(450);
+            await sleep(700);
           }
           if (dsCount > 0) trip.notes.push(`mở ${dsCount} Hộp Đông Sơn`);
+          else if (trip.reason === 'Mở Hộp Đông Sơn') state.lastDongSonTripAt = Date.now() + 10 * 60000;
         }
         if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.runTownChores === 'function') {
           state.txCooldownUntil = 0;
@@ -2882,9 +2915,13 @@
         const opened = Number(live?.dongSonOpened) || 0;
         const cost = Number(live?.dongSonNextCost) || 0;
         const act = window.__VLM_GAME_ACTIONS__;
-        if (wantDongSonOpen(live, ap) && act && typeof act.openDongSonBox === 'function') {
+        const openDsFn = (act && typeof act.openDongSonBox === 'function')
+          ? act.openDongSonBox.bind(act)
+          : (window.__VLM_REWARDS__ && typeof window.__VLM_REWARDS__.openDongSonBox === 'function'
+            ? window.__VLM_REWARDS__.openDongSonBox.bind(window.__VLM_REWARDS__) : null);
+        if (wantDongSonOpen(live, ap) && openDsFn) {
           state.dongSonNextCheckAt = now;
-          const dsRes = await runWithTxLock(() => act.openDongSonBox(opened).catch(() => null), 4000);
+          const dsRes = await runWithTxLock(() => openDsFn(opened).catch(() => null), 4000);
           if (dsRes && dsRes.ok) {
             setAction(`🪙 Mở Hộp Đông Sơn #${opened + 1} (-${cost} xu)`);
             return;
@@ -2930,23 +2967,24 @@
           startTownTrip(live, currentMode, `Bán đồ (${invLenMain}/${invMaxMain})`);
           return;
         }
+        if (wantDongSonFullTrip(live, ap) && now - (state.lastDongSonTripAt || 0) >= 5 * 60000 && canStartTownTripNow(live, ap, true)) {
+          state.lastDongSonTripAt = now;
+          startTownTrip(live, currentMode, 'Mở Hộp Đông Sơn');
+          return;
+        }
         if (canStartTownTripNow(live, ap, false)) {
           if (state.buffNeedsTown && now - (state.lastTownBuffTripAt || 0) >= 10 * 60000) {
             state.lastTownBuffTripAt = now;
             startTownTrip(live, currentMode, 'Dùng/mua Buff');
             return;
           }
-          if (wantDongSonOpen(live, ap) && now - (state.lastDongSonTripAt || 0) >= 5 * 60000) {
-            state.lastDongSonTripAt = now;
-            startTownTrip(live, currentMode, 'Mở Hộp Đông Sơn');
-            return;
-          }
           if (now - (state.lastTownFullTripAt || 0) >= 30 * 60000) {
             const wantExSet = keepGoldSetIds.length > 0 && typeof actionsGold?.hasCompleteGoldSet === 'function' && actionsGold.hasCompleteGoldSet(keepGoldSetIds);
             const wantSellHkc = grpsMain.length > 0 && typeof actionsGold?.hasSellableSharedGold === 'function' && actionsGold.hasSellableSharedGold(grpsMain, keepGoldSetIds);
             const wantRwTown = Boolean(ap.autoRewards && state.rewardsNeedsTown);
-            if (wantExSet || wantSellHkc || wantRwTown) {
-              const rs = wantExSet ? 'Đổi bộ HKC' : (wantSellHkc ? 'Bán HKC thừa' : 'Mở thưởng');
+            const wantDongSonBatch = wantDongSonOpen(live, ap);
+            if (wantExSet || wantSellHkc || wantRwTown || wantDongSonBatch) {
+              const rs = wantExSet ? 'Đổi bộ HKC' : (wantSellHkc ? 'Bán HKC thừa' : (wantDongSonBatch ? 'Mở Hộp Đông Sơn' : 'Mở thưởng'));
               startTownTrip(live, currentMode, rs);
               return;
             }
@@ -3652,7 +3690,7 @@
                 }
               }
               const remSec = Math.max(0, Math.round((200_000 - Math.min(200_000, now - b.startedAt)) / 1000));
-              setAction(`Đo bãi ${b.idx + 1}/2 (Map ${b.zones[b.idx]} · còn ${remSec}s)${cdSuffix}`);
+              setAction(`Đo bãi ${b.idx + 1}/2 (Map ${b.zones[b.idx]} · còn ${remSec}s)${cdSuffix}`, true);
               return;
             }
             if (b.phase === 'done') {

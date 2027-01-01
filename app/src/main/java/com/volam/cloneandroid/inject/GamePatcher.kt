@@ -5,6 +5,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -12,16 +14,25 @@ import java.util.concurrent.ConcurrentHashMap
 
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
-    private const val FRESH_TTL_MS = 90_000L
+    private const val FRESH_TTL_MS = 30 * 60_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p79"
+    private const val PATCHER_CACHE_VER = "p81"
 
     private class CachedEntry(
-        val bytes: ByteArray,
+        val bytes: ByteArray? = null,
         val cachedAt: Long,
         val etag: String = "",
-        val lastModified: String = ""
+        val lastModified: String = "",
+        val file: File? = null
     )
+
+    private fun entryStream(entry: CachedEntry): InputStream {
+        val f = entry.file
+        if (f != null && f.isFile) {
+            return FileInputStream(f)
+        }
+        return ByteArrayInputStream(entry.bytes ?: ByteArray(0))
+    }
 
     private val memCache = ConcurrentHashMap<String, CachedEntry>()
     private val fetchLock = Any()
@@ -59,7 +70,7 @@ object GamePatcher {
                         etag = lines.getOrNull(0)?.trim().orEmpty()
                         lm = lines.getOrNull(1)?.trim().orEmpty()
                     }
-                    val entry = CachedEntry(f.readBytes(), f.lastModified(), etag, lm)
+                    val entry = CachedEntry(null, f.lastModified(), etag, lm, f)
                     memCache[url] = entry
                     return entry
                 }
@@ -69,11 +80,12 @@ object GamePatcher {
     }
 
     fun readCachedPatchedBytes(url: String, cacheDir: File? = null, nowMs: Long = System.currentTimeMillis()): ByteArray? {
-        return readEntry(url, cacheDir, nowMs, FRESH_TTL_MS)?.bytes
+        val entry = readEntry(url, cacheDir, nowMs, FRESH_TTL_MS) ?: return null
+        return entry.bytes ?: entry.file?.takeIf { it.isFile }?.readBytes()
     }
 
     private fun touchEntry(url: String, entry: CachedEntry, cacheDir: File? = null, nowMs: Long = System.currentTimeMillis()) {
-        val refreshed = CachedEntry(entry.bytes, nowMs, entry.etag, entry.lastModified)
+        val refreshed = CachedEntry(entry.bytes, nowMs, entry.etag, entry.lastModified, entry.file)
         memCache[url] = refreshed
         if (cacheDir != null) {
             try {
@@ -106,7 +118,13 @@ object GamePatcher {
                 if (etag.isNotEmpty() || lastModified.isNotEmpty()) {
                     File(dir, "$key.meta").writeText("$etag\n$lastModified", Charsets.UTF_8)
                 }
+                if (dst.isFile) {
+                    memCache[url] = CachedEntry(null, nowMs, etag, lastModified, dst)
+                }
             } catch (_: Throwable) {}
+        }
+        if (memCache[url] == null) {
+            memCache[url] = CachedEntry(bytes, nowMs, etag, lastModified, null)
         }
     }
 
@@ -121,12 +139,12 @@ object GamePatcher {
         if (!GAME_JS_REGEX.containsMatchIn(url)) return null
 
         readEntry(url, cacheDir, maxAgeMs = FRESH_TTL_MS)?.let { fresh ->
-            return WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(fresh.bytes))
+            return WebResourceResponse("application/javascript", "utf-8", entryStream(fresh))
         }
 
         return synchronized(fetchLock) {
             readEntry(url, cacheDir, maxAgeMs = FRESH_TTL_MS)?.let { fresh ->
-                return@synchronized WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(fresh.bytes))
+                return@synchronized WebResourceResponse("application/javascript", "utf-8", entryStream(fresh))
             }
             val stale = readEntry(url, cacheDir, maxAgeMs = STALE_FALLBACK_TTL_MS)
             for (attempt in 0..1) {
@@ -153,12 +171,12 @@ object GamePatcher {
                     val code = conn.responseCode
                     if (code == HttpURLConnection.HTTP_NOT_MODIFIED && stale != null) {
                         touchEntry(url, stale, cacheDir)
-                        return@synchronized WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(stale.bytes))
+                        return@synchronized WebResourceResponse("application/javascript", "utf-8", entryStream(stale))
                     }
                     if (code !in 200..299) {
                         if (attempt == 0) continue
                         return@synchronized stale?.let {
-                            WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(it.bytes))
+                            WebResourceResponse("application/javascript", "utf-8", entryStream(it))
                         }
                     }
                     val etag = conn.getHeaderField("ETag").orEmpty().trim()
@@ -175,7 +193,7 @@ object GamePatcher {
                 }
             }
             stale?.let {
-                WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(it.bytes))
+                WebResourceResponse("application/javascript", "utf-8", entryStream(it))
             }
         }
     }
@@ -970,11 +988,12 @@ window.__VLM_GAME_STATE__ = {
       const total = arr.length || 8;
       const opened = Array.isArray(used) ? used.length : 0;
       const nextCost = (opened < total && arr[opened]) ? (Number(arr[opened][0]) || 0) : 0;
+      const prices = arr.map(function (x) { return Number(x && x[0]) || 0; });
       const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
       const knbWon = (typeof oe !== "undefined" && oe && oe.wallet && oe.wallet.dongSonKnb && oe.wallet.dongSonKnb.day === day)
         ? (Number(oe.wallet.dongSonKnb.knb) || 0) : 0;
-      return { tokens: tokens, opened: opened, total: total, nextCost: nextCost, knbWon: knbWon };
-    }, { tokens: 0, opened: 0, total: 8, nextCost: 0, knbWon: 0 });
+      return { tokens: tokens, opened: opened, total: total, nextCost: nextCost, prices: prices, knbWon: knbWon };
+    }, { tokens: 0, opened: 0, total: 8, nextCost: 0, prices: [], knbWon: 0 });
     const lbOk = safe(function () {
       if (o.lvl < 20) return false;
       if (serverAuthority) {
@@ -1260,6 +1279,7 @@ window.__VLM_GAME_STATE__ = {
       dongSonOpened: dongSon.opened,
       dongSonTotal: dongSon.total,
       dongSonNextCost: dongSon.nextCost,
+      dongSonPrices: dongSon.prices,
       dongSonKnbWon: dongSon.knbWon,
       serverAuthority: serverAuthority,
       assassinBudgetKnown: assassinBudgetKnown,
@@ -5442,11 +5462,21 @@ window.__VLM_REWARDS__ = {
       if (typeof localRewardPending === "function" && localRewardPending()) return { ok: false, reason: "pending" };
       if (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0) return { ok: false, reason: "equip_busy" };
       if (window.localGameStorage && window.localGameStorage.frozen) return { ok: false, reason: "frozen" };
+      if (window.localGameStorage && window.localGameStorage.pending) return { ok: false, reason: "storage_pending" };
+      if (typeof localTownOnlyEnabled === "function" && localTownOnlyEnabled() && typeof localTownReady === "function" && !localTownReady()) return { ok: false, reason: "need_town" };
       if (typeof localRewardAction === "function") {
-        const r = await localRewardAction("/api/reward-wallet/event", { slot: m0, turn: t });
+        localRewardAction.lastError = "";
+        const r = await localRewardAction("/api/reward-wallet/event", { slot: m0, turn: t + 1 });
         const pAfter = typeof Q === "function" ? Q() : null;
         const usedAfter = (typeof localEventDailyItems === "function" && pAfter) ? localEventDailyItems(pAfter) : [];
-        return { ok: Boolean(r) || usedAfter.length > t, turn: t, cost: cost, result: r || null };
+        const okNow = Boolean(r) || usedAfter.length > t;
+        return {
+          ok: okNow,
+          turn: t,
+          cost: cost,
+          result: r || null,
+          reason: okNow ? "" : String((localRewardAction && localRewardAction.lastError) || "action_failed")
+        };
       }
       return { ok: false, reason: "no_fn" };
     } catch (err) {
