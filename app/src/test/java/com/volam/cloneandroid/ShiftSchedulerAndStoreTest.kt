@@ -573,7 +573,7 @@ class ShiftSchedulerAndStoreTest {
         val settings = store.getSettings()
         assertTrue(settings.lowRamMode)
         assertEquals(150, settings.fpsHeadlessMs)
-        assertEquals(60, settings.softReloadMinutes)
+        assertEquals(240, settings.softReloadMinutes)
 
         val preload = JsScripts.buildPreloadScript(
             tabIndex = 0,

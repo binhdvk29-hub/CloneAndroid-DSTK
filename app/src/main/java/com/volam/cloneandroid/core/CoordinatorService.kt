@@ -669,10 +669,10 @@ class CoordinatorService : Service() {
                     com.volam.cloneandroid.inject.GamePatcher.prewarmGameJsCache(
                         gameUrl = gameUrl,
                         cacheDir = applicationContext.cacheDir,
-                        forceCheck = true
+                        forceCheck = false
                     )
                 } catch (_: Throwable) {}
-                delay(25 * 60_000L)
+                delay(4 * 60 * 60_000L)
             }
         }
     }

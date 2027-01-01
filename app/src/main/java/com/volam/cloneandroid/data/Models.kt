@@ -1080,7 +1080,7 @@ data class AppSettings(
     val maxConcurrentTabs: Int = 4, // Optimal default for 6-8GB RAM phones (up to 8/IP)
     val fpsHeadlessMs: Int = 150,
     val staggerLoginMs: Int = 5000,
-    val softReloadMinutes: Int = 60,
+    val softReloadMinutes: Int = 240,
     val goldRebalanceEnabled: Boolean = false,
     val goldSetShareEnabled: Boolean = false,
     val horseShareEnabled: Boolean = false,

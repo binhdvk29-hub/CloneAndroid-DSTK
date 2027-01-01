@@ -14,13 +14,24 @@ import java.net.URL
 import java.nio.channels.FileLock
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.GZIPInputStream
 
 object GamePatcher {
     private val GAME_JS_REGEX = Regex("game\\.js(\\?|$)", RegexOption.IGNORE_CASE)
     private val GAME_JS_SRC_REGEX = Regex("""<script[^>]+src=["']([^"']*game\.js[^"']*)["']""", RegexOption.IGNORE_CASE)
-    private const val FRESH_TTL_MS = 60 * 60_000L
+    private const val FRESH_TTL_MS = 4 * 60 * 60_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
     private const val PATCHER_CACHE_VER = "p81"
+
+    private fun readResponseText(conn: HttpURLConnection): String {
+        val rawStream = conn.inputStream
+        val stream = if (conn.contentEncoding?.contains("gzip", ignoreCase = true) == true) {
+            GZIPInputStream(rawStream)
+        } else {
+            rawStream
+        }
+        return stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }
 
     private inline fun <T> withCrossProcessLock(cacheDir: File?, block: () -> T): T {
         if (cacheDir == null) return block()
@@ -193,6 +204,7 @@ object GamePatcher {
                                     setRequestProperty(k, v)
                                 }
                             }
+                            setRequestProperty("Accept-Encoding", "gzip")
                         }
                         val code = conn.responseCode
                         if (code == HttpURLConnection.HTTP_NOT_MODIFIED && stale != null) {
@@ -207,7 +219,7 @@ object GamePatcher {
                         }
                         val etag = conn.getHeaderField("ETag").orEmpty().trim()
                         val lastMod = conn.getHeaderField("Last-Modified").orEmpty().trim()
-                        val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        val raw = readResponseText(conn)
                         val patched = patchGameScriptSource(raw)
                         val bytes = patched.toByteArray(Charsets.UTF_8)
                         writeCachedPatchedBytes(url, bytes, cacheDir, etag = etag, lastModified = lastMod)
@@ -239,9 +251,10 @@ object GamePatcher {
                 readTimeout = 15000
                 instanceFollowRedirects = true
                 requestMethod = "GET"
+                setRequestProperty("Accept-Encoding", "gzip")
             }
             if (htmlConn.responseCode in 200..299) {
-                val html = htmlConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val html = readResponseText(htmlConn)
                 val match = GAME_JS_SRC_REGEX.find(html)
                 val rawSrc = match?.groupValues?.getOrNull(1)?.trim().orEmpty()
                 if (rawSrc.isNotEmpty()) {
@@ -276,6 +289,7 @@ object GamePatcher {
                         readTimeout = 45000
                         instanceFollowRedirects = true
                         requestMethod = "GET"
+                        setRequestProperty("Accept-Encoding", "gzip")
                         if (stale != null) {
                             if (stale.etag.isNotEmpty()) setRequestProperty("If-None-Match", stale.etag)
                             if (stale.lastModified.isNotEmpty()) setRequestProperty("If-Modified-Since", stale.lastModified)
@@ -289,7 +303,7 @@ object GamePatcher {
                     if (code in 200..299) {
                         val etag = conn.getHeaderField("ETag").orEmpty().trim()
                         val lastMod = conn.getHeaderField("Last-Modified").orEmpty().trim()
-                        val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        val raw = readResponseText(conn)
                         val patched = patchGameScriptSource(raw)
                         val bytes = patched.toByteArray(Charsets.UTF_8)
                         writeCachedPatchedBytes(resolvedJsUrl, bytes, cacheDir, etag = etag, lastModified = lastMod)

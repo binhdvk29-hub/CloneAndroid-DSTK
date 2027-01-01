@@ -94,7 +94,7 @@ open class BaseSlotWorkerService : Service() {
         var fpsMs: Int = 150
         var blockAssets: Boolean = true
         var lightCanvas: Boolean = true
-        var softReloadMin: Int = 60
+        var softReloadMin: Int = 240
         var deviceSeed: String = ""
         var proxyUser: String = ""
         var proxyPass: String = ""
@@ -419,7 +419,7 @@ open class BaseSlotWorkerService : Service() {
         sess.fpsMs = b.getInt(SlotProtocol.KEY_FPS_MS, 150)
         sess.blockAssets = b.getBoolean(SlotProtocol.KEY_BLOCK_ASSETS, true)
         sess.lightCanvas = b.getBoolean(SlotProtocol.KEY_LIGHT_CANVAS, true)
-        sess.softReloadMin = b.getInt(SlotProtocol.KEY_SOFT_RELOAD_MIN, 60).coerceIn(30, 1440)
+        sess.softReloadMin = b.getInt(SlotProtocol.KEY_SOFT_RELOAD_MIN, 240).coerceIn(30, 1440)
         sess.deviceSeed = b.getString(SlotProtocol.KEY_DEVICE_SEED, "") ?: ""
 
         val targetProxyUrl = b.getString(SlotProtocol.KEY_PROXY_URL, "")
@@ -659,12 +659,11 @@ open class BaseSlotWorkerService : Service() {
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 GamePatcher.interceptGameJsIfMatched(request, userAgent = chosenUa, cacheDir = applicationContext.cacheDir)?.let { return it }
-                if (sess.activeVisible || !sess.blockAssets || request == null) return super.shouldInterceptRequest(view, request)
-                val urlStr = request.url?.toString() ?: return null
-                if (urlStr.startsWith("data:") || urlStr.startsWith("blob:")) return null
-                // Never stub images with TRANSPARENT_PNG: Chromium caches blank sprites when tab becomes visible
-                if (MEDIA_FONT_EXT_REGEX.matches(urlStr)) {
-                    return WebResourceResponse("application/octet-stream", "binary", ByteArrayInputStream(EMPTY_BYTES))
+                if (sess.blockAssets && request != null) {
+                    val urlStr = request.url?.toString() ?: return null
+                    if (!urlStr.startsWith("data:") && !urlStr.startsWith("blob:") && MEDIA_FONT_EXT_REGEX.matches(urlStr)) {
+                        return WebResourceResponse("application/octet-stream", "binary", ByteArrayInputStream(EMPTY_BYTES))
+                    }
                 }
                 return super.shouldInterceptRequest(view, request)
             }
