@@ -70,6 +70,7 @@ data class AutoConfig(
     val doWorldBossHk: Boolean = true,
     val doFieldGoldBoss: Boolean = true,
     val doAssassinBoat: Boolean = true,
+    val satDailyLimit: Int = 20,
     val autoUseLdt: Boolean = true,
     val useQtyLdt: Int = 0,
     val autoBuyLdt: Boolean = false,
@@ -100,6 +101,8 @@ data class AutoConfig(
     val evChristmasContribute: Boolean = false,
     val evChristmasContributeTarget: Int = 0,
     val evSeasonalExchange: Boolean = false,
+    val evDongSonEnabled: Boolean = false,
+    val evDongSonMaxBoxes: Int = 8,
     val evGhHarvestEnabled: Boolean = false,
     val evGhHarvestMode: String = "free",
     val evGhFreeWaitFull: Boolean = false,
@@ -189,6 +192,7 @@ data class AutoConfig(
         put("doWorldBossHk", doWorldBossHk)
         put("doFieldGoldBoss", doFieldGoldBoss)
         put("doAssassinBoat", doAssassinBoat)
+        put("satDailyLimit", if (satDailyLimit == 40) 40 else 20)
         put("autoUseLdt", autoUseLdt)
         put("useQtyLdt", useQtyLdt)
         put("autoBuyLdt", autoBuyLdt)
@@ -219,6 +223,8 @@ data class AutoConfig(
         put("evChristmasContribute", evChristmasContribute)
         put("evChristmasContributeTarget", evChristmasContributeTarget)
         put("evSeasonalExchange", evSeasonalExchange)
+        put("evDongSonEnabled", evDongSonEnabled)
+        put("evDongSonMaxBoxes", evDongSonMaxBoxes.coerceIn(1, 8))
         put("evGhHarvestEnabled", evGhHarvestEnabled)
         put("evGhHarvestMode", evGhHarvestMode)
         put("evGhFreeWaitFull", evGhFreeWaitFull)
@@ -359,6 +365,7 @@ data class AutoConfig(
             doWorldBossHk = if (patch.has("doWorldBossHk")) patch.optBoolean("doWorldBossHk", doWorldBossHk) else doWorldBossHk,
             doFieldGoldBoss = if (patch.has("doFieldGoldBoss")) patch.optBoolean("doFieldGoldBoss", doFieldGoldBoss) else doFieldGoldBoss,
             doAssassinBoat = if (patch.has("doAssassinBoat")) patch.optBoolean("doAssassinBoat", doAssassinBoat) else doAssassinBoat,
+            satDailyLimit = if (patch.has("satDailyLimit")) (if (patch.optInt("satDailyLimit", satDailyLimit) == 40) 40 else 20) else satDailyLimit,
             autoUseLdt = if (patch.has("autoUseLdt")) patch.optBoolean("autoUseLdt", autoUseLdt) else autoUseLdt,
             useQtyLdt = if (patch.has("useQtyLdt")) patch.optInt("useQtyLdt", useQtyLdt).coerceIn(0, 100) else useQtyLdt,
             autoBuyLdt = if (patch.has("autoBuyLdt")) patch.optBoolean("autoBuyLdt", autoBuyLdt) else autoBuyLdt,
@@ -377,14 +384,10 @@ data class AutoConfig(
             towerAfterLimitMode = if (patch.has("towerAfterLimitMode")) (if (patch.optString("towerAfterLimitMode") == "keep") "keep" else "farm") else towerAfterLimitMode,
             autoTowerEase = if (patch.has("autoTowerEase")) patch.optBoolean("autoTowerEase", autoTowerEase) else autoTowerEase,
             autoSellTown = false,
-            sellSharedGoldSets = if (patch.has("sellSharedGoldSets")) {
-                val valid = setOf("kim_phong", "dinh_quoc", "thien_hoang", "nhu_tinh", "hiep_cot", "an_bang", "dong_sat", "hong_anh")
-                val arr = patch.optJSONArray("sellSharedGoldSets")
-                if (arr != null) (0 until arr.length()).mapNotNull { arr.optString(it, "").trim().takeIf { id -> id in valid } }.distinct() else sellSharedGoldSets
-            } else sellSharedGoldSets,
+            sellSharedGoldSets = emptyList(),
             autoExchangeGoldSets = if (patch.has("autoExchangeGoldSets")) patch.optBoolean("autoExchangeGoldSets", autoExchangeGoldSets) else autoExchangeGoldSets,
             exchangeGoldSets = if (patch.has("exchangeGoldSets")) {
-                val valid = setOf("kim_phong", "thien_hoang", "dinh_quoc", "dong_sat", "an_bang")
+                val valid = setOf("kim_phong", "thien_hoang", "dinh_quoc", "dong_sat", "hiep_cot", "nhu_tinh", "an_bang")
                 val arr = patch.optJSONArray("exchangeGoldSets")
                 if (arr != null) (0 until arr.length()).mapNotNull { arr.optString(it, "").trim().takeIf { id -> id in valid } }.distinct() else exchangeGoldSets
             } else exchangeGoldSets,
@@ -400,6 +403,8 @@ data class AutoConfig(
             evChristmasContribute = if (patch.has("evChristmasContribute")) patch.optBoolean("evChristmasContribute", evChristmasContribute) else evChristmasContribute,
             evChristmasContributeTarget = (if (patch.has("evChristmasContributeTarget")) patch.optInt("evChristmasContributeTarget", evChristmasContributeTarget) else evChristmasContributeTarget).coerceIn(0, 770),
             evSeasonalExchange = if (patch.has("evSeasonalExchange")) patch.optBoolean("evSeasonalExchange", evSeasonalExchange) else evSeasonalExchange,
+            evDongSonEnabled = if (patch.has("evDongSonEnabled")) patch.optBoolean("evDongSonEnabled", evDongSonEnabled) else evDongSonEnabled,
+            evDongSonMaxBoxes = (if (patch.has("evDongSonMaxBoxes")) patch.optInt("evDongSonMaxBoxes", evDongSonMaxBoxes) else evDongSonMaxBoxes).coerceIn(1, 8),
             evGhHarvestEnabled = if (patch.has("evGhHarvestEnabled")) patch.optBoolean("evGhHarvestEnabled", evGhHarvestEnabled) else evGhHarvestEnabled,
             evGhHarvestMode = if (patch.has("evGhHarvestMode")) {
                 if (patch.optString("evGhHarvestMode", evGhHarvestMode) == "knb") "knb" else "free"

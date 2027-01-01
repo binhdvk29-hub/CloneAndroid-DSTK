@@ -721,11 +721,10 @@ class CoordinatorService : Service() {
                     if (!wasLost && anyProtectedOrFresh) {
                         delay(5_000L)
                     }
-                    val needTunnelReset = wasLost || workers.values.any { rt ->
-                        rt.slotIndex in 1..MAX_WORKER_SLOTS &&
-                            rt.status in listOf("LOGGING_IN", "RUNNING", "ERROR") &&
-                            rt.phase in listOf("RETRYING", "LOADING", "OFFLINE")
+                    val hasHealthyRunning = workers.values.any { rt ->
+                        rt.status == "RUNNING" && rt.phase == "IN_GAME"
                     }
+                    val needTunnelReset = wasLost || !hasHealthyRunning
                     if (needTunnelReset) {
                         socksBridge.resetActiveTunnels()
                         proxyDeadRetryAt.clear()

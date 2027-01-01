@@ -721,7 +721,7 @@ open class BaseSlotWorkerService : Service() {
                         mainHandler.postDelayed({ if (sess.isActive) try { view?.reload() } catch (_: Throwable) {} }, 2500L)
                         return
                     }
-                    if (sess.proxyFailStreak >= (if (isMainDoc) 2 else 3)) {
+                    if (sess.proxyFailStreak >= (if (isAuth) 3 else 5)) {
                         val errMsg = "🚫 Proxy lỗi ($desc) — đã dừng để không rơi IP gốc"
                         sess.proxyDead = true
                         sess.isActive = false
@@ -903,7 +903,7 @@ open class BaseSlotWorkerService : Service() {
                     val elapsedSinceLoad = nowErr - sess.lastReloadAt
                     if (elapsedSinceLoad >= 60_000L) {
                         sess.evalFailStreak++
-                        if (sess.evalFailStreak >= 6 && nowErr - sess.lastStuckReloadAt >= 120_000L) {
+                        if (sess.evalFailStreak >= 12 && nowErr - sess.lastStuckReloadAt >= 120_000L) {
                             sess.lastStuckReloadAt = nowErr
                             sess.lastReloadAt = nowErr
                             sess.evalFailStreak = 0
@@ -966,8 +966,8 @@ open class BaseSlotWorkerService : Service() {
 
                     val wantsTower = sess.autoConfig.thapNeDon || (sess.autoConfig.afterDailyEnabled && sess.autoConfig.thap && !sess.autoConfig.afterDailyFarm)
                     if (!sess.isProtectedBattle(now) && !sess.transferBusy && wantsTower && sess.lastTelemetryAt > 0L &&
-                        now - sess.lastTelemetryAt >= 90_000L &&
-                        now - sess.lastStuckReloadAt >= 120_000L
+                        now - sess.lastTelemetryAt >= 180_000L &&
+                        now - sess.lastStuckReloadAt >= 180_000L
                     ) {
                         sess.lastStuckReloadAt = now
                         sess.lastTelemetryAt = now
@@ -1036,10 +1036,10 @@ open class BaseSlotWorkerService : Service() {
                         if (sess.retryingSince == 0L) sess.retryingSince = now
                         val isRateOrRestart = Regex("429|quá nhanh|quá nhiều|serverRestartNotice|khởi động lại", RegexOption.IGNORE_CASE)
                             .containsMatchIn("$action $loginErr")
-                        val retryBaseMs = if (isRateOrRestart) 90_000L else 45_000L
+                        val retryBaseMs = 90_000L
                         val retryMult = longArrayOf(1L, 2L, 4L)[sess.retryingReloadStreak.coerceAtMost(2)]
                         val retryWaitMs = (retryBaseMs * retryMult).coerceAtMost(300_000L) + sess.tabIndex * 4_000L
-                        val retryCooldownMs = if (isRateOrRestart) 90_000L else 45_000L
+                        val retryCooldownMs = 90_000L
                         if (!sess.isProtectedBattle(now) && now - sess.retryingSince >= retryWaitMs && now - sess.lastStuckReloadAt >= retryCooldownMs) {
                             sess.lastStuckReloadAt = now
                             sess.retryingSince = now
@@ -1090,7 +1090,7 @@ open class BaseSlotWorkerService : Service() {
                     val elapsedReload = now - sess.lastReloadAt
                     wv.evaluateJavascript("(function(){try{var p=window.performance&&performance.memory;return p?(p.usedJSHeapSize/1048576):0;}catch(e){return 0;}})();") { hStr ->
                         val curHeap = hStr?.trim()?.toDoubleOrNull() ?: 0.0
-                        if (curHeap < 180.0 && elapsedReload < reloadMs * 3L) {
+                        if (curHeap < 220.0) {
                             sess.lastReloadAt = System.currentTimeMillis()
                             try {
                                 wv.evaluateJavascript("(function(){try{['chatLog','log','msgLog'].forEach(function(id){var el=document.getElementById(id);if(el&&el.children&&el.children.length>80){while(el.children.length>40)el.removeChild(el.firstChild);}});}catch(e){}})();", null)

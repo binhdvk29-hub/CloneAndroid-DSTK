@@ -1841,6 +1841,16 @@
     return true;
   }
 
+  function wantDongSonOpen(lv, cfg) {
+    if (!lv || !cfg || !cfg.evDongSonEnabled) return false;
+    const maxBoxes = Math.max(1, Math.min(8, Number(cfg.evDongSonMaxBoxes) || 8));
+    const opened = Number(lv.dongSonOpened) || 0;
+    const total = Number(lv.dongSonTotal) || 8;
+    const cost = Number(lv.dongSonNextCost) || 0;
+    const tokens = Number(lv.tokens) || 0;
+    return opened < Math.min(maxBoxes, total) && cost > 0 && tokens >= cost;
+  }
+
   function startTownTrip(live, currentMode, reason) {
     const actions = window.__VLM_GAME_ACTIONS__;
     if (!actions || typeof actions.goTown !== 'function') return false;
@@ -1977,6 +1987,9 @@
           if (sr && sr.ok && sr.sold > 0) {
             state.lastSellAt = Date.now();
             trip.notes.push(`bán ${sr.sold} món`);
+          } else {
+            state.bagZeroSellAt = Date.now();
+            state.bagZeroSellInv = invLen;
           }
         }
         stepIdx = 1;
@@ -2844,15 +2857,6 @@
       }
 
       // 0b. Tự mở Hộp Đông Sơn (Đông Sơn Kim Tiền) khi đã ở Biện Kinh hoặc khi không bị khóa thành
-      const wantDongSonOpen = (lv, cfg) => {
-        if (!lv || !cfg || !cfg.evDongSonEnabled) return false;
-        const maxBoxes = Math.max(1, Math.min(8, Number(cfg.evDongSonMaxBoxes) || 8));
-        const opened = Number(lv.dongSonOpened) || 0;
-        const total = Number(lv.dongSonTotal) || 8;
-        const cost = Number(lv.dongSonNextCost) || 0;
-        const tokens = Number(lv.tokens) || 0;
-        return opened < Math.min(maxBoxes, total) && cost > 0 && tokens >= cost;
-      };
       // ap.evDongSonMaxBoxes checked in wantDongSonOpen(live, ap)
       if (ap.evDongSonEnabled && !isTownOnlyBlocked() && now - (state.dongSonNextCheckAt || 0) >= 15000 && !overlayBusy) {
         const opened = Number(live?.dongSonOpened) || 0;
@@ -2900,22 +2904,34 @@
       // Đã bỏ hoàn toàn tự bán HKC lấy Bạc để tránh bán nhầm đồ bộ
       const grpsMain = [];
       if (isTownOnlyBlocked() && !live?.town && !overlayBusy && !isGameTxBusy()) {
-        const needSellCd = invNearFull && (now - (state.lastTownFullTripAt || 0) >= 45000);
-        const needErrandCd = now - (state.lastTownFullTripAt || 0) >= 180000;
+        const bagZeroBackoff = Boolean(state.bagZeroSellAt && now - state.bagZeroSellAt < 10 * 60000 && invLenMain <= (state.bagZeroSellInv || 0));
+        const needSellCd = invNearFull && !bagZeroBackoff && (now - (state.lastTownFullTripAt || 0) >= 120000);
         if (needSellCd && canStartTownTripNow(live, ap, true)) {
           startTownTrip(live, currentMode, `Bán đồ (${invLenMain}/${invMaxMain})`);
           return;
         }
-        if (needErrandCd && canStartTownTripNow(live, ap, false)) {
-          const wantExSet = keepGoldSetIds.length > 0 && typeof actionsGold?.hasCompleteGoldSet === 'function' && actionsGold.hasCompleteGoldSet(keepGoldSetIds);
-          const wantSellHkc = grpsMain.length > 0 && typeof actionsGold?.hasSellableSharedGold === 'function' && actionsGold.hasSellableSharedGold(grpsMain, keepGoldSetIds);
+        if (canStartTownTripNow(live, ap, false)) {
+          if (state.buffNeedsTown && now - (state.lastTownBuffTripAt || 0) >= 10 * 60000) {
+            state.lastTownBuffTripAt = now;
+            startTownTrip(live, currentMode, 'Dùng/mua Buff');
+            return;
+          }
+          if (now - (state.lastTownFullTripAt || 0) >= 30 * 60000) {
+            const wantExSet = keepGoldSetIds.length > 0 && typeof actionsGold?.hasCompleteGoldSet === 'function' && actionsGold.hasCompleteGoldSet(keepGoldSetIds);
+            const wantSellHkc = grpsMain.length > 0 && typeof actionsGold?.hasSellableSharedGold === 'function' && actionsGold.hasSellableSharedGold(grpsMain, keepGoldSetIds);
+            const wantRwTown = Boolean(ap.autoRewards && state.rewardsNeedsTown);
+            const wantDongSon = wantDongSonOpen(live, ap);
+            if (wantExSet || wantSellHkc || wantRwTown || wantDongSon) {
+              const rs = wantExSet ? 'Đổi bộ HKC' : (wantSellHkc ? 'Bán HKC thừa' : (wantDongSon ? 'Mở Hộp Đông Sơn' : 'Mở thưởng'));
+              startTownTrip(live, currentMode, rs);
+              return;
+            }
+          }
+          if (!state.lastTownPendTripAt) state.lastTownPendTripAt = now;
           const wantPend = typeof actionsGold?.hasTownPending === 'function' && actionsGold.hasTownPending();
-          const wantBuffTown = Boolean(state.buffNeedsTown);
-          const wantRwTown = Boolean(ap.autoRewards && state.rewardsNeedsTown);
-          const wantDongSon = wantDongSonOpen(live, ap);
-          if (wantExSet || wantSellHkc || wantPend || wantBuffTown || wantRwTown || wantDongSon) {
-            const rs = wantExSet ? 'Đổi bộ HKC' : (wantSellHkc ? 'Bán HKC thừa' : (wantDongSon ? 'Mở Hộp Đông Sơn' : (wantBuffTown ? 'Dùng/mua Buff' : (wantRwTown ? 'Mở thưởng' : 'Cất ngựa / Ghép đồ'))));
-            startTownTrip(live, currentMode, rs);
+          if (wantPend && now - (state.lastTownPendTripAt || 0) >= 60 * 60000) {
+            state.lastTownPendTripAt = now;
+            startTownTrip(live, currentMode, 'Cất ngựa / Ghép đồ');
             return;
           }
         }
@@ -4601,6 +4617,16 @@
     if (typeof c.evDongSonEnabled === 'boolean') out.evDongSonEnabled = c.evDongSonEnabled;
     if (c.evDongSonMaxBoxes !== undefined) out.evDongSonMaxBoxes = Math.max(1, Math.min(8, Math.floor(Number(c.evDongSonMaxBoxes) || 8)));
     if (c.satDailyLimit !== undefined) out.satDailyLimit = Number(c.satDailyLimit) === 40 ? 40 : 20;
+    if (typeof c.evGhHarvestEnabled === 'boolean') out.evGhHarvestEnabled = c.evGhHarvestEnabled;
+    if (c.evGhHarvestMode === 'knb' || c.evGhHarvestMode === 'free') out.evGhHarvestMode = c.evGhHarvestMode;
+    if (typeof c.evGhFreeWaitFull === 'boolean') out.evGhFreeWaitFull = c.evGhFreeWaitFull;
+    if (Array.isArray(c.evGhKnbTiers)) out.evGhKnbTiers = c.evGhKnbTiers.map((n) => Number(n) || 0).filter((n) => n > 0);
+    if (typeof c.evGhKnbShard === 'string') out.evGhKnbShard = c.evGhKnbShard.trim();
+    if (typeof c.evGhKnbFallbackFree === 'boolean') out.evGhKnbFallbackFree = c.evGhKnbFallbackFree;
+    if (typeof c.evGhAutoTasks === 'boolean') out.evGhAutoTasks = c.evGhAutoTasks;
+    if (typeof c.evGhAutoUpgrade === 'boolean') out.evGhAutoUpgrade = c.evGhAutoUpgrade;
+    if (typeof c.evGhUpgradeUseRare === 'boolean') out.evGhUpgradeUseRare = c.evGhUpgradeUseRare;
+    if (typeof c.evGhGateUnlocked === 'boolean') out.evGhGateUnlocked = c.evGhGateUnlocked;
     if (typeof c.humanMode === 'boolean') out.humanMode = c.humanMode;
     if (c.autoCloseIdleSec !== undefined) {
       var rawIdleClose = Number(c.autoCloseIdleSec);
