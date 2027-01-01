@@ -717,6 +717,94 @@
 })();
 </script>
 <div id="cellPopover" class="cell-popover hidden" role="tooltip"></div>
+<script>
+// Cô lập nút Cập Nhật để lỗi trong app.js không bao giờ làm liệt Cập Nhật
+(function () {
+  try {
+    async function reqJson(url, method, body) {
+      const res = await fetch(url, {
+        method: method || 'GET',
+        headers: body ? { 'Content-Type': 'application/json' } : {},
+        body: body ? JSON.stringify(body) : undefined,
+        cache: 'no-store'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    async function refreshUpdateStatus(force) {
+      try {
+        const st = await reqJson('/api/system/update-status' + (force ? '?force=1' : ''));
+        const badge = document.getElementById('buildBadge');
+        if (badge) {
+          badge.dataset.baseText = 'ĐSTK Clone ' + (st.currentReleaseTag || st.currentVersion || '') + ' · Multi-WebView';
+          if (!window.__vlmUiReady) badge.textContent = badge.dataset.baseText;
+        }
+        const btn = document.getElementById('btnUpdateApp');
+        if (btn) {
+          if (st.hasGithubUpdate) {
+            btn.classList.add('success');
+            btn.textContent = '🔄 Có bản mới (' + st.githubTargetId + ')!';
+            btn.title = st.githubNotes || 'Bấm để cập nhật từ GitHub';
+          } else if (st.githubError) {
+            btn.classList.remove('success');
+            btn.textContent = '⚠ Lỗi kiểm tra GitHub';
+            btn.title = st.githubError;
+          } else {
+            btn.classList.remove('success');
+            btn.textContent = '🔄 Cập nhật GitHub';
+            btn.title = 'Kiểm tra và cập nhật phiên bản mới từ GitHub';
+          }
+        }
+        return st;
+      } catch (e) { return null; }
+    }
+
+    window.__vlmRefreshUpdateStatus = refreshUpdateStatus;
+    const btn = document.getElementById('btnUpdateApp');
+    if (btn) {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        btn.textContent = '⏳ Đang kiểm tra GitHub...';
+        try {
+          const st = await refreshUpdateStatus(true);
+          if (!st || !st.hasGithubUpdate) {
+            if (st && st.githubError) {
+              alert('Không kiểm tra được bản cập nhật từ GitHub (' + (st.currentReleaseTag || st.currentVersion || 'dev') + ').\nLý do: ' + st.githubError);
+            } else {
+              alert('Đang chạy bản mới nhất (' + (st && (st.currentReleaseTag || st.currentVersion) || 'dev') + ') từ GitHub (' + (st && st.githubRepo || '') + ').');
+            }
+            return;
+          }
+          const kindDesc = st.githubSource === 'apk'
+            ? 'bản APK mới (' + st.githubTargetId + ')'
+            : 'bản cập nhật JS nóng (' + st.githubTargetId + ': ' + (st.githubNotes || '') + ')';
+          if (!confirm('Phát hiện ' + kindDesc + ' từ GitHub.\nTải và cài đặt ngay?')) return;
+          const overlay = document.getElementById('updateOverlay');
+          const msgEl = document.getElementById('updateOverlayMsg');
+          if (overlay) {
+            overlay.querySelector('div').textContent = '⬇ Đang tải ' + st.githubTargetId + ' từ GitHub...';
+            if (msgEl) msgEl.textContent = 'Vui lòng chờ quá trình tải hoàn tất.';
+            overlay.style.display = 'flex';
+          }
+          const res = await reqJson('/api/system/apply-update', 'POST', {});
+          if (overlay) overlay.style.display = 'none';
+          alert(res.message || 'Cập nhật xong!');
+        } catch (err) {
+          const overlay = document.getElementById('updateOverlay');
+          if (overlay) overlay.style.display = 'none';
+          alert(err.message);
+        } finally {
+          btn.disabled = false;
+          refreshUpdateStatus(false);
+        }
+      };
+    }
+    setTimeout(() => refreshUpdateStatus(false), 1500);
+  } catch (e) { console.error('[updater-isolated]', e); }
+})();
+</script>
 <script src="/app.js"></script>
 </body>
 </html>

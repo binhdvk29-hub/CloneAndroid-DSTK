@@ -3760,70 +3760,10 @@ document.getElementById('proxyListEdit').addEventListener('click', async (ev) =>
   } catch (err) { alert(err.message); }
 });
 
-// Update & Exit (Android GitHub APK / Hot JS Update)
+// Update & Exit (cô lập nút Cập Nhật trong index.html)
 async function refreshUpdateStatus(force = false) {
-  try {
-    const st = await api(`/api/system/update-status${force ? '?force=1' : ''}`);
-    const badge = document.getElementById('buildBadge');
-    if (badge) {
-      badge.dataset.baseText = `ĐSTK Clone ${st.currentReleaseTag || st.currentVersion || ''} · Multi-WebView`;
-      badge.textContent = `${badge.dataset.baseText} · ≤${state.settings?.maxAccountsPerIp || 4}/IP`;
-    }
-    const btn = document.getElementById('btnUpdateApp');
-    if (btn) {
-      if (st.hasGithubUpdate) {
-        btn.classList.add('success');
-        btn.textContent = `🔄 Có bản mới (${st.githubTargetId})!`;
-        btn.title = st.githubNotes || 'Bấm để cập nhật từ GitHub';
-      } else if (st.githubError) {
-        btn.classList.remove('success');
-        btn.textContent = '⚠ Lỗi kiểm tra GitHub';
-        btn.title = st.githubError;
-      } else {
-        btn.classList.remove('success');
-        btn.textContent = '🔄 Cập nhật GitHub';
-        btn.title = 'Kiểm tra và cập nhật phiên bản mới từ GitHub';
-      }
-    }
-    return st;
-  } catch { return null; }
+  return window.__vlmRefreshUpdateStatus ? window.__vlmRefreshUpdateStatus(force) : null;
 }
-
-document.getElementById('btnUpdateApp').onclick = async () => {
-  const btn = document.getElementById('btnUpdateApp');
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ Đang kiểm tra GitHub...'; }
-  try {
-    const st = await refreshUpdateStatus(true);
-    if (!st || !st.hasGithubUpdate) {
-      if (st?.githubError) {
-        alert(`Không kiểm tra được bản cập nhật từ GitHub (${st?.currentReleaseTag || st?.currentVersion || 'dev'}).\nLý do: ${st.githubError}`);
-      } else {
-        alert(`Đang chạy bản mới nhất (${st?.currentReleaseTag || st?.currentVersion || 'dev'}) từ GitHub (${st?.githubRepo || ''}).`);
-      }
-      return;
-    }
-    const kindDesc = st.githubSource === 'apk'
-      ? `bản APK mới (${st.githubTargetId})`
-      : `bản cập nhật JS nóng (${st.githubTargetId}: ${st.githubNotes || ''})`;
-    if (!confirm(`Phát hiện ${kindDesc} từ GitHub.\nTải và cài đặt ngay?`)) return;
-    const overlay = document.getElementById('updateOverlay');
-    const msgEl = document.getElementById('updateOverlayMsg');
-    if (overlay) {
-      overlay.querySelector('div').textContent = `⬇ Đang tải ${st.githubTargetId} từ GitHub...`;
-      if (msgEl) msgEl.textContent = 'Vui lòng chờ quá trình tải hoàn tất.';
-      overlay.style.display = 'flex';
-    }
-    const res = await api('/api/system/apply-update', 'POST', {});
-    if (overlay) overlay.style.display = 'none';
-    alert(res.message || 'Cập nhật xong!');
-  } catch (err) {
-    const overlay = document.getElementById('updateOverlay');
-    if (overlay) overlay.style.display = 'none';
-    alert(err.message);
-  } finally {
-    if (btn) { btn.disabled = false; refreshUpdateStatus(false); }
-  }
-};
 
 document.getElementById('btnExitApp').onclick = async () => {
   if (!confirm('Thoát hoàn toàn ứng dụng và đóng tất cả tiến trình WebView để giải phóng 100% RAM?')) return;
