@@ -104,6 +104,7 @@ data class AutoConfig(
     val evDongSonEnabled: Boolean = false,
     val evDongSonMaxBoxes: Int = 8,
     val evGhHarvestEnabled: Boolean = false,
+    val evGhAutoPlant: Boolean = false,
     val evGhHarvestMode: String = "free",
     val evGhFreeWaitFull: Boolean = false,
     val evGhKnbTiers: List<Int> = emptyList(),
@@ -226,6 +227,7 @@ data class AutoConfig(
         put("evDongSonEnabled", evDongSonEnabled)
         put("evDongSonMaxBoxes", evDongSonMaxBoxes.coerceIn(1, 8))
         put("evGhHarvestEnabled", evGhHarvestEnabled)
+        put("evGhAutoPlant", evGhAutoPlant)
         put("evGhHarvestMode", evGhHarvestMode)
         put("evGhFreeWaitFull", evGhFreeWaitFull)
         put("evGhKnbTiers", JSONArray(evGhKnbTiers))
@@ -406,6 +408,7 @@ data class AutoConfig(
             evDongSonEnabled = if (patch.has("evDongSonEnabled")) patch.optBoolean("evDongSonEnabled", evDongSonEnabled) else evDongSonEnabled,
             evDongSonMaxBoxes = (if (patch.has("evDongSonMaxBoxes")) patch.optInt("evDongSonMaxBoxes", evDongSonMaxBoxes) else evDongSonMaxBoxes).coerceIn(1, 8),
             evGhHarvestEnabled = if (patch.has("evGhHarvestEnabled")) patch.optBoolean("evGhHarvestEnabled", evGhHarvestEnabled) else evGhHarvestEnabled,
+            evGhAutoPlant = if (patch.has("evGhAutoPlant")) patch.optBoolean("evGhAutoPlant", evGhAutoPlant) else evGhAutoPlant,
             evGhHarvestMode = if (patch.has("evGhHarvestMode")) {
                 if (patch.optString("evGhHarvestMode", evGhHarvestMode) == "knb") "knb" else "free"
             } else evGhHarvestMode,

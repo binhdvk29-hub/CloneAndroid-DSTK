@@ -89,47 +89,7 @@ function isGhCutoverActive() {
 
 function renderEvSeedGateBanner() {
   const el = document.getElementById('evSeedGateBanner');
-  if (!el) return;
-  const nowMs = Date.now();
-  if (nowMs < EV_GH_CUTOVER_MS || nowMs >= EV_GH_GATE_END_MS) {
-    el.style.display = 'none';
-    return;
-  }
-  const accounts = state.accounts || [];
-  const lockedAccs = accounts.filter((a) => a.enabled !== false && a.autoConfig?.evGhGateUnlocked !== true && a.runtime?.telemetry?.evGateLocked !== false);
-  const selAcc = getSelectedAccount();
-  const selLocked = Boolean(selAcc && selAcc.autoConfig?.evGhGateUnlocked !== true && selAcc.runtime?.telemetry?.evGateLocked !== false);
-  if (lockedAccs.length === 0 && !selLocked) {
-    el.style.display = 'none';
-    return;
-  }
-  const remMs = Math.max(0, EV_GH_OPEN_MS - nowMs);
-  const h = Math.floor(remMs / 3600000);
-  const m = Math.floor((remMs % 3600000) / 60000);
-  const statusTag = nowMs < EV_GH_OPEN_MS
-    ? `⏳ Còn ${h}h${String(m).padStart(2, '0')}p tới 08:00`
-    : '🌱 Đã qua 08:00 — Đang chờ bạn Gieo cây';
-  const targetId = selLocked ? selAcc.id : '';
-  el.style.display = 'flex';
-  el.innerHTML = `
-    <div style="font-weight:600;line-height:1.35;">
-      🔒 <b>${statusTag}</b> · Đợi 8h, sau khi bạn Gieo cây, các chức năng sẽ mở lại, để các bạn không bỏ lỡ nhiệm vụ EV
-      <span class="note" style="margin-left:6px;">(${lockedAccs.length} acc đang tạm khóa chỉ Luyện Công)</span>
-    </div>
-    <div style="display:flex;gap:6px;">
-      ${targetId ? `<button type="button" class="sm primary" data-unlock-gh="${esc(targetId)}">🔓 Mở khóa tab này</button>` : ''}
-      <button type="button" class="sm" data-unlock-gh="">🔓 Mở khóa tất cả</button>
-    </div>
-  `;
-  el.querySelectorAll('[data-unlock-gh]').forEach((btn) => {
-    btn.onclick = async () => {
-      const accountId = btn.getAttribute('data-unlock-gh') || '';
-      try {
-        await api('/api/ev/unlock-gate', 'POST', { accountId });
-        toast(accountId ? 'Đã mở khóa tab đang chọn' : 'Đã mở khóa toàn bộ tài khoản');
-      } catch (e) { toast('Lỗi mở khóa: ' + e.message); }
-    };
-  });
+  if (el) el.style.display = 'none';
 }
 
 if (typeof setInterval === 'function') {
@@ -548,13 +508,39 @@ function formatShortAction(rawAction, rt = {}, tel = {}) {
     const st = Number(tel.vuotAiStage) || (raw.match(/(\d+)\s*\/\s*29/) ? Number(RegExp.$1) : 0);
     return st > 0 ? `VA ${st}/29` : 'VA · Chờ';
   }
-  if (low.includes('ev noel') || low.includes('chuông') || low.includes('cây thông') || low.includes('tuyết ma') || low.includes('hộ tống')) {
-    if (low.includes('hộ tống')) return 'EV · Hộ tống';
-    if (low.includes('tuyết ma')) return 'EV · Tuyết Ma';
-    if (low.includes('cây thông')) return 'EV · Cây thông';
-    if (low.includes('đổi')) return 'EV · Đổi quà';
-    if (low.includes('điểm danh')) return 'EV · ĐD';
-    return 'EV';
+  if (low.includes('đợi 8h gieo cây')) {
+    return low.includes('rút khỏi tháp') ? '⏳ Rời LT · Gieo cây' : '⏳ Chờ 8h Gieo cây';
+  }
+  if (low.includes('hộp đông sơn')) {
+    const hm = raw.match(/#(\d+)/);
+    return hm ? `🪙 Hộp ĐS #${hm[1]}` : '🪙 Hộp ĐS';
+  }
+  if (low.includes('hái quả') || low.includes('linh thạch') || low.includes('giang hồ lệnh') || low.includes('nâng cấp cây')) {
+    if (low.includes('nâng cấp')) return '🌳 EV · Nâng cây';
+    if (low.includes('giang hồ lệnh') || low.includes('nhiệm vụ')) return '🌳 EV · NV';
+    return '🌳 EV · Hái Quả';
+  }
+  if (low.includes('trùm hoàng kim')) {
+    const gm = raw.match(/(\d+\/\d+)/);
+    return gm ? `👑 Trùm HK ${gm[1]}` : '👑 Trùm HK';
+  }
+  if (low.includes('đổi') && low.includes('bộ hkc')) {
+    const bm = raw.match(/(\d+)\s*bộ/i);
+    return bm ? `👑 Đổi ${bm[1]} bộ HKC` : '👑 Đổi HKC';
+  }
+  if (low.includes('về biện kinh') || low.includes('ở biện kinh') || low.includes('rời biện kinh')) {
+    if (low.includes('rời biện kinh')) {
+      if (low.includes('leo tháp')) return 'BK → LT';
+      if (low.includes('dã tẩu')) return 'BK → DT';
+      if (low.includes('luyện công')) return 'BK → LC';
+    }
+    if (low.includes('đổi bộ hkc')) return '🏙️ BK · Đổi HKC';
+    if (low.includes('hộp đông sơn')) return '🏙️ BK · Hộp ĐS';
+    if (low.includes('bán đồ')) return '🏙️ BK · Bán đồ';
+    if (low.includes('thư') || low.includes('hkmp')) return '🏙️ BK · Thư/HKMP';
+    if (low.includes('buff')) return '🏙️ BK · Buff';
+    if (low.includes('mở thưởng')) return '🏙️ BK · Quà';
+    return '🏙️ Biện Kinh';
   }
   if (low.includes('đo bãi')) {
     const bm = raw.match(/Đo bãi\s*(\d+\/\d+)\s*\((Map\s*\d+)/i);
@@ -903,6 +889,7 @@ function captureActiveTabIntoDraft() {
       const dsMaxEl = document.getElementById('aEvDongSonMaxBoxes');
       if (dsMaxEl) ac.evDongSonMaxBoxes = Math.max(1, Math.min(8, Number(dsMaxEl.value) || 8));
       ck('aEvGhHarvest', 'evGhHarvestEnabled');
+      ck('aEvGhAutoPlant', 'evGhAutoPlant');
       const ghModeEl = document.getElementById('aEvGhHarvestMode');
       if (ghModeEl) ac.evGhHarvestMode = ghModeEl.value === 'knb' ? 'knb' : 'free';
       ck('aEvGhWaitFull', 'evGhFreeWaitFull');
@@ -1228,6 +1215,7 @@ function renderAutoTab(body, acc) {
             : (gh ? `Trạng thái: <b>${esc(gh.phase || 'chờ')}</b> (chưa gieo cây)` : 'Sẽ tự đồng bộ trạng thái EV khi acc vào game.');
           return `
             <div class="note" style="margin:2px 0 6px;padding:4px 6px;background:#fffbeb;border:1px solid #fde68a;border-radius:3px;">🌳 ${statusLine}</div>
+            <label class="ck"><input type="checkbox" id="aEvGhAutoPlant" ${ac.evGhAutoPlant ? 'checked' : ''} /> 🌱 Tự động gieo cây Hoàng Kim (khi chưa có cây)</label>
             <label class="ck"><input type="checkbox" id="aEvGhHarvest" ${ac.evGhHarvestEnabled ? 'checked' : ''} /> 🍎 Tự động hái quả</label>
             <div class="form-row" style="margin-left:14px;">
               <span class="lbl">Chế độ hái:</span>
@@ -2275,6 +2263,11 @@ function renderAndroidTab(body) {
           <span class="note" id="batteryStatusText" style="margin:0;flex:1">${esc(batText)}</span>
           <button type="button" class="sm primary" id="btnBatteryOpt">🔋 Cấp quyền chạy nền 24/7</button>
         </div>
+        <div class="form-row" style="margin-top:6px;padding-top:6px;border-top:1px dashed #ddd;gap:6px;">
+          <button type="button" class="sm" id="btnViewCrashLog">📋 Xem Crash Log</button>
+          <button type="button" class="sm" id="btnClearCrashLog">🧹 Xóa Crash Log</button>
+        </div>
+        <pre id="crashLogBox" style="display:none;max-height:160px;overflow:auto;background:#0f172a;color:#e2e8f0;padding:6px;border-radius:4px;font-size:10px;white-space:pre-wrap;margin-top:4px;"></pre>
       </fieldset>
 
       <fieldset><legend>Xoay ca, Hàng chờ &amp; Tiết kiệm slot</legend>
@@ -2837,6 +2830,22 @@ document.getElementById('tabBody').addEventListener('click', async (ev) => {
       } else {
         alert('Hãy tắt Tối ưu hóa pin cho ứng dụng trong Cài đặt Android.');
       }
+      return;
+    }
+    if (btn.id === 'btnViewCrashLog') {
+      const r = await api('/api/crash-log');
+      const box = document.getElementById('crashLogBox');
+      if (box) {
+        box.style.display = 'block';
+        box.textContent = (r && r.text) ? r.text : '(Chưa có lỗi crash nào được ghi nhận)';
+      }
+      return;
+    }
+    if (btn.id === 'btnClearCrashLog') {
+      await api('/api/crash-log/clear', 'POST');
+      const box = document.getElementById('crashLogBox');
+      if (box) box.textContent = '(Đã xóa Crash Log)';
+      toast('Đã xóa Crash Log');
       return;
     }
     if (btn.dataset.rotate) {

@@ -398,7 +398,12 @@ class CoordinatorService : Service() {
         var bindReadyDeferred: CompletableDeferred<Messenger>? = null
     )
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val coroutineErrHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        try {
+            logMsg(null, "⚠️ Lỗi tác vụ nền (đã cô lập): ${throwable.message ?: throwable.javaClass.simpleName}", "warn")
+        } catch (_: Throwable) {}
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + coroutineErrHandler)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val slotLock = Any()
 
@@ -644,17 +649,7 @@ class CoordinatorService : Service() {
             branchGetter = { store.getSettings().githubBranch }
         )
 
-        createNotificationChannel()
-        val initNotif = buildNotification("Sẵn sàng • Đang chờ lệnh")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIF_ID,
-                initNotif,
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(NOTIF_ID, initNotif)
-        }
+        ensureForegroundNotification()
 
         val listenPort = store.getSettings().port
         server = LocalDashboardServer(applicationContext, this, listenPort).also {
@@ -824,7 +819,24 @@ class CoordinatorService : Service() {
         } catch (_: Throwable) {}
     }
 
+    private fun ensureForegroundNotification() {
+        try {
+            createNotificationChannel()
+            val initNotif = buildNotification("Sẵn sàng • Đang chờ lệnh")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIF_ID,
+                    initNotif,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NOTIF_ID, initNotif)
+            }
+        } catch (_: Throwable) {}
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureForegroundNotification()
         return START_STICKY
     }
 

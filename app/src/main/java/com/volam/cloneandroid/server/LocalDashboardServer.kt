@@ -236,6 +236,23 @@ class LocalDashboardServer(
             })
             return
         }
+        if (method == "GET" && p == "/api/crash-log") {
+            val crashFile = java.io.File(context.filesDir, "crash.log")
+            val text = if (crashFile.exists()) {
+                val raw = try { crashFile.readText(Charsets.UTF_8) } catch (_: Throwable) { "" }
+                if (raw.length > 32768) raw.takeLast(32768) else raw
+            } else ""
+            sendJson(out, 200, JSONObject().put("ok", true).put("text", text))
+            return
+        }
+        if (method == "POST" && p == "/api/crash-log/clear") {
+            try {
+                val crashFile = java.io.File(context.filesDir, "crash.log")
+                if (crashFile.exists()) crashFile.writeText("", Charsets.UTF_8)
+            } catch (_: Throwable) {}
+            sendJson(out, 200, JSONObject().put("ok", true))
+            return
+        }
         if (method == "GET" && p == "/api/state") {
             sendJson(out, 200, coordinator.getDashboardSnapshot())
             return

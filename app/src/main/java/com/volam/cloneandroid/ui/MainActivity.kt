@@ -306,7 +306,9 @@ class MainActivity : Activity() {
             }
         }
 
-        ContextCompat.startForegroundService(this, Intent(this, CoordinatorService::class.java))
+        try {
+            ContextCompat.startForegroundService(this, Intent(this, CoordinatorService::class.java))
+        } catch (_: Throwable) {}
         buildShellUi()
         bindCoordinatorCallbacks()
         refreshLiveChrome()
@@ -1661,7 +1663,9 @@ class MainActivity : Activity() {
         bgReleaseRunnable?.let { mainHandler.removeCallbacks(it) }
         bgReleaseRunnable = null
         if (CoordinatorService.instance == null) {
-            ContextCompat.startForegroundService(this, Intent(this, CoordinatorService::class.java))
+            try {
+                ContextCompat.startForegroundService(this, Intent(this, CoordinatorService::class.java))
+            } catch (_: Throwable) {}
         }
         mainHandler.removeCallbacks(uiRefreshRunnable)
         mainHandler.post(uiRefreshRunnable)

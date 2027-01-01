@@ -300,6 +300,7 @@
         evDongSonMaxBoxes: 8,
         humanMode: false,
         evGhHarvestEnabled: false,
+        evGhAutoPlant: false,
         evGhHarvestMode: 'free',
         evGhFreeWaitFull: false,
         evGhKnbTiers: [],
@@ -3945,14 +3946,8 @@
     try { localStorage.setItem(getGhGateStorageKey(), '1'); } catch (_) {}
   }
 
-  function isEvSeedGateActive(ap) {
-    const nowMs = getEvNowMs();
-    if (nowMs < EV_GH_CUTOVER_MS || nowMs >= EV_GH_GATE_END_MS) return false;
-    if (ap && ap.evGhGateUnlocked) {
-      markGhGateDone();
-      return false;
-    }
-    return !readGhGateDone();
+  function isEvSeedGateActive() {
+    return false;
   }
 
   function syncGhWindowStatus() {
@@ -4046,8 +4041,18 @@
         updatedAt: Date.now()
       };
 
-      const gateWaitingPost8h = isEvSeedGateActive(ap) && evNow >= EV_GH_OPEN_MS;
-      state.ghNextCheckAt = Date.now() + (gateWaitingPost8h ? 30000 : 60000);
+      const gateWaitingPost8h = false;
+      state.ghNextCheckAt = Date.now() + 60000;
+
+      if (ap.evGhAutoPlant && !s.tree && phase === 'active' && !s.needsApproval) {
+        const plantRes = await bridge.runAction('plant', {}, s.seasonId);
+        if (plantRes && plantRes.ok) {
+          state.ghHasTree = true;
+          setAction('🌱 EV Hái Quả: Đã tự gieo cây Hoàng Kim');
+          state.ghNextCheckAt = Date.now() + 5000;
+          return;
+        }
+      }
 
       if (!s.tree || !['active', 'harvest'].includes(phase)) return;
 
@@ -4618,6 +4623,7 @@
     if (c.evDongSonMaxBoxes !== undefined) out.evDongSonMaxBoxes = Math.max(1, Math.min(8, Math.floor(Number(c.evDongSonMaxBoxes) || 8)));
     if (c.satDailyLimit !== undefined) out.satDailyLimit = Number(c.satDailyLimit) === 40 ? 40 : 20;
     if (typeof c.evGhHarvestEnabled === 'boolean') out.evGhHarvestEnabled = c.evGhHarvestEnabled;
+    if (typeof c.evGhAutoPlant === 'boolean') out.evGhAutoPlant = c.evGhAutoPlant;
     if (c.evGhHarvestMode === 'knb' || c.evGhHarvestMode === 'free') out.evGhHarvestMode = c.evGhHarvestMode;
     if (typeof c.evGhFreeWaitFull === 'boolean') out.evGhFreeWaitFull = c.evGhFreeWaitFull;
     if (Array.isArray(c.evGhKnbTiers)) out.evGhKnbTiers = c.evGhKnbTiers.map((n) => Number(n) || 0).filter((n) => n > 0);
