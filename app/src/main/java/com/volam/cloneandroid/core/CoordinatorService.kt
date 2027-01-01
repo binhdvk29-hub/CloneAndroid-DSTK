@@ -468,7 +468,8 @@ class CoordinatorService : Service() {
         val width: Int,
         val height: Int,
         val paneWidthDp: Int = 0,
-        val surfaceGen: Int = 0
+        val surfaceGen: Int = 0,
+        val viewMode: Int = 1
     )
 
     private class PendingSurfaceRequest(
@@ -480,7 +481,8 @@ class CoordinatorService : Service() {
         val fpsMs: Int = 33,
         val lightCanvas: Boolean = false,
         val paneWidthDp: Int = 0,
-        val surfaceGen: Int = 0
+        val surfaceGen: Int = 0,
+        val viewMode: Int = 1
     )
     private val recordedMissSlotIds = Collections.synchronizedSet(HashSet<String>())
     private var bossStatsDate: String = ""
@@ -2256,7 +2258,7 @@ class CoordinatorService : Service() {
                         if (cur != null) {
                             sendSurfaceAttachToWorker(
                                 accountId, slotIdx, cur.hostToken, cur.displayId,
-                                cur.width, cur.height, cur.fpsMs, cur.lightCanvas, cur.paneWidthDp, cur.surfaceGen
+                                cur.width, cur.height, cur.fpsMs, cur.lightCanvas, cur.paneWidthDp, cur.surfaceGen, cur.viewMode
                             )
                         }
                     }, 150L)
@@ -2399,7 +2401,8 @@ class CoordinatorService : Service() {
         fpsMs: Int = 33,
         lightCanvas: Boolean = false,
         paneWidthDp: Int = 0,
-        surfaceGen: Int = 0
+        surfaceGen: Int = 0,
+        viewMode: Int = 1
     ) {
         val messenger = slotConns[slotIdx]?.serviceMessenger ?: return
         if (!messenger.binder.isBinderAlive) return
@@ -2416,6 +2419,7 @@ class CoordinatorService : Service() {
                     putBoolean(SlotProtocol.KEY_LIGHT_CANVAS, lightCanvas)
                     putInt(SlotProtocol.KEY_PANE_WIDTH_DP, paneWidthDp)
                     putInt(SlotProtocol.KEY_SURFACE_GEN, surfaceGen)
+                    putInt(SlotProtocol.KEY_VIEW_MODE, viewMode)
                 }
             })
         } catch (_: Throwable) {}
@@ -2464,14 +2468,14 @@ class CoordinatorService : Service() {
         for (spec in specs) {
             val req = PendingSurfaceRequest(
                 spec.accountId, spec.hostToken, spec.displayId,
-                spec.width, spec.height, fpsMs, lightCanvas, spec.paneWidthDp, spec.surfaceGen
+                spec.width, spec.height, fpsMs, lightCanvas, spec.paneWidthDp, spec.surfaceGen, spec.viewMode
             )
             visibleSurfaceRequests[spec.accountId] = req
             val rt = workers[spec.accountId]
             if (rt != null && rt.slotIndex in 1..MAX_WORKER_SLOTS && rt.status in listOf("LOGGING_IN", "RUNNING", "TRANSFERRING")) {
                 sendSurfaceAttachToWorker(
                     spec.accountId, rt.slotIndex, spec.hostToken, spec.displayId,
-                    spec.width, spec.height, fpsMs, lightCanvas, spec.paneWidthDp, spec.surfaceGen
+                    spec.width, spec.height, fpsMs, lightCanvas, spec.paneWidthDp, spec.surfaceGen, spec.viewMode
                 )
             }
         }

@@ -87,6 +87,7 @@ object SlotProtocol {
     const val KEY_SURFACE_PACKAGE = "surfacePackage"
     const val KEY_PANE_WIDTH_DP = "paneWidthDp"
     const val KEY_SURFACE_GEN = "surfaceGen"
+    const val KEY_VIEW_MODE = "viewMode"
     const val KEY_PROFILE_FALLBACK = "profileFallback"
     const val KEY_MOTION_EVENT = "motionEvent"
     const val KEY_CLEAR_CACHE = "clearCache"

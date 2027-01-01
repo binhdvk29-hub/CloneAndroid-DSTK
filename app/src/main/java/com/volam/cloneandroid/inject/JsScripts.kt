@@ -473,13 +473,7 @@ object JsScripts {
             if (head) {
               var vp = document.querySelector('meta[name="viewport"]');
               if (!vp) { vp = document.createElement('meta'); vp.name = 'viewport'; head.appendChild(vp); }
-              var pw = Number(paneWidthDp);
-              var want = (Number.isFinite(pw) && pw >= 100 && pw < 360)
-                ? (function () {
-                    var sc = Math.max(0.42, Math.min(1, pw / 380)).toFixed(3);
-                    return 'width=380, initial-scale=' + sc + ', maximum-scale=' + sc + ', user-scalable=no';
-                  })()
-                : 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
+              var want = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
               if (vp.getAttribute('content') !== want) vp.setAttribute('content', want);
               if (!document.getElementById('__vlm_live_fit_css')) {
                 var st = document.createElement('style');

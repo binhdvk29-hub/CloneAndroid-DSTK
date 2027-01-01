@@ -103,6 +103,7 @@ open class BaseSlotWorkerService : Service() {
         var profile: Profile? = null
         var activeVisible: Boolean = false
         var surfaceHost: Any? = null
+        var surfaceContainer: android.widget.FrameLayout? = null
         var surfaceHostToken: IBinder? = null
         var lastAttachedSurface: Bundle? = null
         var lastSurfaceW: Int = 0
@@ -1617,17 +1618,39 @@ open class BaseSlotWorkerService : Service() {
         val lightCanvas = b.getBoolean(SlotProtocol.KEY_LIGHT_CANVAS, false)
         val paneWidthDp = b.getInt(SlotProtocol.KEY_PANE_WIDTH_DP, 0)
         val surfaceGen = b.getInt(SlotProtocol.KEY_SURFACE_GEN, 0)
+        val viewMode = b.getInt(SlotProtocol.KEY_VIEW_MODE, 1)
         sess.lastAttachedSurface = Bundle(b)
         if (wv == null) {
             sess.pendingSurface = Bundle(b)
             return
         }
         try {
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            val scale = if (viewMode == 1) {
+                1f
+            } else {
+                val minWpx = 390f * density
+                val minHpx = 660f * density
+                minOf(1f, w.toFloat() / minWpx, h.toFloat() / minHpx).coerceIn(0.28f, 1f)
+            }
+            val maxGameWpx = kotlin.math.round(520f * density).toInt()
+            val vw = if (scale >= 0.999f) w else kotlin.math.round(w / scale).toInt().coerceAtMost(maxOf(w, maxGameWpx)).coerceAtLeast(180)
+            val vh = if (scale >= 0.999f) h else kotlin.math.round(h / scale).toInt().coerceAtLeast(h)
+            val tx = if (scale >= 0.999f) 0f else ((w - vw * scale) / 2f).coerceAtLeast(0f)
+
             val existingHost = sess.surfaceHost as? android.view.SurfaceControlViewHost
-            if (existingHost != null && sess.surfaceHostToken === hostToken && surfaceGen > 0 && sess.lastSurfaceGen == surfaceGen) {
-                if (sess.lastSurfaceW != w || sess.lastSurfaceH != h) {
-                    wv.layoutParams = android.widget.FrameLayout.LayoutParams(w, h)
+            val existingContainer = sess.surfaceContainer
+            if (existingHost != null && existingContainer != null && sess.surfaceHostToken === hostToken && surfaceGen > 0 && sess.lastSurfaceGen == surfaceGen) {
+                wv.pivotX = 0f
+                wv.pivotY = 0f
+                wv.scaleX = scale
+                wv.scaleY = scale
+                wv.translationX = tx
+                if (sess.lastSurfaceW != w || sess.lastSurfaceH != h || wv.width != vw || wv.height != vh) {
+                    existingContainer.layoutParams = android.widget.FrameLayout.LayoutParams(w, h)
+                    wv.layoutParams = android.widget.FrameLayout.LayoutParams(vw, vh)
                     existingHost.relayout(w, h)
+                    existingContainer.requestLayout()
                     wv.requestLayout()
                     sess.lastSurfaceW = w
                     sess.lastSurfaceH = h
@@ -1647,6 +1670,7 @@ open class BaseSlotWorkerService : Service() {
             (wv.parent as? android.view.ViewGroup)?.removeView(wv)
             existingHost?.release()
             sess.surfaceHost = null
+            sess.surfaceContainer = null
             sess.surfaceHostToken = null
 
             val dm = getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
@@ -1656,14 +1680,27 @@ open class BaseSlotWorkerService : Service() {
                 com.volam.cloneandroid.R.style.Theme_CloneAndroid
             )
             val host = android.view.SurfaceControlViewHost(hostCtx, display, hostToken)
-            wv.layoutParams = android.widget.FrameLayout.LayoutParams(w, h)
-            wv.measure(
+            val container = android.widget.FrameLayout(hostCtx).apply {
+                clipChildren = true
+                clipToPadding = true
+                setBackgroundColor(android.graphics.Color.parseColor("#0d1117"))
+                layoutParams = android.widget.FrameLayout.LayoutParams(w, h)
+            }
+            wv.pivotX = 0f
+            wv.pivotY = 0f
+            wv.scaleX = scale
+            wv.scaleY = scale
+            wv.translationX = tx
+            wv.layoutParams = android.widget.FrameLayout.LayoutParams(vw, vh)
+            container.addView(wv)
+            container.measure(
                 View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
             )
-            wv.layout(0, 0, w, h)
-            host.setView(wv, w, h)
+            container.layout(0, 0, w, h)
+            host.setView(container, w, h)
             sess.surfaceHost = host
+            sess.surfaceContainer = container
             sess.surfaceHostToken = hostToken
             sess.lastSurfaceW = w
             sess.lastSurfaceH = h
@@ -1695,7 +1732,7 @@ open class BaseSlotWorkerService : Service() {
         }
         if (ev == null) return
         try {
-            sess?.webView?.dispatchTouchEvent(ev)
+            (sess?.surfaceContainer ?: sess?.webView)?.dispatchTouchEvent(ev)
         } catch (_: Throwable) {
         } finally {
             try { ev.recycle() } catch (_: Throwable) {}
@@ -1744,6 +1781,9 @@ open class BaseSlotWorkerService : Service() {
         if (sess.surfaceHost == null && !sess.activeVisible) return
         try {
             sess.webView?.let { wv ->
+                wv.scaleX = 1f
+                wv.scaleY = 1f
+                wv.translationX = 0f
                 (wv.parent as? android.view.ViewGroup)?.removeView(wv)
             }
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
@@ -1751,6 +1791,7 @@ open class BaseSlotWorkerService : Service() {
             }
         } catch (_: Throwable) {}
         sess.surfaceHost = null
+        sess.surfaceContainer = null
         sess.surfaceHostToken = null
         sess.lastSurfaceW = 0
         sess.lastSurfaceH = 0

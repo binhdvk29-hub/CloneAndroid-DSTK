@@ -1132,7 +1132,7 @@ class MainActivity : Activity() {
             val dispId = holder.surfaceView.display?.displayId ?: Display.DEFAULT_DISPLAY
             val w = holder.surfaceW.coerceAtLeast(180)
             val h = holder.surfaceH.coerceAtLeast(180)
-            specs.add(CoordinatorService.SurfaceAttachSpec(accId, token, dispId, w, h, pxToDp(w), holder.surfaceGen))
+            specs.add(CoordinatorService.SurfaceAttachSpec(accId, token, dispId, w, h, pxToDp(w), holder.surfaceGen, viewMode))
         }
         val fpsMs = if (drawerOpen) 220 else currentGridFpsMs()
         coord.syncLiveTabSurfaces(specs, fpsMs, lightCanvas = false)
