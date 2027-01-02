@@ -88,6 +88,7 @@ data class AutoConfig(
     val towerDailyLimit: Int = 500,
     val towerAfterLimitMode: String = "farm",
     val autoTowerEase: Boolean = false,
+    val autoSellMarketShards: Boolean = false,
     val autoSellTown: Boolean = false,
     val sellSharedGoldSets: List<String> = emptyList(),
     val autoExchangeGoldSets: Boolean = true,
@@ -219,6 +220,7 @@ data class AutoConfig(
         put("autoSellTown", autoSellTown)
         put("sellSharedGoldSets", JSONArray(sellSharedGoldSets))
         put("autoTowerEase", autoTowerEase)
+        put("autoSellMarketShards", autoSellMarketShards)
         put("autoExchangeGoldSets", autoExchangeGoldSets)
         put("exchangeGoldSets", JSONArray(exchangeGoldSets))
         put("evChristmasCheckIn", evChristmasCheckIn)
@@ -397,6 +399,7 @@ data class AutoConfig(
             towerDailyLimit = if (patch.has("towerDailyLimit")) patch.optInt("towerDailyLimit", towerDailyLimit).coerceIn(0, 50000) else towerDailyLimit,
             towerAfterLimitMode = if (patch.has("towerAfterLimitMode")) (if (patch.optString("towerAfterLimitMode") == "keep") "keep" else "farm") else towerAfterLimitMode,
             autoTowerEase = if (patch.has("autoTowerEase")) patch.optBoolean("autoTowerEase", autoTowerEase) else autoTowerEase,
+            autoSellMarketShards = if (patch.has("autoSellMarketShards")) patch.optBoolean("autoSellMarketShards", autoSellMarketShards) else autoSellMarketShards,
             autoSellTown = false,
             sellSharedGoldSets = emptyList(),
             autoExchangeGoldSets = if (patch.has("autoExchangeGoldSets")) patch.optBoolean("autoExchangeGoldSets", autoExchangeGoldSets) else autoExchangeGoldSets,
@@ -1089,6 +1092,8 @@ data class AppSettings(
     val goldMinKeepVan: Int = 12000,
     val goldTargetTopupVan: Int = 18000,
     val goldDonorReserveVan: Int = 25000,
+    val marketSellShardMinPrice: Int = 2000,
+    val marketSellShardExcludeGrps: List<Int> = emptyList(),
     val maxAccountsPerIp: Int = MAX_ACCOUNTS_PER_IP,
     val shiftRotationEnabled: Boolean = true,
     val shiftDurationMinutes: Int = 90,
@@ -1129,6 +1134,8 @@ data class AppSettings(
         put("goldMinKeepVan", goldMinKeepVan)
         put("goldTargetTopupVan", goldTargetTopupVan)
         put("goldDonorReserveVan", goldDonorReserveVan)
+        put("marketSellShardMinPrice", marketSellShardMinPrice)
+        put("marketSellShardExcludeGrps", JSONArray(marketSellShardExcludeGrps))
         put("maxAccountsPerIp", maxAccountsPerIp)
         put("shiftRotationEnabled", shiftRotationEnabled)
         put("shiftDurationMinutes", shiftDurationMinutes)
@@ -1156,6 +1163,13 @@ data class AppSettings(
         val nextMinKeep = (if (patch.has("goldMinKeepVan")) patch.optInt("goldMinKeepVan", goldMinKeepVan) else goldMinKeepVan).coerceIn(1000, 500000)
         val nextTargetTopup = (if (patch.has("goldTargetTopupVan")) patch.optInt("goldTargetTopupVan", goldTargetTopupVan) else goldTargetTopupVan).coerceIn(nextMinKeep + 1000, 1000000)
         val nextDonorReserve = (if (patch.has("goldDonorReserveVan")) patch.optInt("goldDonorReserveVan", goldDonorReserveVan) else goldDonorReserveVan).coerceIn(5000, 2000000)
+        val nextMktMinPrice = (if (patch.has("marketSellShardMinPrice")) patch.optInt("marketSellShardMinPrice", marketSellShardMinPrice) else marketSellShardMinPrice).coerceIn(1, 50000000)
+        val nextMktExcludeGrps = if (patch.has("marketSellShardExcludeGrps")) {
+            val arr = patch.optJSONArray("marketSellShardExcludeGrps")
+            if (arr != null) {
+                (0 until arr.length()).map { arr.optInt(it, 0) }.filter { it in 1..28 }.distinct()
+            } else marketSellShardExcludeGrps
+        } else marketSellShardExcludeGrps
         return copy(
             port = (if (patch.has("port")) patch.optInt("port", port) else port).coerceIn(1024, 65535),
             gameUrl = (if (patch.has("gameUrl")) patch.optString("gameUrl", gameUrl) else gameUrl).trim().ifBlank { DEFAULT_GAME_URL },
@@ -1176,6 +1190,8 @@ data class AppSettings(
             goldMinKeepVan = nextMinKeep,
             goldTargetTopupVan = nextTargetTopup,
             goldDonorReserveVan = nextDonorReserve,
+            marketSellShardMinPrice = nextMktMinPrice,
+            marketSellShardExcludeGrps = nextMktExcludeGrps,
             maxAccountsPerIp = (if (patch.has("maxAccountsPerIp")) patch.optInt("maxAccountsPerIp", maxAccountsPerIp) else maxAccountsPerIp).coerceIn(1, MAX_ACCOUNTS_PER_IP),
             shiftRotationEnabled = if (patch.has("shiftRotationEnabled")) patch.optBoolean("shiftRotationEnabled", shiftRotationEnabled) else shiftRotationEnabled,
             shiftDurationMinutes = (if (patch.has("shiftDurationMinutes")) patch.optInt("shiftDurationMinutes", shiftDurationMinutes) else shiftDurationMinutes).coerceIn(10, 720),

@@ -531,6 +531,11 @@ class CoordinatorService : Service() {
     @Volatile
     private var goldSetShareBusy: Boolean = false
     private val horseShareSentAt = ConcurrentHashMap<String, Long>()
+    private val claimedMarketOrderIds = ConcurrentHashMap<Long, Long>()
+    @Volatile
+    private var lastMarketSellAt: Long = 0L
+    @Volatile
+    private var marketSellBusy: Boolean = false
 
     @Volatile
     private var lastGoldRebalanceAt: Long = 0L
@@ -1468,6 +1473,10 @@ class CoordinatorService : Service() {
         when (msg.optString("type")) {
             "gameLog" -> logMsg(accountId, msg.optString("data", ""))
             "charName" -> onCharNameDetected(accountId, msg.optString("data", ""))
+            "marketOrderAlert" -> {
+                val oid = msg.optLong("orderId", 0L)
+                if (oid > 0L) scope.launch { runMarketShardSellScan(orderId = oid, manual = false) }
+            }
             "inputFocus" -> {
                 val d = msg.optJSONObject("data") ?: return
                 val value = d.optString("value", "")
@@ -4703,6 +4712,11 @@ class CoordinatorService : Service() {
         maybeRunGoldRebalance(settings)
         maybeRunGoldSetShare(settings, manual = false)
         maybeRunHorseShare(settings, manual = false)
+        val nowMkt = System.currentTimeMillis()
+        if (nowMkt - lastMarketSellAt >= 22_000L) {
+            lastMarketSellAt = nowMkt
+            scope.launch { runMarketShardSellScan(orderId = null, manual = false) }
+        }
         val topo = getEffectiveTopology()
         val accounts = topo.accounts
         val proxyGroups = topo.proxyGroups
@@ -6767,6 +6781,126 @@ class CoordinatorService : Service() {
         store.updateSettings(JSONObject().put("vuotAi", cfg.toJson().put("lastRunDate", vnClock.vnDate)))
         logMsg(null, "⏰ Đến giờ hẹn Vượt Ải (${cfg.scheduleTime} VN) — tự động lập phòng & xuất trận!")
         scope.launch { startVuotAiRun(pay = false) }
+    }
+
+    suspend fun runMarketShardSellScan(orderId: Long? = null, manual: Boolean = false): JSONObject {
+        if (marketSellBusy) return JSONObject().put("ok", true).put("sold", 0).put("skipped", "busy")
+        val allAccounts = store.listAccounts()
+        val settings = store.getSettings()
+        val minPrice = settings.marketSellShardMinPrice.coerceAtLeast(1)
+        val exSet = settings.marketSellShardExcludeGrps.filter { it in 1..28 }.toSet()
+
+        val candidates = allAccounts.mapNotNull { acc ->
+            val rt = workers[acc.id]
+            val tel = rt?.telemetry
+            val inRestricted = tel != null && (tel.optBoolean("inVuotAi", false) || tel.optBoolean("vaPreparing", false) || tel.optBoolean("inWorldBossArena", false))
+            if (acc.enabled && acc.autoConfig.autoSellMarketShards && rt != null && isVuotAiOnline(rt) && rt.status != "TRANSFERRING" && !inRestricted) {
+                Pair(acc, rt)
+            } else null
+        }
+        if (candidates.isEmpty()) {
+            return JSONObject().put("ok", true).put("sold", 0).put("ordersFound", 0).put("reason", if (manual) "no_enabled_accounts" else "none")
+        }
+
+        marketSellBusy = true
+        try {
+            val now = System.currentTimeMillis()
+            for ((k, exp) in claimedMarketOrderIds.entries) {
+                if (exp <= now) claimedMarketOrderIds.remove(k)
+            }
+
+            var rawOrders = JSONArray()
+            for ((acc, _) in candidates) {
+                val payload = JSONObject().apply { if (orderId != null && orderId > 0L) put("orderId", orderId) }
+                val res = sendVuotAiOp(acc.id, "marketFetchShardOrders", payload, 12_000L)
+                if (res.optBoolean("ok", false)) {
+                    rawOrders = res.optJSONArray("orders") ?: JSONArray()
+                    break
+                }
+            }
+
+            data class MktOrder(val id: Long, val name: String, val count: Int, val price: Int, val unitPrice: Double, val buyerName: String)
+            val validOrders = mutableListOf<MktOrder>()
+            for (i in 0 until rawOrders.length()) {
+                val ord = rawOrders.optJSONObject(i) ?: continue
+                val id = ord.optLong("id", 0L)
+                val name = ord.optString("name", "").trim()
+                val count = ord.optInt("count", 0).coerceAtLeast(1)
+                val price = ord.optInt("price", 0)
+                if (id <= 0L || name.isEmpty() || price <= 0) continue
+                val unitPrice = price.toDouble() / count.toDouble()
+                if (unitPrice < minPrice.toDouble()) continue
+                if ((claimedMarketOrderIds[id] ?: 0L) > now) continue
+                val grp = resolveHkmpSetGrp(JSONObject().put("name", name))
+                if (grp <= 0 || grp in exSet) continue
+                validOrders.add(MktOrder(id, name, count, price, unitPrice, ord.optString("buyerName", "")))
+            }
+            validOrders.sortWith(compareByDescending<MktOrder> { it.unitPrice }.thenByDescending { it.price }.thenBy { it.id })
+
+            if (validOrders.isEmpty()) {
+                if (manual) logMsg(null, "🛒 [Bán mảnh Chợ] Quét ${rawOrders.length()} đơn — không có đơn nào đạt ≥ ${minPrice} KNB/mảnh & ngoài danh sách ngoại trừ.", "info")
+                return JSONObject().put("ok", true).put("sold", 0).put("ordersFound", rawOrders.length()).put("validOrders", 0)
+            }
+
+            val invMap = LinkedHashMap<String, Pair<AccountRecord, JSONObject>>()
+            for ((acc, _) in candidates) {
+                val inv = sendVuotAiOp(acc.id, "marketGetShardInv", JSONObject(), 8_000L)
+                if (inv.optBoolean("ok", false) && !inv.optBoolean("restricted", false) && !inv.optBoolean("frozen", false)) {
+                    invMap[acc.id] = Pair(acc, inv)
+                }
+            }
+
+            var sold = 0
+            var earnedNet = 0
+            for (ord in validOrders) {
+                var bestAcc: AccountRecord? = null
+                var bestScore = -1
+                for ((accId, pair) in invMap) {
+                    val rt = workers[accId]
+                    if (rt?.status == "TRANSFERRING") continue
+                    val info = pair.second.optJSONObject("shards")?.optJSONObject(ord.name) ?: continue
+                    val loose = info.optInt("loose", 0).coerceAtLeast(0)
+                    val packs = info.optJSONArray("packs") ?: JSONArray()
+                    var packSum = 0
+                    var hasExact = false
+                    for (pi in 0 until packs.length()) {
+                        val c = packs.optJSONObject(pi)?.optInt("count", 0) ?: 0
+                        packSum += c.coerceAtLeast(0)
+                        if (c == ord.count) hasExact = true
+                    }
+                    val totalHave = loose + packSum
+                    if (totalHave < ord.count) continue
+                    val score = (if (hasExact) 1_000_000 else 0) + totalHave
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestAcc = pair.first
+                    }
+                }
+                val chosenAcc = bestAcc ?: continue
+                claimedMarketOrderIds[ord.id] = System.currentTimeMillis() + 90_000L
+                val fillPayload = JSONObject()
+                    .put("id", ord.id)
+                    .put("name", ord.name)
+                    .put("count", ord.count)
+                    .put("price", ord.price)
+                val fillRes = sendVuotAiOp(chosenAcc.id, "marketFillShardOrder", fillPayload, 35_000L)
+                if (fillRes.optBoolean("ok", false)) {
+                    sold++
+                    val fee = kotlin.math.ceil(ord.price * 3.0 / 100.0).toInt()
+                    val net = ord.price - fee
+                    earnedNet += net
+                    val cname = chosenAcc.charName.ifBlank { chosenAcc.username }
+                    logMsg(chosenAcc.id, "💰 [Bán mảnh Chợ] $cname bán ${ord.count}× ${ord.name} cho ${ord.buyerName.ifBlank { "người mua" }} → +$net KNB (sau phí 3%)", "success")
+                    invMap.remove(chosenAcc.id)
+                } else {
+                    val errMsg = fillRes.optString("error", "fill_failed")
+                    logMsg(chosenAcc.id, "⚠️ [Bán mảnh Chợ] Không bán được đơn #${ord.id} (${ord.name} ×${ord.count}): $errMsg", "warn")
+                }
+            }
+            return JSONObject().put("ok", true).put("sold", sold).put("earnedNet", earnedNet).put("ordersFound", rawOrders.length()).put("validOrders", validOrders.size)
+        } finally {
+            marketSellBusy = false
+        }
     }
 
     override fun onDestroy() {

@@ -903,6 +903,7 @@ function captureActiveTabIntoDraft() {
       ck('aEvGhWaitFull', 'evGhFreeWaitFull');
       ck('aEvGhFallbackFree', 'evGhKnbFallbackFree');
       ck('aEvGhTasks', 'evGhAutoTasks');
+      ck('aAutoSellMarketShards', 'autoSellMarketShards');
       ck('aEvGhUpgrade', 'evGhAutoUpgrade');
       ck('aEvGhUpgradeRare', 'evGhUpgradeUseRare');
       const ghTierEls = document.querySelectorAll('.aEvGhTierCk');
@@ -994,6 +995,12 @@ function captureActiveTabIntoDraft() {
         if (gMin) draftSettings.goldMinKeepVan = Math.max(1000, Math.min(500000, Math.floor(Number(gMin.value) || 12000)));
         if (gTop) draftSettings.goldTargetTopupVan = Math.max((draftSettings.goldMinKeepVan || 12000) + 1000, Math.min(1000000, Math.floor(Number(gTop.value) || 18000)));
         if (gDon) draftSettings.goldDonorReserveVan = Math.max(5000, Math.min(2000000, Math.floor(Number(gDon.value) || 25000)));
+        const mMinEl = document.getElementById('setMarketSellShardMinPrice');
+        if (mMinEl) draftSettings.marketSellShardMinPrice = Math.max(1, Math.min(50000000, Math.floor(Number(mMinEl.value) || 2000)));
+        const mExEls = document.querySelectorAll('.mktExGrp');
+        if (mExEls.length > 0) {
+          draftSettings.marketSellShardExcludeGrps = Array.from(mExEls).filter((el) => el.checked).map((el) => Number(el.value)).filter((n) => n >= 1 && n <= 28);
+        }
         dirtySettings = true;
       }
     } else if (activeTab === 'tower') {
@@ -1196,10 +1203,16 @@ function renderAutoTab(body, acc) {
         <label class="ck"><input type="checkbox" id="aClaimMail" ${ac.autoClaimMail !== false ? 'checked' : ''} /> 📬 Tự động nhận thư (quà hoạt động &amp; thư gửi đến)</label>
         <div class="form-row"><span class="lbl">Đổi KNB ngày (Bạc):</span><input type="number" id="aKnbMua" min="0" max="1000" value="${ac.autoBuyKnbQty ?? ac.knbMua ?? 0}" style="width:85px" /> <span class="note" style="margin:0">(0 = tắt)</span></div>
         <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
+          <label class="ck" style="margin:0"><input type="checkbox" id="aAutoSellMarketShards" ${ac.autoSellMarketShards ? 'checked' : ''} /> 💰 Tự động bán mảnh HKMP ngoài danh sách ngoại trừ nếu Chợ có đơn mua</label>
+        </div>
+        <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
           <div style="font-weight:600;margin-bottom:3px;">Buff KTC &amp; Tự mua (SL mỗi lần):</div>
           <div class="form-row"><label class="ck" style="margin:0;min-width:145px;"><input type="checkbox" id="aTtl" ${ac.autoUseTt !== false ? 'checked' : ''} /> Tiên Thảo Lộ</label><label class="ck" style="margin:0"><input type="checkbox" id="aTtlMua" ${ac.autoBuyTt ? 'checked' : ''} /> Mua KTC:</label><input type="number" id="aQtyTt" min="1" max="100" value="${ac.buyQtyTt || 1}" style="width:52px" /></div>
           <div class="form-row"><label class="ck" style="margin:0;min-width:145px;"><input type="checkbox" id="aTt2" ${ac.autoUseTtsp !== false ? 'checked' : ''} /> TTL Đặc Biệt</label><label class="ck" style="margin:0"><input type="checkbox" id="aTt2Mua" ${ac.autoBuyTtsp ? 'checked' : ''} /> Mua KTC:</label><input type="number" id="aQtyTt2" min="1" max="100" value="${ac.buyQtyTtsp || 1}" style="width:52px" /></div>
           <div class="form-row"><label class="ck" style="margin:0;min-width:145px;"><input type="checkbox" id="aQht" ${ac.autoUseQht ? 'checked' : ''} /> Quế Hoa Tửu</label><label class="ck" style="margin:0"><input type="checkbox" id="aQhtMua" ${ac.autoBuyQht ? 'checked' : ''} /> Mua KTC:</label><input type="number" id="aQtyQht" min="1" max="100" value="${ac.buyQtyQht || 1}" style="width:52px" /></div>
+        </div>
+        <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
+          <label class="ck" style="margin:0"><input type="checkbox" id="aAutoSellMarketShards" ${ac.autoSellMarketShards ? 'checked' : ''} /> 💰 Tự động bán mảnh HKMP ngoài danh sách ngoại trừ nếu Chợ có đơn mua</label>
         </div>
         <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
           <div style="font-weight:600;margin-bottom:3px;">💰 Tàng Kim Cốc (bãi luyện công vé Kim):</div>
@@ -1265,6 +1278,9 @@ function renderAutoTab(body, acc) {
             <label class="ck"><input type="checkbox" id="aEvGhUpgrade" ${ac.evGhAutoUpgrade ? 'checked' : ''} /> 🌱 Tự nâng cấp cây khi đủ Quả &amp; Linh Thạch</label>
             <label class="ck" style="margin-left:14px;"><input type="checkbox" id="aEvGhUpgradeRare" ${ac.evGhUpgradeUseRare ? 'checked' : ''} /> Cho phép dùng Tử Tinh / Huyết Long thay Hoàng Kim khi thiếu</label>
             <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
+          <label class="ck" style="margin:0"><input type="checkbox" id="aAutoSellMarketShards" ${ac.autoSellMarketShards ? 'checked' : ''} /> 💰 Tự động bán mảnh HKMP ngoài danh sách ngoại trừ nếu Chợ có đơn mua</label>
+        </div>
+        <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
               <div style="font-weight:600;margin-bottom:3px;">🪙 Sự kiện: Hộp Đông Sơn <span class="note" style="margin:0">(Đang có: <b>${acc.runtime?.telemetry?.tokens ?? '—'}</b> xu · Đã mở: <b>${acc.runtime?.telemetry?.dongSonOpened ?? 0}/${acc.runtime?.telemetry?.dongSonTotal ?? 8}</b>)</span></div>
               <label class="ck"><input type="checkbox" id="aEvDongSon" ${ac.evDongSonEnabled ? 'checked' : ''} /> Tự mở Hộp Đông Sơn hằng ngày</label>
               <div class="form-row" style="margin-left:14px;">
@@ -1283,6 +1299,9 @@ function renderAutoTab(body, acc) {
             </div>
           `;
         })() : ''}
+        <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
+          <label class="ck" style="margin:0"><input type="checkbox" id="aAutoSellMarketShards" ${ac.autoSellMarketShards ? 'checked' : ''} /> 💰 Tự động bán mảnh HKMP ngoài danh sách ngoại trừ nếu Chợ có đơn mua</label>
+        </div>
         <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
           <div class="form-row">
             <label class="ck" style="margin:0"><input type="checkbox" id="aAntiLag" ${ac.antiLagCorner !== false ? 'checked' : ''} /> Chống kẹt góc lag sau:</label>
@@ -1400,6 +1419,30 @@ function renderMailTab(body, acc) {
       </div>
       <div id="hkmpShardBox">${renderHkmpShardBoxHtml(state.hkmpShards)}</div>
     </fieldset>
+    ${(() => {
+      const exGrpSet = new Set(Array.isArray(s.marketSellShardExcludeGrps) ? s.marketSellShardExcludeGrps.map(Number) : []);
+      const minShardPrice = Math.max(1, Number(s.marketSellShardMinPrice) || 2000);
+      return `
+      <fieldset style="margin-top:8px;"><legend>💰 Tự bán mảnh HKMP theo đơn Chợ (dùng chung 6 acc)</legend>
+        <div class="form-row" style="gap:6px;flex-wrap:wrap;align-items:center;">
+          <span class="lbl" style="min-width:auto;">Giá tối thiểu / 1 mảnh:</span>
+          <input type="number" id="setMarketSellShardMinPrice" min="1" max="50000000" value="${minShardPrice}" style="width:92px" />
+          <span class="note" style="margin:0">KNB (chỉ bán đơn có KNB/mảnh ≥ mức này)</span>
+          <button type="button" class="sm" id="btnScanSellMarketShards">💰 Quét &amp; Bán ngay</button>
+        </div>
+        <div style="margin:6px 0 4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span style="font-weight:600;font-size:12px;">Danh sách bộ HKMP NGOẠI TRỪ (tích = KHÔNG BÁN trên cả 6 acc):</span>
+          <button type="button" class="sm" id="btnMktExAll">Chọn hết</button>
+          <button type="button" class="sm" id="btnMktExNone">Bỏ hết</button>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:3px 8px;max-height:170px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:4px;padding:6px;background:#fafbfd;">
+          ${HKMP_FACTION_SETS.map((f) => f.sets.map((st) => `
+            <label class="ck" style="margin:0;font-size:12px;"><input type="checkbox" class="mktExGrp" value="${st.grp}" ${exGrpSet.has(st.grp) ? 'checked' : ''} /> ${esc(st.name)} <span style="color:#64748b;font-size:11px;">(${esc(f.faction.replace(/\s+(phái|Bang|Giáo|môn)$/i, ''))})</span></label>
+          `).join('')).join('')}
+        </div>
+        <div class="note" style="margin-top:4px;">Bật/tắt riêng từng acc tại tab <b>Auto</b>. Ngoại trừ đang Vượt Ải hoặc Boss HK theo giờ, acc đủ mảnh sẽ tự về Biện Kinh đóng gói bán ngay lập tức.</div>
+      </fieldset>`;
+    })()}
     ${(() => {
       const exOn = ac.autoExchangeGoldSets !== false;
       const exList = new Set(Array.isArray(ac.exchangeGoldSets) ? ac.exchangeGoldSets : ['kim_phong', 'thien_hoang', 'dinh_quoc']);
@@ -1632,6 +1675,43 @@ function bindHkmpShardEvents() {
   if (targetSel) {
     targetSel.onchange = () => {
       hkmpSelectedTarget = targetSel.value || '';
+    };
+  }
+
+  const mktExAllBtn = document.getElementById('btnMktExAll');
+  const mktExNoneBtn = document.getElementById('btnMktExNone');
+  const mktSellBtn = document.getElementById('btnScanSellMarketShards');
+  if (mktExAllBtn) mktExAllBtn.onclick = () => {
+    document.querySelectorAll('.mktExGrp').forEach((el) => { el.checked = true; });
+    collectConfigForm();
+  };
+  if (mktExNoneBtn) mktExNoneBtn.onclick = () => {
+    document.querySelectorAll('.mktExGrp').forEach((el) => { el.checked = false; });
+    collectConfigForm();
+  };
+  if (mktSellBtn) {
+    mktSellBtn.onclick = async () => {
+      mktSellBtn.disabled = true;
+      const oldTxt = mktSellBtn.textContent;
+      mktSellBtn.textContent = 'Đang quét...';
+      try {
+        collectConfigForm();
+        if (dirtySettings && draftSettings) {
+          await api('/api/settings', 'POST', draftSettings);
+          dirtySettings = false;
+        }
+        const r = await api('/api/market-sell-shards/scan', 'POST');
+        if (r.sold > 0) {
+          toast(`💰 Đã bán ${r.sold} đơn mảnh HKMP (+${(r.earnedNet || 0).toLocaleString('vi-VN')} KNB sau phí 3%)`);
+        } else {
+          toast(`🛒 Quét ${r.ordersFound || 0} đơn (${r.validOrders || 0} đơn đạt giá/ngoại trừ) — chưa có acc khớp bán.`);
+        }
+      } catch (e) {
+        toast(`Lỗi quét bán mảnh: ${e.message}`);
+      } finally {
+        mktSellBtn.textContent = oldTxt;
+        mktSellBtn.disabled = false;
+      }
     };
   }
 

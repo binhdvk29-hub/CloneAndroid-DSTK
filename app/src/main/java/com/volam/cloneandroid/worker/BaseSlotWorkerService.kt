@@ -1378,6 +1378,9 @@ open class BaseSlotWorkerService : Service() {
             "openChests" -> "window.__VLM_VUOT_AI__ ? await window.__VLM_VUOT_AI__.openChests(${payloadObj.optInt("count", 1)}, ${payloadObj.optInt("maxExpPctPerDay", 95)}) : {ok:false,error:'no_bridge'}"
             "unlockAndCollectValuables" -> "window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.unlockAndCollectValuables ? await window.__VLM_VUOT_AI__.unlockAndCollectValuables(${payloadObj}) : {ok:false,unlockedCount:0,transferableUids:[],error:'no_bridge'}"
             "getGoldSetPieceSnapshot" -> "(async function(){if(!window.__VLM_GAME_ACTIONS__||!window.__VLM_GAME_ACTIONS__.getGoldSetPieceSnapshot)return {ok:false,pieces:[],error:'no_bridge'};const r=await window.__VLM_GAME_ACTIONS__.getGoldSetPieceSnapshot();try{if(r&&r.ok&&typeof localTradeApi==='function'){const opt=await localTradeApi('/api/market/options');r.mailGoldFee=Number(opt&&opt.rules&&opt.rules.mailGold)||0;}}catch(_){}return r;})()"
+            "marketFetchShardOrders" -> "window.__VLM_MARKET_SELLER__ ? await window.__VLM_MARKET_SELLER__.fetchShardOrders(${if (payloadObj.has("orderId") && !payloadObj.isNull("orderId")) payloadObj.optLong("orderId", 0L).toString() else "null"}) : {ok:false,orders:[]}"
+            "marketGetShardInv" -> "window.__VLM_MARKET_SELLER__ ? window.__VLM_MARKET_SELLER__.getShardInventory() : {ok:false,shards:{}}"
+            "marketFillShardOrder" -> "window.__VLM_MARKET_SELLER__ ? await window.__VLM_MARKET_SELLER__.fillShardOrder(${payloadObj}) : {ok:false,error:'no_bridge'}"
             "sendItemMail" -> "window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.sendMail ? await window.__VLM_EXTRAS__.sendMail(${payloadObj}) : {ok:false,error:'no_bridge'}"
             "claimAllMail" -> {
                 val keepInTown = payloadObj.optBoolean("keepInTown", false)

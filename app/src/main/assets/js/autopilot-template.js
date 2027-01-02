@@ -166,6 +166,7 @@
       towerDailyLimit: 500,   // Giới hạn tầng leo / ngày (0 = không giới hạn · mặc định 500)
       towerAfterLimitMode: 'farm', // 'farm' | 'keep'
       autoTowerEase: false,   // Tự mua & dùng Lệnh Bài Hồi Tháp (50 KNB · 500 tầng dễ/ngày)
+      autoSellMarketShards: false,
       _towerStartFloorToday: 0,
       _towerFloorDate: '',
       autoSellTown: false,    // Tự bấm #bSellTown khi hành trang gần đầy
@@ -276,6 +277,7 @@
         towerDailyLimit: 500,
         towerAfterLimitMode: 'farm',
         autoTowerEase: false,
+        autoSellMarketShards: false,
         _towerStartFloorToday: 0,
         _towerFloorDate: '',
         autoSellTown: false,
@@ -4969,6 +4971,9 @@
     }
     if (c.autoTowerEase !== undefined) {
       out.autoTowerEase = Boolean(c.autoTowerEase);
+    }
+    if (c.autoSellMarketShards !== undefined) {
+      out.autoSellMarketShards = Boolean(c.autoSellMarketShards);
     }
     if (c._towerStartFloorToday !== undefined) {
       out._towerStartFloorToday = Math.max(0, Math.floor(Number(c._towerStartFloorToday) || 0));

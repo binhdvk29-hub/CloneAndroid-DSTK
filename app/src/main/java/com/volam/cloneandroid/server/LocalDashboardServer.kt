@@ -556,6 +556,12 @@ class LocalDashboardServer(
             sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
             return
         }
+        if (method == "POST" && p == "/api/market-sell-shards/scan") {
+            val r = runBlocking { coordinator.runMarketShardSellScan(manual = true) }
+            broadcastSse("state", coordinator.getDashboardSnapshot().toString())
+            sendJson(out, if (r.optBoolean("ok", false)) 200 else 400, r)
+            return
+        }
         if (method == "POST" && p == "/api/sync/import-proxy-mapping") {
             try {
                 val r = coordinator.store.importProxyMappingFromPc(body)

@@ -21,7 +21,7 @@ object GamePatcher {
     private val GAME_JS_SRC_REGEX = Regex("""<script[^>]+src=["']([^"']*game\.js[^"']*)["']""", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 4 * 60 * 60_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p83"
+    private const val PATCHER_CACHE_VER = "p84"
 
     private fun readResponseText(conn: HttpURLConnection): String {
         val rawStream = conn.inputStream
@@ -6411,11 +6411,275 @@ var __vlmRestoreScrolls = function (saved) {
   }
 })();
 """.trimIndent()
+        val marketSellerHookJs = """
+(function(){
+  if (typeof marketBoard !== "undefined" && marketBoard && typeof marketBoard.link === "function" && !window.__VLM_MKT_LINK_HOOKED__) {
+    window.__VLM_MKT_LINK_HOOKED__ = true;
+    var __seenOrderIds = new Set();
+    var __origMktLink = marketBoard.link;
+    marketBoard.link = function (html) {
+      var res = __origMktLink.apply(this, arguments);
+      try {
+        var str = String(html || "");
+        var re = /\(tin mua #(\d{1,15})\)/g;
+        var m;
+        while ((m = re.exec(str)) !== null) {
+          var oid = Number(m[1]) || 0;
+          if (oid > 0 && !__seenOrderIds.has(oid)) {
+            __seenOrderIds.add(oid);
+            if (__seenOrderIds.size > 400) {
+              var first = __seenOrderIds.values().next().value;
+              __seenOrderIds.delete(first);
+            }
+            if (typeof window.__pcBridgeEmit === "function") {
+              window.__pcBridgeEmit({ type: "marketOrderAlert", orderId: oid });
+            } else if (window.AndroidBridge && typeof window.AndroidBridge.postMessage === "function") {
+              window.AndroidBridge.postMessage(JSON.stringify({ type: "marketOrderAlert", orderId: oid }));
+            }
+          }
+        }
+      } catch (_) {}
+      return res;
+    };
+  }
+  window.__VLM_MARKET_SELLER__ = {
+    _inRestrictedBattle: function () {
+      try {
+        if (typeof vuotAi !== "undefined" && vuotAi && typeof vuotAi.room === "function") {
+          var r = vuotAi.room();
+          if (r && (r.phase === "active" || r.phase === "lobby")) return true;
+        }
+        if (window.__VLM_VA_HOLD_UNTIL__ && Date.now() < window.__VLM_VA_HOLD_UNTIL__) return true;
+        if (typeof worldBossNativeClient !== "undefined" && worldBossNativeClient && typeof worldBossNativeClient.active === "function" && worldBossNativeClient.active()) return true;
+        if (document.querySelector(".world-boss-native-hud") || document.querySelector(".world-boss-world")) return true;
+      } catch (_) {}
+      return false;
+    },
+    fetchShardOrders: async function (orderId) {
+      try {
+        if (typeof localTradeApi !== "function" || typeof m0 !== "number") return { ok: false, error: "not_ready", orders: [] };
+        var orders = [];
+        var seen = new Set();
+        var maxPages = orderId ? 1 : 5;
+        for (var pg = 0; pg < maxPages; pg++) {
+          var params = new URLSearchParams({ slot: String(m0), page: String(pg) });
+          if (orderId) params.set("id", String(orderId));
+          else params.set("kind", "shard");
+          var res = await localTradeApi("/api/market/orders?" + params.toString());
+          if (!res || !Array.isArray(res.orders)) break;
+          for (var i = 0; i < res.orders.length; i++) {
+            var ord = res.orders[i];
+            if (!ord || ord.mine || ord.own) continue;
+            var w = ord.want;
+            if (!w || w.kind !== "shard" || !w.name) continue;
+            var id = Number(ord.id) || 0;
+            var cnt = Math.max(1, Math.floor(Number(w.count) || 0));
+            var price = Math.max(0, Math.floor(Number(ord.price) || 0));
+            if (id <= 0 || price <= 0 || seen.has(id)) continue;
+            seen.add(id);
+            orders.push({
+              id: id,
+              name: String(w.name).trim(),
+              count: cnt,
+              price: price,
+              unitPrice: price / cnt,
+              buyerName: String(ord.buyerName || ""),
+              expiresAt: Number(ord.expiresAt) || 0
+            });
+          }
+          var lastPg = Number(res.lastPage) || 0;
+          if (pg >= lastPg) break;
+        }
+        return { ok: true, orders: orders };
+      } catch (e) {
+        return { ok: false, error: String((e && e.message) || e), orders: [] };
+      }
+    },
+    getShardInventory: function () {
+      try {
+        if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof N !== "function") {
+          return { ok: false, error: "not_ready", shards: {} };
+        }
+        var shards = {};
+        var ensure = function (nm) {
+          if (!shards[nm]) shards[nm] = { name: nm, loose: 0, packs: [] };
+          return shards[nm];
+        };
+        if (o.bag && o.bag.shards && typeof o.bag.shards === "object") {
+          var keys = Object.keys(o.bag.shards);
+          for (var k = 0; k < keys.length; k++) {
+            var nm0 = String(keys[k] || "").trim();
+            if (!nm0) continue;
+            var l0 = Math.max(0, Math.floor(Number(N("shard", nm0)) || 0));
+            if (l0 > 0) ensure(nm0).loose = l0;
+          }
+        }
+        if (typeof S !== "undefined" && S && Array.isArray(S.shards)) {
+          for (var si = 0; si < S.shards.length; si++) {
+            var sn = String((S.shards[si] && S.shards[si].n) || "").trim();
+            if (!sn) continue;
+            var lc = Math.max(0, Math.floor(Number(N("shard", sn)) || 0));
+            if (lc > 0) ensure(sn).loose = lc;
+          }
+        }
+        for (var i = 0; i < o.inv.length; i++) {
+          var it = o.inv[i];
+          if (!it || it.lock || !it.pack || it.pack.k !== "shard" || !it.pack.n) continue;
+          var pName = String(it.pack.n).trim();
+          var pCnt = Math.max(0, Math.floor(Number(it.pack.c) || 0));
+          if (pName && pCnt > 0) {
+            var entry = ensure(pName);
+            entry.packs.push({ uid: Number(it.uid), count: pCnt });
+            if (entry.loose === 0) {
+              entry.loose = Math.max(0, Math.floor(Number(N("shard", pName)) || 0));
+            }
+          }
+        }
+        var maxInv = typeof INV_MAX === "number" ? INV_MAX : 60;
+        return {
+          ok: true,
+          restricted: this._inRestrictedBattle(),
+          frozen: Boolean(window.localGameStorage && window.localGameStorage.frozen),
+          freeSlots: Math.max(0, maxInv - o.inv.length),
+          shards: shards
+        };
+      } catch (e) {
+        return { ok: false, error: String((e && e.message) || e), shards: {} };
+      }
+    },
+    fillShardOrder: async function (order) {
+      var self = this;
+      if (!order || !order.id || !order.name || !order.count) return { ok: false, error: "bad_order" };
+      if (self._inRestrictedBattle()) return { ok: false, error: "restricted_battle" };
+      if (window.localGameStorage && window.localGameStorage.frozen) return { ok: false, error: "frozen" };
+      if ((typeof localRewardBusy !== "undefined" && localRewardBusy) || (typeof localRewardPending === "function" && localRewardPending())) {
+        return { ok: false, error: "reward_busy" };
+      }
+      if (typeof o === "undefined" || !o || !Array.isArray(o.inv) || typeof localTradePost !== "function" || typeof y8 !== "function" || typeof bn !== "function") {
+        return { ok: false, error: "not_ready" };
+      }
+
+      var wantName = String(order.name).trim();
+      var wantCount = Math.max(1, Math.floor(Number(order.count) || 0));
+      var findExactPacks = function () {
+        var fitting = o.inv.filter(function (it) {
+          return it && !it.lock && it.pack && it.pack.k === "shard" && it.pack.n === wantName && Number(it.pack.c) > 0;
+        });
+        var sums = new Map([[0, []]]);
+        for (var i = 0; i < fitting.length; i++) {
+          var it = fitting[i];
+          var cnt = Math.floor(Number(it.pack.c) || 0);
+          var entries = Array.from(sums.entries());
+          for (var j = 0; j < entries.length; j++) {
+            var sum = entries[j][0];
+            var used = entries[j][1];
+            var tot = sum + cnt;
+            if (tot <= wantCount && used.length < 10 && (!sums.has(tot) || sums.get(tot).length > used.length + 1)) {
+              sums.set(tot, used.concat([Number(it.uid)]));
+            }
+          }
+        }
+        return sums.get(wantCount) || null;
+      };
+
+      var doFill = async function (itemUids) {
+        var storage = window.localGameStorage;
+        if (!storage || storage.frozen) return { ok: false, error: "frozen" };
+        await storage.flush();
+        if (storage.pending) return { ok: false, error: "storage_pending" };
+        storage.freeze();
+        var committed = false;
+        try {
+          var res = await localTradePost("/api/market/orders/" + order.id + "/fill", { slot: m0, itemUids: itemUids });
+          committed = true;
+          var given = new Set(((res && res.given) || itemUids).map(Number));
+          var price = Number(res && res.price);
+          if (!res || !res.tradeVersions || !Number.isSafeInteger(price) || price < 0) {
+            throw new Error("bad_fill_response");
+          }
+          storage.adoptTradeVersions(res.tradeVersions);
+          o.inv = o.inv.filter(function (it) { return !given.has(Number(it.uid)); });
+          localStorage.setItem(y8(), bn(o));
+          if (typeof $ === "function") $();
+          storage.unfreeze();
+          if (typeof $ === "function") $();
+          await storage.flush();
+          return { ok: true, id: order.id, name: wantName, count: wantCount, price: Number(order.price) || 0, notice: String((res && res.notice) || "") };
+        } catch (err) {
+          if (!committed) storage.unfreeze();
+          else storage.freeze();
+          return { ok: false, error: String((err && err.message) || err) };
+        }
+      };
+
+      var directUids = findExactPacks();
+      if (directUids && directUids.length > 0) {
+        return await doFill(directUids);
+      }
+
+      if (typeof window.__VLM_TOWN_RUNNER__ !== "object" || typeof window.__VLM_TOWN_RUNNER__.run !== "function") {
+        return { ok: false, error: "no_town_runner" };
+      }
+      var looseNow = typeof N === "function" ? Math.max(0, Math.floor(Number(N("shard", wantName)) || 0)) : 0;
+      var packsTotal = 0;
+      for (var pi = 0; pi < o.inv.length; pi++) {
+        var pk = o.inv[pi];
+        if (pk && !pk.lock && pk.pack && pk.pack.k === "shard" && pk.pack.n === wantName) {
+          packsTotal += Math.max(0, Math.floor(Number(pk.pack.c) || 0));
+        }
+      }
+      if (looseNow + packsTotal < wantCount) return { ok: false, error: "not_enough_shards" };
+
+      return await window.__VLM_TOWN_RUNNER__.run(async function () {
+        if (self._inRestrictedBattle()) return { ok: false, error: "restricted_battle" };
+        if (window.__VLM_EXTRAS__ && window.__VLM_EXTRAS__.isTownOnlyActive() && !window.__VLM_EXTRAS__.isTownReady()) {
+          var tw = await window.__VLM_EXTRAS__.ensureTownReady(12000);
+          if (!tw || !tw.ok) return { ok: false, error: "need_town" };
+        }
+        var againDirect = findExactPacks();
+        if (againDirect && againDirect.length > 0) return await doFill(againDirect);
+
+        if (typeof localEquipmentCommand !== "function" || typeof m9 !== "function") {
+          return { ok: false, error: "no_pack_api" };
+        }
+        var unpList = o.inv
+          .filter(function (it) { return it && !it.lock && it.pack && it.pack.k === "shard" && it.pack.n === wantName; })
+          .sort(function (a, b) { return Number(a.pack.c) - Number(b.pack.c); });
+        for (var ui = 0; ui < unpList.length; ui++) {
+          if (Number(N("shard", wantName)) >= wantCount) break;
+          await localEquipmentCommand("open-shards", [unpList[ui].uid], function () { return w9(unpList[ui]); });
+        }
+        if (Number(N("shard", wantName)) < wantCount) return { ok: false, error: "not_enough_shards_after_open" };
+        var prevUids = new Set(o.inv.map(function (it) { return Number(it.uid); }));
+        var packRes = await localEquipmentCommand("pack-shards", [wantName, wantCount], function () { return m9(wantName, wantCount); });
+        if (!packRes || !packRes.ok) {
+          return { ok: false, error: String((packRes && (packRes.msg || packRes.error)) || "pack_failed") };
+        }
+        var newPack = o.inv.find(function (it) {
+          return it && !it.lock && it.pack && it.pack.k === "shard" && it.pack.n === wantName && Number(it.pack.c) === wantCount && !prevUids.has(Number(it.uid));
+        });
+        var packUids = newPack ? [Number(newPack.uid)] : findExactPacks();
+        if (!packUids || !packUids.length) return { ok: false, error: "packed_item_missing" };
+        var fillRes = await doFill(packUids);
+        if (!fillRes || !fillRes.ok) {
+          try {
+            var rbItem = o.inv.find(function (it) { return it && Number(it.uid) === Number(packUids[0]); });
+            if (rbItem && typeof w9 === "function") {
+              await localEquipmentCommand("open-shards", [rbItem.uid], function () { return w9(rbItem); });
+            }
+          } catch (_) {}
+        }
+        return fillRes;
+      }, { requireTown: true, skipChores: true });
+    }
+  };
+})();
+        """.trimIndent()
         val gbIifeClose = patched.lastIndexOf("})();")
         patched = if (gbIifeClose >= 0) {
-            patched.substring(0, gbIifeClose) + "\n" + goldBossHookJs + "\n" + patched.substring(gbIifeClose)
+            patched.substring(0, gbIifeClose) + "\n" + goldBossHookJs + "\n" + marketSellerHookJs + "\n" + patched.substring(gbIifeClose)
         } else {
-            patched + "\n" + goldBossHookJs
+            patched + "\n" + goldBossHookJs + "\n" + marketSellerHookJs
         }
 
         return patched
