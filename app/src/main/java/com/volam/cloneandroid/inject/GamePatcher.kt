@@ -21,7 +21,7 @@ object GamePatcher {
     private val GAME_JS_SRC_REGEX = Regex("""<script[^>]+src=["']([^"']*game\.js[^"']*)["']""", RegexOption.IGNORE_CASE)
     private const val FRESH_TTL_MS = 4 * 60 * 60_000L
     private const val STALE_FALLBACK_TTL_MS = 24 * 60 * 60_000L
-    private const val PATCHER_CACHE_VER = "p81"
+    private const val PATCHER_CACHE_VER = "p82"
 
     private fun readResponseText(conn: HttpURLConnection): String {
         val rawStream = conn.inputStream
@@ -5582,7 +5582,6 @@ window.__VLM_REWARDS__ = {
       if (typeof localRewardPending === "function" && localRewardPending()) return { ok: false, reason: "pending" };
       if (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0) return { ok: false, reason: "equip_busy" };
       if (window.localGameStorage && window.localGameStorage.frozen) return { ok: false, reason: "frozen" };
-      if (window.localGameStorage && window.localGameStorage.pending) return { ok: false, reason: "storage_pending" };
       if (typeof localTownOnlyEnabled === "function" && localTownOnlyEnabled() && typeof localTownReady === "function" && !localTownReady()) return { ok: false, reason: "need_town" };
       if (typeof localRewardAction === "function") {
         localRewardAction.lastError = "";

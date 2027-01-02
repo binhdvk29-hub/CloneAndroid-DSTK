@@ -1076,7 +1076,7 @@
     try {
       if (typeof localRewardBusy !== 'undefined' && localRewardBusy) return true;
       if (typeof localRewardPending === 'function' && localRewardPending()) return true;
-      if (window.localGameStorage && (window.localGameStorage.frozen || window.localGameStorage.pending)) return true;
+      if (window.localGameStorage && window.localGameStorage.frozen) return true;
       if (typeof localEquipmentJobs !== 'undefined' && localEquipmentJobs && localEquipmentJobs.size > 0) return true;
       if (typeof localProgressionPointsQueue !== 'undefined' && localProgressionPointsQueue?.entries?.length > 0) return true;
     } catch (_) {
@@ -4127,7 +4127,7 @@
     if (state.inWeeklyBoss || readLiveGameState(null)?.inWb) return;
     const __vaEv = readLiveGameState(null);
     if (__vaEv?.inVuotAi || __vaEv?.vaPreparing) return;
-    if (state.ghBusy || state.txBusy || Date.now() < state.txCooldownUntil || state.exitingGame || !isInGame() || isGameTxBusy()) return;
+    if (state.ghBusy || state.txBusy || Date.now() < state.txCooldownUntil || state.exitingGame || !isInGame()) return;
 
     const nowWall = Date.now();
     if (nowWall < state.ghNextCheckAt) return;
@@ -4206,7 +4206,8 @@
       const tickedTiers = Array.isArray(ap.evGhKnbTiers)
         ? [...new Set(ap.evGhKnbTiers.map((x) => Number(x) || 0).filter((x) => x > 0))].sort((a, b) => b - a)
         : [];
-      const shardChoice = String(ap.evGhKnbShard || '').trim();
+      const rawShardChoice = String(ap.evGhKnbShard || '').trim();
+      const shardChoice = rawShardChoice || (choicesShards.length > 0 ? choicesShards[0] : '');
       const validShard = Boolean(shardChoice && (choicesShards.length === 0 || choicesShards.includes(shardChoice)));
       const unusedTickedTiers = tickedTiers.filter((kim) => !usedToday.includes(kim) && specials.some((t) => Number(t.kim) === kim));
       const waitingForTopKnbTier = Boolean(
@@ -4214,6 +4215,7 @@
         ap.evGhHarvestMode === 'knb' &&
         phase === 'active' &&
         unusedTickedTiers.length > 0 &&
+        unusedTickedTiers[0] >= 10000 &&
         validShard &&
         knbNow >= unusedTickedTiers[0] &&
         ripeInfo.cycles < (ripeInfo.maxCycles || 4)
@@ -4227,7 +4229,7 @@
             const topUnusedKim = unusedTickedTiers[0];
             for (const kim of unusedTickedTiers) {
               if (knbNow < kim) continue;
-              if (kim === topUnusedKim && phase === 'active' && ripeInfo.cycles < (ripeInfo.maxCycles || 4)) continue;
+              if (kim === topUnusedKim && kim >= 10000 && phase === 'active' && ripeInfo.cycles < (ripeInfo.maxCycles || 4)) continue;
               if (ctx.rewardBusy) break;
               const spRes = await bridge.runSynced('special', { kim, shard: shardChoice }, s.seasonId);
               if (spRes && spRes.ok) {
