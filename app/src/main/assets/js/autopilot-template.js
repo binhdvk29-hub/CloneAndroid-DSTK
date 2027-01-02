@@ -2138,6 +2138,48 @@
           if (dsCount > 0) trip.notes.push(`mở ${dsCount} Hộp Đông Sơn`);
           else if (trip.dedicatedDongSon || trip.reason.startsWith('Mở Hộp Đông Sơn')) state.lastDongSonTripAt = Date.now() + 10 * 60000;
         }
+        if (!trip.dedicatedDongSon && (state.ldtNeedsTown || trip.reason === 'Mua/dùng LBDT')) {
+          const actionsLdt = window.__VLM_GAME_ACTIONS__;
+          const lvLdt = readLiveGameState(null);
+          const ldtCapMaxT = Number(lvLdt?.ldtCap) || 100;
+          const ldtMaxBuyT = Number(lvLdt?.ldtMax) || 100;
+          const useQtyCfgT = Number(ap.useQtyLdt) || 0;
+          const buyQtyCfgT = Number(ap.buyQtyLdt) || 0;
+          const useLimT = useQtyCfgT > 0 ? Math.min(ldtCapMaxT, Math.floor(useQtyCfgT)) : ldtCapMaxT;
+          const buyLimT = buyQtyCfgT > 0 ? Math.min(ldtMaxBuyT, Math.floor(buyQtyCfgT)) : ldtMaxBuyT;
+          const dtTodayT = Number(lvLdt?.dtToday) || 0;
+          const ldtMuaT = Number(lvLdt?.ldtMua) || 0;
+          const ldtUsedT = Number(lvLdt?.ldtUsed) || 0;
+          let ldtBagT = lvLdt?.ldtCount | 0;
+          if (ap.autoBuyLdt && ldtMuaT < buyLimT && ldtBagT <= 0 && actionsLdt && typeof actionsLdt.buyKtcItem === 'function') {
+            state.txCooldownUntil = 0;
+            await waitTxIdle(4000);
+            const bRes = await actionsLdt.buyKtcItem('ldt', 1).catch(() => null);
+            if (bRes && bRes.ok && bRes.n > 0) {
+              ldtBagT += bRes.n;
+              trip.notes.push(`mua ${bRes.n} LBDT`);
+              await waitTxIdle(4000);
+              await sleep(250);
+            } else if (bRes && bRes.reason === 'limit_or_currency') {
+              state.lastLdtBuyFailAt = Date.now();
+            }
+          }
+          if (ap.autoUseLdt !== false && dtTodayT < 140 && ldtUsedT < useLimT && ldtBagT > 0 && actionsLdt && typeof actionsLdt.useDaTauTicketIfReady === 'function') {
+            state.txCooldownUntil = 0;
+            await waitTxIdle(4000);
+            const uRes = await actionsLdt.useDaTauTicketIfReady(useLimT).catch(() => null);
+            if (uRes && uRes.used) {
+              state.ldtUseFailStreak = 0;
+              state.lastLdtUseFailAt = 0;
+              trip.notes.push('dùng LBDT');
+              await waitTxIdle(4000);
+              await sleep(250);
+            } else {
+              state.lastLdtUseFailAt = Date.now();
+            }
+          }
+          state.ldtNeedsTown = false;
+        }
         if (!trip.dedicatedDongSon && window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.runTownChores === 'function') {
           state.txCooldownUntil = 0;
           await waitTxIdle(4000);
@@ -3215,13 +3257,17 @@
         ldtMuaNow < buyLimit &&
         (now - (state.lastLdtBuyFailAt || 0) >= 5 * 60 * 1000)
       );
+      const canUseMoreLdt = Boolean(
+        ldtInBag > 0 &&
+        (now - (state.lastLdtUseFailAt || 0) >= 10 * 60 * 1000)
+      );
       const needMoreLdt = Boolean(
         dtEnabledNow &&
         dtToday < 140 &&
         dtToday >= dtLimit &&
         ap.autoUseLdt !== false &&
         ldtUsedNow < useLimit &&
-        (ldtInBag > 0 || canBuyMoreLdt)
+        (canUseMoreLdt || canBuyMoreLdt)
       );
       // Thoát Leo Tháp nếu đến giờ Dã Tẩu hoặc cần mua/dùng thêm LBDT
       if (((dtEnabledNow && dtToday < dtLimit) || needMoreLdt) && live?.inTower && !live?.inDg && !live?.inWb) {
@@ -3246,12 +3292,17 @@
           }
           if (buyRes && buyRes.reason === 'limit_or_currency') {
             state.lastLdtBuyFailAt = now;
+          } else if (isTownOnlyBlocked() && !live?.town && canStartTownTripNow(live, ap, false) && now - (state.lastLdtTownTripAt || 0) >= 5 * 60000) {
+            state.ldtNeedsTown = true;
+            state.lastLdtTownTripAt = now;
+            startTownTrip(live, currentMode, 'Mua/dùng LBDT');
+            return;
           } else {
-            state.lastLdtBuyAt = now + 15000;
+            state.lastLdtBuyFailAt = now;
           }
         }
       }
-      if (needMoreLdt && ldtInBag > 0 &&
+      if (needMoreLdt && canUseMoreLdt &&
           !isInCombatInstance(live) && !isGameTxBusy() && now - (state.lastLdtUseAt || 0) > 3500 && !overlayBusy) {
         const actions = window.__VLM_GAME_ACTIONS__;
         if (actions && typeof actions.useDaTauTicketIfReady === 'function') {
@@ -3260,18 +3311,33 @@
             return actions.useDaTauTicketIfReady(useLimit).catch(() => null);
           }, 3000);
           if (ldtRes && ldtRes.used) {
+            state.ldtUseFailStreak = 0;
+            state.lastLdtUseFailAt = 0;
             setAction(`Dùng Lệnh Bài Dã Tẩu (giới hạn ${ldtRes.limit})`);
             return;
           }
+          state.ldtUseFailStreak = (state.ldtUseFailStreak || 0) + 1;
+          if (isTownOnlyBlocked() && !live?.town && canStartTownTripNow(live, ap, false) && now - (state.lastLdtTownTripAt || 0) >= 5 * 60000) {
+            state.ldtNeedsTown = true;
+            state.lastLdtTownTripAt = now;
+            startTownTrip(live, currentMode, 'Mua/dùng LBDT');
+            return;
+          }
+          if (state.ldtUseFailStreak >= 2) {
+            state.lastLdtUseFailAt = now;
+            state.ldtUseFailStreak = 0;
+          }
           if (ldtRes && !ldtRes.used && now - (state.lastLdtErrLogAt || 0) >= 60000) {
             state.lastLdtErrLogAt = now;
-            setAction(`⚠️ Chưa dùng được LBDT (${ldtRes.reason || 'chưa rõ'})`);
+            setAction(`⚠️ Chưa dùng được LBDT (${ldtRes.reason || 'tạm bỏ qua 10p'})`);
           }
         }
       }
       if (needMoreLdt) {
-        setAction(`Đang chờ mua/dùng LBDT (${dtToday}/${Math.min(140, 40 + useLimit)} · túi ${ldtInBag})`);
-        return;
+        if (!isTownOnlyBlocked()) {
+          setAction(`Đang chờ mua/dùng LBDT (${dtToday}/${Math.min(140, 40 + useLimit)} · túi ${ldtInBag})`);
+          return;
+        }
       }
       if (dtEnabledNow && dtToday < dtLimit) {
         if (currentMode !== 'quest') {
