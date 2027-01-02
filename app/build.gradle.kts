@@ -14,8 +14,8 @@ android {
         applicationId = "com.volam.cloneandroid.dstk"
         minSdk = 28
         targetSdk = 35
-        versionCode = 118
-        versionName = "2.0.58"
+        versionCode = 119
+        versionName = "2.0.59"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

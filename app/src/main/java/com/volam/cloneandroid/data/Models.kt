@@ -515,7 +515,7 @@ data class AutoConfig(
 }
 
 data class TransferConfig(
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
     val mode: String = "MAIL",
     val routeMode: String = "DIRECT_MAIN",
     val captainAutoForward: Boolean = false,
@@ -525,7 +525,7 @@ data class TransferConfig(
     val sendKnbThreshold: Int = 1000,
     val categories: List<String> = DEFAULT_CATEGORIES,
     val intervalMinutes: Int = 60,
-    val transferAfterDaily: Boolean = true
+    val transferAfterDaily: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("enabled", enabled)

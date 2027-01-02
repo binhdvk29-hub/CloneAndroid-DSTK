@@ -3457,11 +3457,13 @@ class CoordinatorService : Service() {
             class GsAcc(val accId: String, val username: String, val charName: String, val role: String, var used: Int, val daily: Int, var freeSlots: Int, val busy: Boolean, val pieces: List<GsPiece>)
             val enabledSets = mutableSetOf<String>()
             val snaps = mutableListOf<GsAcc>()
+            var mailGoldFee = 0
             for ((acc, rt) in running) {
                 val cfgList = if (acc.autoConfig.autoExchangeGoldSets) acc.autoConfig.exchangeGoldSets else emptyList()
                 enabledSets.addAll(cfgList.ifEmpty { listOf("kim_phong", "thien_hoang", "dinh_quoc") })
                 val r = sendVuotAiOp(acc.id, "getGoldSetPieceSnapshot", JSONObject(), 15_000L)
                 if (!r.optBoolean("ok", false)) continue
+                if (mailGoldFee == 0) mailGoldFee = r.optInt("mailGoldFee", 0).coerceAtLeast(0)
                 val arr = r.optJSONArray("pieces") ?: JSONArray()
                 val plist = mutableListOf<GsPiece>()
                 for (i in 0 until arr.length()) {
@@ -3534,6 +3536,8 @@ class CoordinatorService : Service() {
                         picks.add(donor)
                     }
                     if (!ok) break
+                    val setKim = picks.firstOrNull()?.second?.kim ?: 0
+                    if (mailGoldFee > 0 && setKim > 0 && picks.size * mailGoldFee >= setKim) break
                     val recOwn = ownedMap(rec, setId)
                     for (nm in allNames) recOwn[nm]?.firstOrNull()?.let { usedUids.add("${rec.accId}:${it.uid}") }
                     for ((dAcc, dPiece) in picks) {
@@ -4372,11 +4376,26 @@ class CoordinatorService : Service() {
                     if (tName.isEmpty()) continue
                     ensureBucket(t.optString("accountId", ""), tName).readyPacked.add(it)
                 }
+                var skippedSmallLoose = 0
                 for (i in 0 until rawArr.length()) {
                     val it = rawArr.optJSONObject(i) ?: continue
                     if (!matchesHkmpFilter(it, fFac, fGrps)) continue
                     val target = pickTarget(accId, role, it.optString("faction", "")) ?: continue
+                    if (!hasFilter) {
+                        val nm = it.optString("name", "").trim()
+                        val cnt = it.optInt("count", 0).coerceAtLeast(0)
+                        val info = combinedTotals[nm]
+                        val cost = maxOf(it.optInt("cost", 0), info?.second ?: 0)
+                        val canCraftNow = cost > 0 && (info?.first ?: cnt) >= cost
+                        if (!canCraftNow && cnt < 5) {
+                            skippedSmallLoose++
+                            continue
+                        }
+                    }
                     ensureBucket(target.first, target.second).rawShards.add(it)
+                }
+                if (skippedSmallLoose > 0) {
+                    logMsg(accId, "💡 [Dồn HKMP] $username: giữ lại $skippedSmallLoose loại mảnh rời (<5 mảnh, chưa đủ ghép) để tiết kiệm phí gửi gói.", "info")
                 }
                 if (toUnpackSelf.length() == 0 && toUnlockRepack.length() == 0 && allTargetsMap.isEmpty()) continue
 
