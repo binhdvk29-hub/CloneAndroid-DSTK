@@ -1714,7 +1714,8 @@
         state.towerEaseNextAt = now + 60000;
         return false;
       }
-      if (st.usedToday || st.paidSpent) {
+      const ignorePaidCap = Number(ap.towerDailyLimit) === 0 || Number(ap.towerDailyLimit) > 500;
+      if (st.usedToday || (!ignorePaidCap && st.paidSpent)) {
         state.towerEaseNextAt = now + 10 * 60000;
         return false;
       }
@@ -1728,16 +1729,10 @@
           state.towerEaseNextAt = now + 10 * 60000;
           return false;
         }
-        const trTe = window.__VLM_TOWN_RUNNER__;
-        const buyTeFn = async () => runWithTxLock(async () => {
-          await waitTxIdle(3500);
-          return bridge.buy().catch(() => null);
-        }, 4000);
-        const br = (live.town || !trTe || typeof trTe.run !== 'function')
-          ? await buyTeFn()
-          : await trTe.run(buyTeFn, { requireTown: true });
+        await waitTxIdle(3500);
+        const br = await runWithTxLock(() => bridge.buy({ ignorePaidCap }).catch(() => null), 4000);
         if (!br || !br.ok) {
-          const reason = (br && br.reason) || 'không rõ';
+          const reason = (br && br.reason) || (isGameTxBusy() ? 'busy' : 'không rõ');
           if (reason === 'busy') {
             state.towerEaseNextAt = now + 10000;
           } else {
@@ -1772,7 +1767,8 @@
             return true;
           }
         }
-        const ur = await bridge.use();
+        await waitTxIdle(3500);
+        const ur = await bridge.use({ ignorePaidCap });
         if (ur && ur.ok) {
           state.towerEaseNextAt = now + 10 * 60000;
           log(`🗼 Đã dùng Lệnh Bài Hồi Tháp (tầng ${ur.from}–${ur.to} dễ như 1–${ur.floors || 500})`);
